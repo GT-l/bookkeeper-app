@@ -49,6 +49,8 @@ object PaymentMerchantLocator {
     /** 受 [问题四-位置规则] 约束：这一行是不是金额行（含 ¥ / 实付 / 纯数字）。 */
     private fun isAmountLine(line: String): Boolean {
         if (AMOUNT_LINE.matches(line)) return true
+        // v1.3.24：OCR 把负号识别成「一」时，这一行仍是金额行
+        if (GARBLED_AMOUNT.matches(line)) return true
         if (line.contains("¥") || line.contains("￥")) {
             return AMOUNT_AMOUNT.find(line) != null
         }
@@ -62,6 +64,8 @@ object PaymentMerchantLocator {
     private fun isUsablePayee(value: String): Boolean {
         if (value.length !in 2..MAX_PAYEE_LENGTH) return false
         if (value.all { it.isDigit() }) return false
+        // v1.3.24：OCR 把负号识别成「一」，真机原文里金额「一21.60」曾经被当成商户名。
+        if (GARBLED_AMOUNT.matches(value)) return false
         if (EXCLUDED.any { it in value }) return false
         if (LABEL_FRAGMENTS.any { it == value }) return false
         if (UI_WORDS.any { it == value }) return false
@@ -80,8 +84,9 @@ object PaymentMerchantLocator {
         val hasCjk = value.any { it.code in 0x4E00..0x9FFF }
         val hasLatin = value.any { it in 'A'..'z' }
         if (hasCjk && hasLatin) return true
-        // 纯英文品牌（Apple Store / STARBUCKS）
-        if (!hasCjk && value.any { it.isLetter() } && value.length in 2..30 &&
+        // 纯英文品牌（Apple Store / STARBUCKS）。至少 5 个字符：真机页面上的
+        // 「IOT」是设备/渠道标记，不是商户，2~4 个字母一律不认。
+        if (!hasCjk && value.any { it.isLetter() } && value.length in 5..30 &&
             value.all { it.isLetterOrDigit() || it.isWhitespace() || it in ".-&'()" }
         ) return true
         // 纯中文短行：微信「商户名」常就是 2~12 个汉字独占一行
@@ -104,6 +109,8 @@ object PaymentMerchantLocator {
     private val AMOUNT_AMOUNT = SafeRegex.of("[0-9][0-9,]*(?:\\.[0-9]{1,2})?")
     private val AMOUNT_LABEL = SafeRegex.of("(?:(?:实付|付款|支付|扣款|交易)金额?|合计)[^0-9]{0,6}[0-9]")
     private val DATE_LINE = SafeRegex.of("20\\d{2}[-/年]\\d{1,2}[-/月]\\d{1,2}")
+    /** v1.3.24：OCR 把负号识别成中文「一」的金额行，不能当商户。 */
+    private val GARBLED_AMOUNT = SafeRegex.of("^[一—−－-]?[0-9][0-9,]*(?:\\.[0-9]{1,2})?元?$")
 
     /** 受 [问题四-位置规则] 约束：钱从哪来，不是钱付给谁。 */
     private val PAYMENT_METHOD = listOf(
@@ -121,12 +128,18 @@ object PaymentMerchantLocator {
     )
     private val EXCLUDED = listOf(
         "单号", "编号", "流水", "时间", "备注", "说明", "订单", "商品", "金额",
-        "优惠", "红包", "积分", "状态", "客服", "账单", "明细", "记录"
+        "优惠", "红包", "积分", "状态", "客服", "账单", "明细", "记录",
+        // v1.3.24：真机 OCR 把「状态/时间/商户」写成繁体或错字，旧排除表整条漏掉
+        "狀态", "时闻", "眼务", "商戶"
     )
-    private val LABEL_FRAGMENTS = setOf("全称", "简称", "名称", "商户全称", "商户简称", "商户名称")
+    private val LABEL_FRAGMENTS = setOf(
+        "全称", "简称", "名称", "商户全称", "商户简称", "商户名称",
+        "商戶全称", "商戶简称", "商戶名称"
+    )
     private val UI_WORDS = setOf(
         "返回", "完成", "取消", "确认", "更多", "详情", "查看", "支付", "付款",
-        "收款", "交易", "成功", "失败", "全屏", "客服", "订单", "账单"
+        "收款", "交易", "成功", "失败", "全屏", "客服", "订单", "账单",
+        "IOT", "当前狀态", "支付时闻", "商戶全称", "全部账单"
     )
     private val NON_PAYEE_TEXT = listOf("支付", "付款", "收款", "交易", "订单", "成功", "失败", "返回")
     private val SHOP_SUFFIXES = listOf(

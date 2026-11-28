@@ -39,8 +39,18 @@ class PaymentTextAnalyzer @Inject constructor() {
         // 的支付成功页）才按位置从金额上方定位；最后才是通道回溯。
         // 不能让定位器抢在标签前面：英文商户被拆成多行时，金额上方只是首行「Apple」，
         // 完整名称在下方「商户全称」标签里（真机样本 Apple Distribution International limited）。
-        var merchant = extractBestMerchant(lines)
-        if (merchant.isBlank()) merchant = PaymentMerchantLocator.locateAboveAmount(lines).orEmpty()
+        val labelMerchant = extractBestMerchant(lines)
+        val positionedMerchant = PaymentMerchantLocator.locateAboveAmount(lines).orEmpty()
+        var merchant = when {
+            positionedMerchant.isBlank() -> labelMerchant
+            labelMerchant.isBlank() -> positionedMerchant
+            // v1.3.24：真机 OCR 把「商户全称」写成繁体「商戶全称」，代码只认简体，
+            // 标签路径于是抓到「商户单号」残片或「_张令娇」这类短名；此时金额上方的
+            // 实体名（真机样本「聚客互动」）更可信。长名仍以标签为准，避免覆盖
+            // Apple Distribution International limited 这类被拆行的完整英文名。
+            labelMerchant.length <= 6 -> positionedMerchant
+            else -> labelMerchant
+        }
         // 受 [规则一] 约束：上面两条都没拿到商户，且文本里有独占一行的「财付通」时，
         // 向上回溯最近 3 行找真实商户（小程序名 / 店铺品牌 / 含 SKU 的商品行）。
         // 放在最后一步：只在其它路径都失败时兜底，绝不覆盖已有的有效商户。
@@ -130,7 +140,11 @@ class PaymentTextAnalyzer @Inject constructor() {
             }
 
             fun consider(raw: String, base: Int) {
-                val fen = Money.parse(raw) ?: return
+                // v1.3.24：微信账单详情金额写成「-21.60」，负号只表示支出方向，
+                // 不是「金额为负」。旧逻辑 fen <= 0 直接淘汰它，结果选中了页面下方
+                // 一个无关的孤立数字 49（用户真机：21.60 被记成 49 元）。
+                val parsed = Money.parse(raw) ?: return
+                val fen = if (parsed < 0L) -parsed else parsed
                 if (fen <= 0L) return
                 if (!isPlausibleAmount(line, raw)) return
                 var score = base
@@ -139,6 +153,11 @@ class PaymentTextAnalyzer @Inject constructor() {
                 if (paidConfirmed) score += 8
                 if (line.contains("¥") || line.contains("￥")) score += 20
                 if (line.endsWith("元") || line.contains("元")) score += 8
+                // v1.3.24：带小数的是真实扣款；孤立短整数多半是数量 / 人数 / 序号（如群收款的 49）。
+                if (raw.contains('.')) score += 12 else if (
+                    fen < 10_000L && AMOUNT_STRONG_LABELS.none { it in line } &&
+                    !line.contains("¥") && !line.contains("￥") && !line.contains("元")
+                ) score -= 8
                 val candidate = Candidate(fen, score, index)
                 if (best == null || candidate.score > best!!.score) best = candidate
             }
@@ -151,6 +170,9 @@ class PaymentTextAnalyzer @Inject constructor() {
             // 上面三条正则全部命中不到 → 表现为「识别到付款但识别不出金额」。
             // 分值压到最低，有标签/符号的行永远优先。
             AMOUNT_BARE.find(line)?.groupValues?.get(1)?.let { consider(it, 3) }
+            // v1.3.24：OCR 常把负号识别成中文「一」或长横（真机原文「一21.60」）。
+            // 只接受「一/—/－/- + 带小数数字」这一种形态，避免把普通中文行当金额。
+            AMOUNT_GARBLED_MINUS.find(line)?.groupValues?.get(1)?.let { consider(it, 6) }
         }
         return best?.fen
     }
@@ -333,6 +355,8 @@ class PaymentTextAnalyzer @Inject constructor() {
         private val AMOUNT_YUAN = SafeRegex.of("([0-9][0-9,]*(?:\\.\\d{1,2})?)\\s*元")
         /** v1.3.9：整行纯数字（允许 -/+ 与货币符号），兼容微信账单详情的「-23.00」金额节点。 */
         private val AMOUNT_BARE = SafeRegex.of("^[-+−]?(?:¥|￥)?([0-9][0-9,]*(?:\\.\\d{1,2})?)$")
+        /** v1.3.24：OCR 把负号识别成中文「一」/长横的金额行，如「一21.60」。 */
+        private val AMOUNT_GARBLED_MINUS = SafeRegex.of("^[一—−－-]\\s*([0-9][0-9,]*(?:\\.\\d{1,2})?)$")
 
         private val AMOUNT_STRONG_LABELS = listOf("实付", "付款金额", "支付金额", "扣款金额", "交易金额")
         private val NON_PAYMENT_AMOUNT_HINTS = listOf("余额", "剩余", "可用", "优惠", "红包", "积分", "退款", "返现")
@@ -363,7 +387,9 @@ class PaymentTextAnalyzer @Inject constructor() {
          */
         private val MERCHANT_BARE_LABELS = setOf(
             "商户全称", "商户名称", "商户简称", "商户", "商家",
-            "收款方", "收款人", "收款单位", "交易对方", "付款给", "付款至"
+            "收款方", "收款人", "收款单位", "交易对方", "付款给", "付款至",
+            // v1.3.24：真机 OCR 把「户」识别成繁体「戶」，旧词表整条失效
+            "商戶全称", "商戶名称", "商戶简称", "商戶"
         )
         /**
          * v1.3.10：标签残片。
@@ -375,7 +401,9 @@ class PaymentTextAnalyzer @Inject constructor() {
          * 这些词只可能是标签的一部分，永远不能当商户值。
          */
         private val MERCHANT_LABEL_FRAGMENTS = setOf(
-            "全称", "简称", "名称", "商户全称", "商户简称", "商户名称"
+            "全称", "简称", "名称", "商户全称", "商户简称", "商户名称",
+            // v1.3.24：「商户单号 / 交易单号」里的「单号」不是商户值
+            "单号", "商戶全称", "商戶简称", "商戶名称"
         )
         private val MERCHANT_EXCLUDES = listOf(
             "付款方式", "支付方式", "零钱", "余额", "银行卡", "订单", "单号", "时间", "备注",

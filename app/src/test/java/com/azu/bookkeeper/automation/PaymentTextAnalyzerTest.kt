@@ -363,4 +363,60 @@ class PaymentTextAnalyzerTest {
         """.trimIndent()
         assertEquals("喜茶点单小程序", analyzer.analyze(text).merchant)
     }
+
+    // ---------- v1.3.24：真机原文（微信账单详情，繁体 OCR + 负号乱码） ----------
+
+    @Test
+    fun `真机原文负号金额与繁体标签不再抽错`() {
+        val text = """
+            07:31 鱼
+            X
+            当前状态
+            支付时间
+            商品
+            商戶全称
+            收单机构
+            支付方式
+            交易单号
+            商户单号
+            账单眼务
+            IOT
+            支付成功
+            聚客互动
+            -21.60
+            账单已存在
+            2026年11月22日18:38:42
+            111845
+            96112330-D1800554611
+            PA10152611221838351 8005546
+            商戶_张令娇
+            49
+            拉卡拉支付股份有限公司
+            中信銀行储蓄卡(9508)
+            @对订单有疑惑
+            全部账单
+            45000005372026112295472155
+            095828
+            79
+            20261122110113130266250679
+            E发起群收款。
+        """.trimIndent()
+        val r = analyzer.analyze(text)
+        assertEquals(2_160L, r.amountFen)
+        assertEquals("聚客互动", r.merchant)
+    }
+
+    @Test
+    fun `OCR把负号识别成一仍抽到金额`() {
+        val text = """
+            支付成功
+            聚客互动
+            一21.60
+            49
+            付款方式：中信銀行储蓄卡(9508)
+        """.trimIndent()
+        val r = analyzer.analyze(text)
+        assertEquals(2_160L, r.amountFen)
+        assertEquals("聚客互动", r.merchant)
+    }
 }

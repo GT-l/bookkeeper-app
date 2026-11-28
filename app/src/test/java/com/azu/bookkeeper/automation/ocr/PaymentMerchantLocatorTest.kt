@@ -62,4 +62,23 @@ class PaymentMerchantLocatorTest {
     fun `只有金额没有上方文本时不猜`() {
         assertNull(PaymentMerchantLocator.locateAboveAmount(listOf("¥21.60", "付款方式：零钱")))
     }
+
+    // ---------- v1.3.24：真机原文 ----------
+
+    @Test
+    fun `金额上方的中文商户不会被金额乱码或通道名抢走`() {
+        val lines = listOf(
+            "商戶全称", "收单机构", "支付方式", "交易单号", "商户单号",
+            "账单眼务", "IOT", "支付成功", "聚客互动", "-21.60",
+            "账单已存在", "商戶_张令娇", "49", "拉卡拉支付股份有限公司",
+            "中信銀行储蓄卡(9508)"
+        )
+        assertEquals("聚客互动", PaymentMerchantLocator.locateAboveAmount(lines))
+    }
+
+    @Test
+    fun `OCR负号乱码行不当商户`() {
+        val lines = listOf("一21.60", "支付成功", "49")
+        assertNull(PaymentMerchantLocator.locateAboveAmount(lines))
+    }
 }

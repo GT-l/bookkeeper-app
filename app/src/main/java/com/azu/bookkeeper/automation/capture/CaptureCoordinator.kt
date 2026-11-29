@@ -84,7 +84,15 @@ class CaptureCoordinator @Inject constructor(
         // v1.3.22 问题五方案 E：新事件到来时按 24h 节流清理终态事件，防止事件表只增不减。
         // v1.3.27：删行不等于文件变小（腾出的页进了 freelist），真删到了行才顺带回收一次空间。
         val pruned = runCatching { pruneEvents() }.getOrDefault(false)
-        if (pruned) runCatching { reclaimSpace() }
+        if (pruned) {
+            // runCatching 的 lambda 推断不出 suspend 返回值类型（T-v1.3.27 CI 编译失败点），
+            // 这里显式 try/catch：回收失败绝不能让本笔入账中断。
+            try {
+                reclaimSpace()
+            } catch (e: Exception) {
+                Timber.w(e, "数据库空间回收失败，下次清理再试")
+            }
+        }
 
         // 2) 落库捕获事件（PENDING 非终态）
         // v1.3.22 问题五方案 A：raw_text 全量落库是数据库膨胀主因，截断到与账单同一口径。

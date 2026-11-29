@@ -1067,8 +1067,9 @@ check("T-DB-13 原文按真实字节统计", "CAST(raw_text AS BLOB)" in reclaim
 check("T-DB-14 快照含行数与空闲页", "val freePages" in reclaimer and "val eventRows" in reclaimer and "val billRows" in reclaimer)
 check("T-DB-15 统计失败不抛异常", "fun stats(): DbSpaceStats? = runCatching" in reclaimer)
 check("T-DB-16 只要真删到行才回收", "val pruned = runCatching { pruneEvents() }.getOrDefault(false)" in coordinator
-      and "if (pruned) runCatching { reclaimSpace() }" in coordinator)
-check("T-DB-17 回收异常不阻断入库", "runCatching { reclaimSpace() }" in coordinator)
+      and "if (pruned) {" in coordinator and "reclaimSpace()" in coordinator)
+check("T-DB-17 回收异常不阻断入库", "try {" in coordinator and "reclaimSpace()" in coordinator
+      and "数据库空间回收失败，下次清理再试" in coordinator)
 check("T-DB-18 只清理终态事件的规则未被放宽",
       "DELETE FROM capture_events WHERE created_at < :beforeMillis AND status IN (2, 3, 4)" in capture_dao)
 check("T-DB-19 存储排查显示空闲可回收", "空闲 ${formatStorageSize(stats.freeBytes)}" in storage_ui)

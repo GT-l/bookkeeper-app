@@ -113,17 +113,26 @@ object WechatBillParser {
         // 先向上：多数版式商户在金额上方
         for (index in amountIndex - 1 downTo maxOf(0, amountIndex - LOOK_UP_LINES)) {
             val text = lines[index]
+            // 标签行（「商户 喜茶」/「Payee: Apple Store」）取标签值，不取整行
+            labelledValueOf(text)?.let { if (isMerchantCandidate(it)) return it }
             if (!isCandidateAt(text)) continue
             return text
         }
         // 再向下：样本2 这类「支付成功 / 金额 / 商户名」版式
         for (index in amountIndex + 1..minOf(lines.lastIndex, amountIndex + LOOK_DOWN_LINES)) {
             val text = lines[index]
+            labelledValueOf(text)?.let { if (isMerchantCandidate(it)) return it }
             if (isLabelLine(text)) break
             if (!isCandidateAt(text)) continue
             return text
         }
         return null
+    }
+
+    /** 从「标签 + 值」的行里取标签值；不是标签行返回 null。 */
+    private fun labelledValueOf(text: String): String? {
+        val value = LABEL_WITH_VALUE.find(text)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        return value.takeIf { it.isNotBlank() && it != text }
     }
 
     private fun isCandidateAt(text: String): Boolean =
@@ -140,7 +149,8 @@ object WechatBillParser {
             for (offset in 1..LABEL_LOOK_DOWN) {
                 val value = lines.getOrNull(index + offset)?.trim().orEmpty()
                 if (value.isEmpty()) continue
-                if (isLabelLine(value)) continue
+                // 下一行又是标签（付款金额 / 交易时间 / 订单号）说明当前标签没有值，停止下探
+                if (isLabelLine(value)) break
                 if (!isMerchantCandidate(value)) break
                 return value
             }
@@ -179,6 +189,9 @@ object WechatBillParser {
         if (LABEL_FRAGMENTS.any { value == it }) return false
         if (UI_WORDS.any { value == it }) return false
         if (!value.any { it.isLetter() || it.code in 0x4E00..0x9FFF }) return false
+        // 带货币符号 / 以字段标签开头（「付款金额 ¥128.50」）都不是商户名
+        if (value.contains("¥") || value.contains("￥")) return false
+        if (LABEL_EXACT.any { value.startsWith(it) }) return false
         // 纯英文：至少 4 个字符，且不能全是 2~3 字母的渠道/设备标记
         val hasCjk = value.any { it.code in 0x4E00..0x9FFF }
         if (!hasCjk) {
@@ -255,7 +268,7 @@ object WechatBillParser {
     )
 
     private val LABEL_WITH_VALUE = SafeRegex.of(
-        """^(?:商户全称|商户名称|商户简称|商户|商家|店铺名称|收款方|收款人|交易对方|付款给|付款至|支付方式|付款方式|转账说明)\s*[:：]?\s*(.+)$"""
+        """^(?:(?:商户全称|商户名称|商户简称|商户|商家|店铺名称|收款方|收款人|交易对方|付款给|付款至|支付方式|付款方式|转账说明)|(?i:Merchant(?: Name)?|Payee|Beneficiary|Store))\s*[:：]?\s*(.+)$"""
     )
 
     private val PAYMENT_CHANNEL_LABEL = SafeRegex.of("""(?:支付方式|付款方式)""")

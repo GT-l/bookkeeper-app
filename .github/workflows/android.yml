@@ -81,9 +81,9 @@ jobs:
           fi
           chmod +x gradlew
 
-      - name: Static consistency tests (v1.3.25)
+      - name: Static consistency tests (v1.3.26)
         shell: bash
-        run: python3 scripts/verify_v1_3_25.py
+        run: python3 scripts/verify_v1_3_26.py
 
       - name: Build debug APK
         shell: bash
@@ -147,29 +147,35 @@ jobs:
         if: success()
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.3.25-debug
-          name: 少花点儿 v1.3.25 (Debug APK)
+          tag_name: v1.3.26-debug
+          name: 少花点儿 v1.3.26 (Debug APK)
           body: |
-            # 少花点儿 v1.3.25
+            # 少花点儿 v1.3.26
 
             下载 `bookkeeper-debug.apk`（Android 8.0+）覆盖安装即可，账单不丢。
 
-            ## 本版重点
+            ## 本版：微信账单页按真实版式重做
 
-            - **自动触发不再依赖无障碍事件**：真机诊断显示当天 1090 条事件**全部来自 App 自己**，
-              微信支付页一条都没投递；事件驱动链路再完善也收不到。现在无障碍服务自己
-              每 2.5 秒扫描当前窗口，命中支付应用包名就走同一套识别与提交
-              （指纹 + 静默期去重照旧生效，不会重复记账）。
-            - **通用 OCR 归一化，不做特调**：上一版把「商戶全称 / 当前狀态」一个个塞词表，
-              本质是打补丁。现在在入口统一做字形归一化（戶→户、狀→状、聞→间、銀→银…），
-              下游只维护一套简体词表——同一类错字以后自动生效。
-            - **英文商户**：支持 Merchant / Payee / Beneficiary / Store 标签，
-              以及被拆行的英文名自动拼接（Apple Distribution International + limited）。
-              短英文渠道标记仍按结构规则排除，不硬编码品牌名。
+            上一版主动扫描已启动，但日志里零识别 —— 因为它只读无障碍节点，
+            微信账单页节点是空的就直接返回，**没有走截图 OCR**。这是「仍不触发」的直接原因。
 
-            ## 沿用
-            v1.3.24：负号金额取绝对值、金额上方定位商户；v1.3.23：微信全场景最终页判定；
-            v1.3.22：转账静默期 60 秒；v1.3.17：ML Kit 显式初始化。
+            - **主动扫描修复**：空文本不再早退，交由 UNKNOWN 分支触发截图 OCR 兜底。
+            - **OCR 带坐标**：ML Kit 的行级 bbox 之前被丢弃。现在 OcrLine 一路透传到解析器，
+              跨进程与截图兜底链路都保留。
+            - **商户按版面定位**：新增微信账单适配器，P0 = LOGO 下方**居中标题行**
+              （有坐标时按 |cx - W/2| < 15%W 判定），无坐标时用「金额上溯 / 下探」，
+              再降级到「商户全称」标签；都没有则留空并标记待确认，**绝不回填财付通 / 网联 / 银行**。
+            - **英文商户**：居中带不限语言，英文拆行（Apple Distribution International / limited）
+              自动拼接。
+            - **通道单独成字段**：支付方式 / 付款方式写入 payment_channel，
+              商户全称写入 merchant_full_name 备用，不覆盖展示名。
+
+            ## 安全边界
+            待支付 / 付款码 / AA 发起页仍不记账；无原文支撑的版式不改规则；
+            转账 / 红包判定文件 SHA-256 冻结。
+
+            ## 验证
+            静态检查 5xx 项；新增 WechatBillParser 单测覆盖工单样本 1~4、英文、黑名单。
 
             ## 隐私
             账单数据只存本机，不上传。检查更新只读取公开 Releases。

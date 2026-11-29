@@ -29,7 +29,11 @@ data class OcrIpcPayload(
     val confidence: Float = 0f,
     val blocks: Int = 0,
     /** v1.3.16：识别失败原因。空文本 + error 非空 = 引擎异常；两者都空 = 图里确实没字。 */
-    val error: String? = null
+    val error: String? = null,
+    /** v1.3.26：行级坐标（受微信账单适配模块约束），跨进程透传给版面判定。 */
+    val lines: List<OcrLine> = emptyList(),
+    val pageWidth: Int = 0,
+    val pageHeight: Int = 0
 )
 
 data class OcrIpcResult(val payload: OcrIpcPayload?, val error: String?)
@@ -108,7 +112,7 @@ class OcrIpcClient @Inject constructor(
             "本地识别完成 ${r.rawText.length} 字 blocks=${r.blockCount}（$why）"
         )
         OcrIpcResult(
-            OcrIpcPayload(r.rawText, r.confidence, r.blockCount, r.error),
+            OcrIpcPayload(r.rawText, r.confidence, r.blockCount, r.error, r.lines, r.pageWidth, r.pageHeight),
             r.error
         )
     }.getOrElse { e ->
@@ -193,7 +197,10 @@ class OcrWorkerService : Service() {
                         text = result.rawText,
                         confidence = result.confidence,
                         blocks = result.blockCount,
-                        error = result.error
+                        error = result.error,
+                        lines = result.lines,
+                        pageWidth = result.pageWidth,
+                        pageHeight = result.pageHeight
                     )
                     File(outPath).writeText(Json.encodeToString(OcrIpcPayload.serializer(), payload))
                 } finally {

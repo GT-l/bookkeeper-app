@@ -288,7 +288,8 @@ class LightweightCapture @Inject constructor(
                         )
                     }
                     rawText = listOf(rawText, payload.text).filter { it.isNotBlank() }.joinToString("\n")
-                    val ocrFields = extract(rawText, parseTraceEnabled)
+                    // v1.3.26：把 OCR 行坐标带进去，版面解析器才能按「居中标题行」找商户
+                    val ocrFields = extract(rawText, parseTraceEnabled, payload.lines)
                     val amountFen = ocrFields.amountFen
                     if (amountFen != null) {
                         // 统一用抽取置信度做分流依据（OCR 引擎置信度只反映字符清晰度，不代表字段抽对）
@@ -326,9 +327,13 @@ class LightweightCapture @Inject constructor(
     }
 
     /** 一次分析同时拿到金额 / 商户 / 购买内容 / 置信度，避免同一段文本重复跑三遍正则。 */
-    private fun extract(text: String, includeTrace: Boolean = false): ScreenFields {
+    private fun extract(
+        text: String,
+        includeTrace: Boolean = false,
+        layout: List<com.azu.bookkeeper.automation.ocr.OcrLine> = emptyList()
+    ): ScreenFields {
         if (text.isBlank()) return ScreenFields()
-        val analysis = runCatching { analyzer.analyze(text, includeTrace) }.getOrNull()
+        val analysis = runCatching { analyzer.analyze(text, includeTrace, layout) }.getOrNull()
         if (includeTrace && analysis?.trace?.isNotBlank() == true) {
             com.azu.bookkeeper.core.CaptureLog.i(context, "OCR", "解析轨迹 ${analysis.trace}")
         }

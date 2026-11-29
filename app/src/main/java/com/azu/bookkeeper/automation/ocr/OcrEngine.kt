@@ -109,7 +109,28 @@ class OcrEngine @Inject constructor(
         } else {
             lines.map { line: Text.Line -> line.confidence }.average().toFloat().coerceIn(0f, 1f)
         }
-        return OcrResult(rawText = text.text, confidence = confidence, blockCount = blocks.size)
+        // v1.3.26：保留行级坐标。微信账单页的商户是「LOGO 下方居中一行」，
+        // 没有坐标就只能按行序猜，必然把左对齐的标签值当成商户。
+        val positioned = lines.mapNotNull { line ->
+            val box = line.boundingBox ?: return@mapNotNull null
+            OcrLine(
+                text = line.text,
+                left = box.left,
+                top = box.top,
+                right = box.right,
+                bottom = box.bottom
+            )
+        }
+        val width = runCatching { image.width }.getOrDefault(0)
+        val height = runCatching { image.height }.getOrDefault(0)
+        return OcrResult(
+            rawText = text.text,
+            confidence = confidence,
+            blockCount = blocks.size,
+            lines = positioned,
+            pageWidth = width,
+            pageHeight = height
+        )
     }
 
     /** 释放底层识别器（可选，进程退出时系统亦会回收）。 */

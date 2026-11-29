@@ -23,5 +23,7 @@ data class CaptureEvent(
     /** v1.3.6：收银台阶段缓存下来的金额（分），成功页字段缺失时补齐。 */
     val pendingAmountFen: Long = 0L,
     /** v1.3.6：收银台阶段缓存下来的商户。 */
-    val pendingMerchant: String = ""
+    val pendingMerchant: String = "",
+    /** v1.3.26 · 受微信账单适配模块约束：OCR 行级坐标，供「居中标题行」版面判定。 */
+    val ocrLines: List<com.azu.bookkeeper.automation.ocr.OcrLine> = emptyList()
 )

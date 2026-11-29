@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.automation.ocr
 
+import com.azu.bookkeeper.automation.capture.WechatBillParser
 import com.azu.bookkeeper.core.Money
 import com.azu.bookkeeper.core.SafeRegex
 import javax.inject.Inject
@@ -27,28 +28,30 @@ import javax.inject.Singleton
 @Singleton
 class PaymentTextAnalyzer @Inject constructor() {
 
-    fun analyze(rawText: String, includeTrace: Boolean = false): PaymentAnalysis {
+    fun analyze(
+        rawText: String,
+        includeTrace: Boolean = false,
+        /** v1.3.26：OCR 行级坐标，供微信账单「居中标题行」判定；文本源为空。 */
+        layout: List<OcrLine> = emptyList()
+    ): PaymentAnalysis {
         // v1.3.25：统一在入口归一化繁体 / OCR 形近字，下游词表只维护简体一套。
         val lines = OcrTextNormalizer.normalizeLines(rawText)
         val paidConfirmed = lines.any { line -> PAID_OK_KEYWORDS.any { it in line } }
         val paymentRejected = lines.any { line -> PAID_BAD_KEYWORDS.any { it in line } }
 
         val amountFen = extractBestAmount(lines, paidConfirmed)
-        // v1.3.23 · 受 [问题四-位置规则] 约束：微信支付成功页里真正的收款方只在金额上方，
-        // 金额下方是付款方式 / 单号 / 时间。
-        // 顺序：显式标签字段（商户全称 / 收款方）最精确，先走；它失败（常见「只有金额+小程序名」
-        // 的支付成功页）才按位置从金额上方定位；最后才是通道回溯。
-        // 不能让定位器抢在标签前面：英文商户被拆成多行时，金额上方只是首行「Apple」，
-        // 完整名称在下方「商户全称」标签里（真机样本 Apple Distribution International limited）。
+        // v1.3.26 · 受微信账单适配模块约束：先走版面解析器。
+        // 它的 P0 是「LOGO 下方居中标题行」（有坐标），其次「金额上溯」，最后标签兜底，
+        // 并且强制排除收单机构 / 通道名。旧的标签与定位器逻辑作为进一步降级。
+        val bill = WechatBillParser.resolve(lines, layout)
         val labelMerchant = extractBestMerchant(lines)
         val positionedMerchant = PaymentMerchantLocator.locateAboveAmount(lines).orEmpty()
         var merchant = when {
+            bill.name.isNotBlank() -> bill.name
             positionedMerchant.isBlank() -> labelMerchant
             labelMerchant.isBlank() -> positionedMerchant
-            // v1.3.24：标签路径偶尔抓到「单号」残片或「_张令娇」这类短名，
-            // 此时金额上方的实体名（真机样本「聚客互动」）更可信。长名仍以标签为准，
-            // 避免覆盖 Apple Distribution International limited 这类拆行的完整英文名。
-            // 繁体错字已在入口由 OcrTextNormalizer 统一，不需要在这里逐词处理。
+            // 标签路径偶尔抓到「单号」残片或短名，此时金额上方的实体名更可信；
+            // 长名仍以标签为准，避免覆盖拆行的完整英文名。
             labelMerchant.length <= 6 -> positionedMerchant
             else -> labelMerchant
         }
@@ -89,7 +92,11 @@ class PaymentTextAnalyzer @Inject constructor() {
             goodsWarning = goodsWarning,
             paidConfirmed = paidConfirmed,
             confidence = confidence.coerceIn(0f, 1f),
-            trace = trace
+            trace = trace,
+            merchantFullName = bill.fullName,
+            paymentChannel = bill.channel,
+            merchantSource = bill.source,
+            needsReview = bill.needsReview && merchant.isBlank()
         )
     }
 
@@ -464,5 +471,13 @@ data class PaymentAnalysis(
     val paidConfirmed: Boolean,
     val confidence: Float,
     /** v1.3.22 问题二方案 D：可选解析轨迹；默认空，不参与判定。 */
-    val trace: String = ""
+    val trace: String = "",
+    /** v1.3.26 · 受微信账单适配模块约束：商户全称（备用，不覆盖展示名）。 */
+    val merchantFullName: String = "",
+    /** v1.3.26：支付方式 / 通道（只进这个字段，永远不当商户名）。 */
+    val paymentChannel: String = "",
+    /** v1.3.26：商户来源 centerBand / aboveAmount / labelFallback / none，用于诊断。 */
+    val merchantSource: String = "",
+    /** v1.3.26：商户确实无法确定，调用方应转人工确认而不是自动入账。 */
+    val needsReview: Boolean = false
 )

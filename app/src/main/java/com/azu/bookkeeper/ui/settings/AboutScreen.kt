@@ -90,11 +90,11 @@ fun AboutScreen() {
                             fontWeight = FontWeight.SemiBold
                         )
                         ChangelogRow(
-                            version = "v1.3.25 · 最新",
+                            version = "v1.3.26 · 最新",
                             items = listOf(
-                                "新增主动扫描：微信不投递无障碍事件时也能自动识别支付结果页",
-                                "OCR 文本统一归一化，繁体 / 形近字一类问题一次解决，不再逐词补丁",
-                                "支持英文商户：Merchant/Payee 标签与拆行英文名自动拼接"
+                                "微信账单页重做：按「LOGO 下方居中标题行」定位商户，不再靠行序猜",
+                                "修复主动扫描空转：节点为空时也会转截图 OCR，不再什么都不做",
+                                "英文商户居中/拆行都能识别；通道名与银行在任何路径都不会当商户"
                             )
                         )
                         ChangelogRow(

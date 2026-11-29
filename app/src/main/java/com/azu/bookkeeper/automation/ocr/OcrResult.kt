@@ -6,7 +6,12 @@ data class OcrResult(
     val confidence: Float,
     val blockCount: Int = 0,
     /** v1.3.16：识别器本身抛异常时的原因。空文本 + error 非空 = 引擎坏了，不是页面没字。 */
-    val error: String? = null
+    val error: String? = null,
+    /** v1.3.26：带坐标的文本行，供「居中标题行」版面判定使用；文本源为空。 */
+    val lines: List<OcrLine> = emptyList(),
+    /** v1.3.26：原图宽度（像素），用于计算居中带。0 表示未知。 */
+    val pageWidth: Int = 0,
+    val pageHeight: Int = 0
 )
 
 /** 正则抽取出的账单字段。 */

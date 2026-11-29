@@ -270,7 +270,9 @@ class PaymentAccessibilityService : AccessibilityService() {
      * 避免两条链路判定口径漂移；静默期与指纹去重仍在 submitCapture 内生效。
      */
     private fun processScreenText(packageName: String, className: String, text: String) {
-        if (text.isBlank()) return
+        // v1.3.26：不再对空文本早退。微信账单页节点本来就是空的，
+        // 早退会让主动扫描永远空转（真机：扫描已启动但零识别）。
+        // 空文本交给 UNKNOWN 分支触发截图 OCR 兜底。
         val parser = runCatching { deps.parser() }.getOrNull() ?: return
         val recognition = PaymentScreenRecognizer.classify(packageName, className, text)
         val sparse = ScreenTextCollector.isSparse(text)
@@ -417,7 +419,9 @@ class PaymentAccessibilityService : AccessibilityService() {
         packageName: String,
         className: String,
         recognition: PaymentScreenRecognizer.Recognition,
-        text: String
+        text: String,
+        /** v1.3.26：截图 OCR 的行坐标；节点读屏链路为空。 */
+        ocrLines: List<com.azu.bookkeeper.automation.ocr.OcrLine> = emptyList()
     ) {
         if (text.isBlank()) return
         val now = System.currentTimeMillis()
@@ -462,7 +466,7 @@ class PaymentAccessibilityService : AccessibilityService() {
         scope.launch {
             runCatching {
                 withContext(dispatcher) {
-                    parseAndCapture(packageName, recognition, text, now, parser, dispatcher)
+                    parseAndCapture(packageName, recognition, text, now, parser, dispatcher, ocrLines)
                 }
             }.onFailure { t ->
                 timber.log.Timber.w(t, "accessibility parse failed (service kept alive)")
@@ -612,7 +616,8 @@ class PaymentAccessibilityService : AccessibilityService() {
                 )
                 submitCapture(
                     parser, packageName, className, recognition,
-                    ScreenTextCollector.refine(packageName, ocrText)
+                    ScreenTextCollector.refine(packageName, ocrText),
+                    ocrLines = ipc.payload?.lines.orEmpty()
                 )
             }.onFailure { t ->
                 timber.log.Timber.w(t, "screenshot fallback failed (service kept alive)")
@@ -677,7 +682,8 @@ class PaymentAccessibilityService : AccessibilityService() {
         text: String,
         eventTime: Long,
         parser: AccessibilityCaptureParser,
-        dispatcher: kotlinx.coroutines.CoroutineDispatcher
+        dispatcher: kotlinx.coroutines.CoroutineDispatcher,
+        ocrLines: List<com.azu.bookkeeper.automation.ocr.OcrLine> = emptyList()
     ) {
         val eventId = generateEventId(packageName, text)
         val tagger = runCatching { deps.tagger() }.getOrNull()
@@ -696,7 +702,7 @@ class PaymentAccessibilityService : AccessibilityService() {
             scene = recognition.scene,
             pendingAmountFen = pending?.amountFen ?: 0L,
             pendingMerchant = pending?.merchant.orEmpty()
-        )
+        ).copy(ocrLines = ocrLines)
         // 已带进事件，清掉缓存避免污染下一笔
         if (pending != null) PendingPaymentCache.clear(packageName)
         val coordinator = runCatching { deps.coordinator() }.getOrNull() ?: return

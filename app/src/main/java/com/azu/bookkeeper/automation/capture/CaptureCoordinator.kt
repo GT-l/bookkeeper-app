@@ -180,7 +180,7 @@ class CaptureCoordinator @Inject constructor(
                     automationSettings.parseTraceEnabled.first()
                 }.getOrDefault(false)
                 val analysis = runCatching {
-                    analyzer.analyze(event.rawText, includeTrace = traceOn)
+                    analyzer.analyze(event.rawText, includeTrace = traceOn, layout = event.ocrLines)
                 }.getOrNull()
                 if (analysis != null && analysis.trace.isNotBlank()) {
                     Timber.i("parse trace: %s", analysis.trace)

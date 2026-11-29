@@ -28,7 +28,8 @@ import javax.inject.Singleton
 class PaymentTextAnalyzer @Inject constructor() {
 
     fun analyze(rawText: String, includeTrace: Boolean = false): PaymentAnalysis {
-        val lines = rawText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        // v1.3.25：统一在入口归一化繁体 / OCR 形近字，下游词表只维护简体一套。
+        val lines = OcrTextNormalizer.normalizeLines(rawText)
         val paidConfirmed = lines.any { line -> PAID_OK_KEYWORDS.any { it in line } }
         val paymentRejected = lines.any { line -> PAID_BAD_KEYWORDS.any { it in line } }
 
@@ -44,10 +45,10 @@ class PaymentTextAnalyzer @Inject constructor() {
         var merchant = when {
             positionedMerchant.isBlank() -> labelMerchant
             labelMerchant.isBlank() -> positionedMerchant
-            // v1.3.24：真机 OCR 把「商户全称」写成繁体「商戶全称」，代码只认简体，
-            // 标签路径于是抓到「商户单号」残片或「_张令娇」这类短名；此时金额上方的
-            // 实体名（真机样本「聚客互动」）更可信。长名仍以标签为准，避免覆盖
-            // Apple Distribution International limited 这类被拆行的完整英文名。
+            // v1.3.24：标签路径偶尔抓到「单号」残片或「_张令娇」这类短名，
+            // 此时金额上方的实体名（真机样本「聚客互动」）更可信。长名仍以标签为准，
+            // 避免覆盖 Apple Distribution International limited 这类拆行的完整英文名。
+            // 繁体错字已在入口由 OcrTextNormalizer 统一，不需要在这里逐词处理。
             labelMerchant.length <= 6 -> positionedMerchant
             else -> labelMerchant
         }
@@ -379,7 +380,7 @@ class PaymentTextAnalyzer @Inject constructor() {
         // 这里字符类只保留「普通空格 + 中文标点」的否定，语义几乎等价且各版本都能编译。
         // 用 raw string：普通字符串里的 \s 会被 Kotlin 当非法转义，编译就挂。
         private val MERCHANT_LABELLED = SafeRegex.of(
-            """(?:收款方|收款人|收款单位|商户名称|商户全称|商户|商家|交易对方|付款给|付款至|向)\s*[:：]?\s*([^ ，。；;：:]{2,30})"""
+            """(?:(?:收款方|收款人|收款单位|商户名称|商户全称|商户简称|商户|商家|交易对方|付款给|付款至|向)|(?i:Merchant(?: Name)?|Payee|Beneficiary|Store))\s*[:：]?\s*([^ ，。；;：:]{2,40})"""
         )
         /**
          * v1.3.9：标签独占一行的版式（微信账单详情）。
@@ -387,9 +388,7 @@ class PaymentTextAnalyzer @Inject constructor() {
          */
         private val MERCHANT_BARE_LABELS = setOf(
             "商户全称", "商户名称", "商户简称", "商户", "商家",
-            "收款方", "收款人", "收款单位", "交易对方", "付款给", "付款至",
-            // v1.3.24：真机 OCR 把「户」识别成繁体「戶」，旧词表整条失效
-            "商戶全称", "商戶名称", "商戶简称", "商戶"
+            "收款方", "收款人", "收款单位", "交易对方", "付款给", "付款至"
         )
         /**
          * v1.3.10：标签残片。
@@ -402,8 +401,8 @@ class PaymentTextAnalyzer @Inject constructor() {
          */
         private val MERCHANT_LABEL_FRAGMENTS = setOf(
             "全称", "简称", "名称", "商户全称", "商户简称", "商户名称",
-            // v1.3.24：「商户单号 / 交易单号」里的「单号」不是商户值
-            "单号", "商戶全称", "商戶简称", "商戶名称"
+            // 「商户单号 / 交易单号」里的「单号」不是商户值
+            "单号"
         )
         private val MERCHANT_EXCLUDES = listOf(
             "付款方式", "支付方式", "零钱", "余额", "银行卡", "订单", "单号", "时间", "备注",

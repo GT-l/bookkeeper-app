@@ -29,7 +29,9 @@ object PaymentMerchantLocator {
      * @return 金额上方最近的有效收款方；没有则 null
      */
     fun locateAboveAmount(lines: List<String>): String? {
-        val cleaned = lines.map { it.trim() }.filter { it.isNotEmpty() }
+        // v1.3.25：先归一化再匹配，避免为每个繁体错字单独加词表
+        val cleaned = lines.map { OcrTextNormalizer.normalize(it) }.map { it.trim() }
+            .filter { it.isNotEmpty() }
         val amountIndex = cleaned.indexOfFirst { isAmountLine(it) }
         if (amountIndex < 0) return null
 
@@ -41,7 +43,9 @@ object PaymentMerchantLocator {
                 if (isUsablePayee(value)) return clean(value)
             }
             // 普通行：微信支付成功页常见的「喜茶点单小程序」独占一行
-            if (isUsablePayee(line) && looksLikePayee(line)) return clean(line)
+            if (isUsablePayee(line) && looksLikePayee(line)) {
+                return joinLatinContinuation(cleaned, index, clean(line))
+            }
         }
         return null
     }
@@ -93,6 +97,26 @@ object PaymentMerchantLocator {
         return hasCjk && value.length in 2..12 && NON_PAYEE_TEXT.none { it in value }
     }
 
+    /**
+     * 英文商户名常被 OCR / 无障碍节点拆成两行：
+     * `Apple Distribution International` + `limited`。只拼「两行都是纯英文」的情况，
+     * 中文商户、付款方式行、单号行都不会被误拼。
+     */
+    private fun joinLatinContinuation(lines: List<String>, index: Int, first: String): String {
+        if (!isLatinName(first)) return first
+        // 从金额往上找时先遇到拆行的后半段，所以拼接要看上一行。
+        val previous = lines.getOrNull(index - 1)?.trim().orEmpty()
+        if (!isLatinName(previous)) return first
+        val joined = "$previous $first"
+        return if (joined.length <= MAX_PAYEE_LENGTH && isUsablePayee(joined)) joined else first
+    }
+
+    private fun isLatinName(value: String): Boolean =
+        value.length in 2..MAX_PAYEE_LENGTH &&
+            value.none { it.code in 0x4E00..0x9FFF } &&
+            value.any { it.isLetter() } &&
+            value.all { it.isLetterOrDigit() || it.isWhitespace() || it in ".-&'()" }
+
     private fun labelledValue(line: String): String? =
         PAYEE_LABEL.find(line)?.groupValues?.getOrNull(1)?.trim()
 
@@ -102,8 +126,12 @@ object PaymentMerchantLocator {
     private const val LOOK_UP_LINES = 4
     private const val MAX_PAYEE_LENGTH = 40
 
+    /**
+     * 收款方标签：中文 + 英文（Merchant / Payee / Beneficiary / Store）。
+     * 英文大小写用 (?i) 局部开关，避免为每种大小写写一份。
+     */
     private val PAYEE_LABEL = SafeRegex.of(
-        """(?:收款方|收款人|收款单位|商户名称|商户全称|商户简称|商户|商家|交易对方|付款给|付款至)\s*[:：]?\s*([^ ，。；;：:]{2,30})"""
+        """(?:(?:收款方|收款人|收款单位|商户名称|商户全称|商户简称|商户|商家|交易对方|付款给|付款至)|(?i:Merchant(?: Name)?|Payee|Beneficiary|Store))\s*[:：]?\s*([^ ，。；;：:]{2,40})"""
     )
     private val AMOUNT_LINE = SafeRegex.of("^[-+−]?(?:¥|￥)?[0-9][0-9,]*(?:\\.[0-9]{1,2})?元?$")
     private val AMOUNT_AMOUNT = SafeRegex.of("[0-9][0-9,]*(?:\\.[0-9]{1,2})?")
@@ -128,18 +156,13 @@ object PaymentMerchantLocator {
     )
     private val EXCLUDED = listOf(
         "单号", "编号", "流水", "时间", "备注", "说明", "订单", "商品", "金额",
-        "优惠", "红包", "积分", "状态", "客服", "账单", "明细", "记录",
-        // v1.3.24：真机 OCR 把「状态/时间/商户」写成繁体或错字，旧排除表整条漏掉
-        "狀态", "时闻", "眼务", "商戶"
+        "优惠", "红包", "积分", "状态", "客服", "账单", "明细", "记录"
     )
-    private val LABEL_FRAGMENTS = setOf(
-        "全称", "简称", "名称", "商户全称", "商户简称", "商户名称",
-        "商戶全称", "商戶简称", "商戶名称"
-    )
+    private val LABEL_FRAGMENTS = setOf("全称", "简称", "名称", "商户全称", "商户简称", "商户名称")
     private val UI_WORDS = setOf(
         "返回", "完成", "取消", "确认", "更多", "详情", "查看", "支付", "付款",
         "收款", "交易", "成功", "失败", "全屏", "客服", "订单", "账单",
-        "IOT", "当前狀态", "支付时闻", "商戶全称", "全部账单"
+        "当前状态", "全部账单"
     )
     private val NON_PAYEE_TEXT = listOf("支付", "付款", "收款", "交易", "订单", "成功", "失败", "返回")
     private val SHOP_SUFFIXES = listOf(

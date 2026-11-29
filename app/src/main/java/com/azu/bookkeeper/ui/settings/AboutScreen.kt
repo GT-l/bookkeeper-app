@@ -90,11 +90,11 @@ fun AboutScreen() {
                             fontWeight = FontWeight.SemiBold
                         )
                         ChangelogRow(
-                            version = "v1.3.24 · 最新",
+                            version = "v1.3.25 · 最新",
                             items = listOf(
-                                "修复负号金额：-21.60 不再被当成负数丢弃而误记成下方数字 49",
-                                "修复繁体 OCR：「商戶全称 / 当前狀态」等变体不再让商户抽取整条失效",
-                                "商户按金额上方定位：聚客互动等真实收款方优先于单号 / 通道 / 卡号"
+                                "新增主动扫描：微信不投递无障碍事件时也能自动识别支付结果页",
+                                "OCR 文本统一归一化，繁体 / 形近字一类问题一次解决，不再逐词补丁",
+                                "支持英文商户：Merchant/Payee 标签与拆行英文名自动拼接"
                             )
                         )
                         ChangelogRow(

@@ -80,6 +80,39 @@ class PaymentAccessibilityService : AccessibilityService() {
 
     private val scope = CoroutineScope(SupervisorJob())
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    /**
+     * v1.3.25：主动扫描兜底。
+     *
+     * 真机证据（realme RMX3888 / Android 37）：诊断页显示当天 1090 条无障碍事件
+     * **全部来自 App 自己**，微信支付页一条都没投递。事件驱动链路再完善也收不到，
+     * 所以由服务自己定时读当前窗口；只扫描支付白名单内的应用，
+     * 重复提交仍由 submitCapture 的指纹 + 静默期拦住。
+     *
+     * 与摇一摇的区别：摇一摇走截图 OCR，这里走节点读屏（失败时仍会走截图兜底），
+     * 两条链路共用 processScreenText，判定口径一致。
+     */
+    private val screenPollRunnable = object : Runnable {
+        override fun run() {
+            runCatching {
+                val root = runCatching { rootInActiveWindow }.getOrNull()
+                val rawPkg = runCatching { root?.packageName?.toString().orEmpty() }.getOrDefault("")
+                if (PaymentScreenRecognizer.isPaymentPackage(rawPkg)) {
+                    val cls = runCatching { root?.className?.toString().orEmpty() }.getOrDefault("")
+                    val parser = runCatching { deps.parser() }.getOrNull()
+                    if (root != null && parser != null) {
+                        val snapshot = ScreenTextCollector.merge(listOf(parser.collectText(root)))
+                        if (snapshot.isNotBlank()) {
+                            processScreenText(
+                                PaymentScreenRecognizer.normalizePackage(rawPkg), cls, snapshot
+                            )
+                        }
+                    }
+                }
+            }
+            mainHandler.postDelayed(this, SCREEN_POLL_INTERVAL_MS)
+        }
+    }
     private val gestureEntryPoint by lazy {
         EntryPointAccessors.fromApplication(
             applicationContext, QuickGestureEntryPoint::class.java
@@ -184,6 +217,12 @@ class PaymentAccessibilityService : AccessibilityService() {
         runCatching { setupFingerprintGestures() }.onFailure {
             Log.w(TAG, "指纹手势初始化失败（不影响读屏）", it)
         }
+        // v1.3.25：启动主动扫描（事件不投递时的兜底触发源）
+        mainHandler.removeCallbacks(screenPollRunnable)
+        mainHandler.postDelayed(screenPollRunnable, SCREEN_POLL_INTERVAL_MS)
+        com.azu.bookkeeper.core.CaptureLog.i(
+            applicationContext, "A11Y", "主动扫描已启动 间隔=${SCREEN_POLL_INTERVAL_MS}ms"
+        )
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -222,6 +261,17 @@ class PaymentAccessibilityService : AccessibilityService() {
 
         val parser = runCatching { deps.parser() }.getOrNull() ?: return
         val text = readScreenText(parser, event)
+        processScreenText(packageName, className, text)
+    }
+
+    /**
+     * v1.3.25：识别与提交逻辑抽成独立入口。
+     * 事件链路（dispatchEvent）与主动扫描（screenPollRunnable）共用同一套，
+     * 避免两条链路判定口径漂移；静默期与指纹去重仍在 submitCapture 内生效。
+     */
+    private fun processScreenText(packageName: String, className: String, text: String) {
+        if (text.isBlank()) return
+        val parser = runCatching { deps.parser() }.getOrNull() ?: return
         val recognition = PaymentScreenRecognizer.classify(packageName, className, text)
         val sparse = ScreenTextCollector.isSparse(text)
         // v1.3.23 · 受 [问题一-全场景触发] 约束：结构性判定提到分支之前。
@@ -753,6 +803,8 @@ class PaymentAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         com.azu.bookkeeper.core.BootTrace.step("A11Y", "onDestroy")
+        // v1.3.25：服务销毁必须停掉主动扫描，否则 Handler 会继续持有本实例
+        mainHandler.removeCallbacks(screenPollRunnable)
         Log.w(TAG, "无障碍服务已销毁（解绑后的正常销毁）")
         com.azu.bookkeeper.core.CaptureLog.force(
             applicationContext, "A11Y",
@@ -788,6 +840,8 @@ class PaymentAccessibilityService : AccessibilityService() {
         /** v1.3.12：截图 OCR 兜底的最小间隔。 */
         private const val SHOT_FALLBACK_INTERVAL_MS = 15_000L
         private const val ENTRY_LOG_INTERVAL_MS = 5_000L
+        /** v1.3.25：事件不投递时的主动扫描间隔。2.5s 足够覆盖支付结果页停留时间。 */
+        private const val SCREEN_POLL_INTERVAL_MS = 2_500L
         private const val MAX_RETRY = 3
         private const val MAX_SCREEN_TEXT = 6000
 

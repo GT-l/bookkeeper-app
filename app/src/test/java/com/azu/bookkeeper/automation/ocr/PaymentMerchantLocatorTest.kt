@@ -81,4 +81,22 @@ class PaymentMerchantLocatorTest {
         val lines = listOf("一21.60", "支付成功", "49")
         assertNull(PaymentMerchantLocator.locateAboveAmount(lines))
     }
+
+    // ---------- v1.3.25：英文商户 ----------
+
+    @Test
+    fun `英文商户标签与拆行拼接`() {
+        assertEquals(
+            "Apple Store",
+            PaymentMerchantLocator.locateAboveAmount(
+                listOf("Merchant: Apple Store", "¥6.00", "Payment Method: Visa")
+            )
+        )
+        assertEquals(
+            "Apple Distribution International limited",
+            PaymentMerchantLocator.locateAboveAmount(
+                listOf("Apple Distribution International", "limited", "¥6.00")
+            )
+        )
+    }
 }

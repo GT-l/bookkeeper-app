@@ -32,7 +32,9 @@ object WechatPayFinalPageResolver {
      */
     fun isFinalPayPage(text: String): Boolean {
         if (text.isBlank()) return false
-        val compact = text.replace("\n", "").replace("\r", "")
+        // v1.3.25：触发判定同样先归一化，繁体 OCR 不另建词表
+        val compact = com.azu.bookkeeper.automation.ocr.OcrTextNormalizer.normalize(text)
+            .replace("\n", "").replace("\r", "")
             .replace(" ", "").replace("\u00A0", "").replace("\u3000", "")
 
         // 聊天页 / 主界面结构性提示：气泡里的成功词一律不可信

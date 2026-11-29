@@ -419,4 +419,31 @@ class PaymentTextAnalyzerTest {
         assertEquals(2_160L, r.amountFen)
         assertEquals("聚客互动", r.merchant)
     }
+
+    @Test
+    fun `英文商户标签可被识别`() {
+        val text = """
+            Payee: Apple Store
+            ¥6.00
+            Payment Method: Visa
+        """.trimIndent()
+        assertEquals("Apple Store", analyzer.analyze(text).merchant)
+    }
+
+    @Test
+    fun `繁体OCR经归一化后走简体词表`() {
+        val text = """
+            支付成功
+            聚客互动
+            -21.60
+            商戶全称
+            当前狀态
+            支付时闻
+            拉卡拉支付股份有限公司
+            中信銀行储蓄卡(9508)
+        """.trimIndent()
+        val r = analyzer.analyze(text)
+        assertEquals(2_160L, r.amountFen)
+        assertEquals("聚客互动", r.merchant)
+    }
 }

@@ -50,6 +50,9 @@ object PageChromeFilter {
     fun isChrome(text: String): Boolean {
         if (text.isBlank()) return false
         val value = text.trim()
-        return ALL.any { value.contains(it, ignoreCase = true) }
+        if (ALL.any { value.contains(it, ignoreCase = true) }) return true
+        // 「满 30 减 5 可用」中间带空格与数字，词表匹配不到；
+        // 要求「满 + 减 + 数字」同时出现，避免误伤「满记甜品」这类招牌（没有「减」字）。
+        return value.contains('满') && value.contains('减') && value.any { it.isDigit() }
     }
 }

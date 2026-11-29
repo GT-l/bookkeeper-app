@@ -32,7 +32,7 @@ object SamePageGuard {
      */
     fun signature(amountFen: Long?, remark: String, scene: String?): String {
         if (amountFen == null || amountFen <= 0L) return ""
-        val merchant = normalizeRemark(remark)
+        val merchant = remark.normalizeRemark()
         // 单字 / 纯符号的「商户」和页面标题没有区别，不能拿它当判重依据
         if (merchant.length < 2) return ""
         val sceneKey = scene.orEmpty().trim()

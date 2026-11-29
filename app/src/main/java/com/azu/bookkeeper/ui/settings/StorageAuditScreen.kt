@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.azu.bookkeeper.data.local.db.DbSpaceStats
 import com.azu.bookkeeper.ui.common.CuteOutlinedButton
 import com.azu.bookkeeper.ui.common.CutePrimaryButton
 import com.azu.bookkeeper.ui.common.EmptyState
@@ -124,6 +125,8 @@ fun StorageAuditScreen(viewModel: StorageAuditViewModel = hiltViewModel()) {
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 item { SummaryCard(state, viewModel::selectObsolete) }
+                // v1.3.27：数据库体积构成 + 手动整理（回收删除后没释放的空间）
+                state.dbStats?.let { stats -> item { DbSpaceCard(stats, state.organizing, viewModel::organizeDatabase) } }
                 item { TipCard() }
 
                 state.grouped.forEach { (kind, list) ->
@@ -236,6 +239,58 @@ private fun SummaryCard(
                 ) {
                     Text("一键选中旧版本残留（不含备份）")
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DbSpaceCard(
+    stats: DbSpaceStats,
+    organizing: Boolean,
+    onOrganize: () -> Unit
+) {
+    SoftCard(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "当前数据库",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = "约 ${formatStorageSize(stats.totalBytes)}",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            Text(
+                text = "其中空闲 ${formatStorageSize(stats.freeBytes)}" +
+                    "（${(stats.freeRatio * 100).toInt()}%）· " +
+                    "识屏事件 ${stats.eventRows} 行，原文 ${formatStorageSize(stats.eventTextBytes)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+            Text(
+                text = "账单 ${stats.billRows} 行，原文 ${formatStorageSize(stats.billTextBytes)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp)
+            )
+            Text(
+                text = "删除记录不会让文件自动变小——腾出来的空间会留在库里复用，" +
+                    "要「整理」之后才真正还给系统。整理只回收空间，不会删任何账目。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            CuteOutlinedButton(
+                onClick = onOrganize,
+                enabled = !organizing,
+                modifier = Modifier.padding(top = 10.dp).fillMaxWidth()
+            ) {
+                Text(if (organizing) "整理中…" else "整理数据库（回收空闲空间）")
             }
         }
     }

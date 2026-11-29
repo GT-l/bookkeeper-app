@@ -5,6 +5,7 @@ import com.azu.bookkeeper.automation.dedup.CaptureEventPruner
 import com.azu.bookkeeper.automation.dedup.DuplicateDetector
 import com.azu.bookkeeper.automation.dedup.DuplicateRules
 import com.azu.bookkeeper.automation.dedup.PruneCaptureEventsUseCase
+import com.azu.bookkeeper.automation.dedup.SamePageGuard
 import com.azu.bookkeeper.automation.ocr.ConfidenceCalculator
 import com.azu.bookkeeper.automation.ocr.ExtractedFields
 import com.azu.bookkeeper.automation.ocr.FieldExtractor
@@ -20,6 +21,7 @@ import com.azu.bookkeeper.core.getOrNull
 import com.azu.bookkeeper.core.composeRemark
 import com.azu.bookkeeper.core.normalizeRemark
 import com.azu.bookkeeper.data.local.datastore.AutomationSettingsDataStore
+import com.azu.bookkeeper.data.local.db.DatabaseSpaceReclaimer
 import com.azu.bookkeeper.data.local.db.dao.BillDao
 import com.azu.bookkeeper.data.local.db.dao.CaptureDao
 import com.azu.bookkeeper.data.local.db.entity.CaptureEventEntity
@@ -62,6 +64,7 @@ class CaptureCoordinator @Inject constructor(
     private val classifier: ClassificationRuleEngine,
     private val dedup: DuplicateDetector,
     private val pruneEvents: PruneCaptureEventsUseCase,
+    private val reclaimSpace: DatabaseSpaceReclaimer,
     private val verifier: VerificationController,
     private val billRepository: BillRepository,
     private val bookRepository: BookRepository,
@@ -79,7 +82,9 @@ class CaptureCoordinator @Inject constructor(
         if (captureDao.findByEventId(event.eventId) != null) return@withContext
 
         // v1.3.22 问题五方案 E：新事件到来时按 24h 节流清理终态事件，防止事件表只增不减。
-        runCatching { pruneEvents() }
+        // v1.3.27：删行不等于文件变小（腾出的页进了 freelist），真删到了行才顺带回收一次空间。
+        val pruned = runCatching { pruneEvents() }.getOrDefault(false)
+        if (pruned) runCatching { reclaimSpace() }
 
         // 2) 落库捕获事件（PENDING 非终态）
         // v1.3.22 问题五方案 A：raw_text 全量落库是数据库膨胀主因，截断到与账单同一口径。
@@ -265,8 +270,14 @@ class CaptureCoordinator @Inject constructor(
         )
 
         // 6) 去重：短信源用可配容差（默认 180s），其余精确键
+        // v1.3.27：页面**读不到交易时间**时，billTime 落成识屏时刻，精确键每扫一次都不同。
+        // 这类页面（微信支付成功 / 转账成功）用「金额 + 商户 + 场景」的同屏守卫兜 5 分钟，
+        // 否则同一笔退出再进来就会被记成两笔。有交易时间的页面不走这条，避免扩大误挡面。
         val toleranceSec = if (isSms) automationSettings.smsDedupToleranceSec.first() else 0L
-        if (dedup.isDuplicateWithTolerance(candidate, toleranceSec)) {
+        val samePageRepeat = !isSms && screenTimeMillis == null && dedup.isSamePageRepeat(
+            SamePageGuard.signature(candidate.amountFen, displayRemark, event.sceneType)
+        )
+        if (samePageRepeat || dedup.isDuplicateWithTolerance(candidate, toleranceSec)) {
             // 先去重命中不直接丢弃：若近 24 小时内同账本 + 同商户 + 同金额已有 >=2 笔，
             // 本次就是第 3 笔，属于「疑似重复」而不是确定重复——转人工校验让用户判断
             // （用户可能确实连续买了 3 次同价商品）。截图文件此时不删，校对弹窗还要看图。

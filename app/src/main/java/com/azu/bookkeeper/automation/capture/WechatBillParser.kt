@@ -2,6 +2,7 @@ package com.azu.bookkeeper.automation.capture
 
 import com.azu.bookkeeper.automation.ocr.OcrLine
 import com.azu.bookkeeper.automation.ocr.OcrTextNormalizer
+import com.azu.bookkeeper.automation.ocr.PageChromeFilter
 import com.azu.bookkeeper.core.SafeRegex
 import kotlin.math.abs
 
@@ -201,6 +202,8 @@ object WechatBillParser {
         // 带货币符号 / 以字段标签开头（「付款金额 ¥128.50」）都不是商户名
         if (value.contains("¥") || value.contains("￥")) return false
         if (LABEL_EXACT.any { value.startsWith(it) }) return false
+        // v1.3.27：页脚署名 / 营销位 / 客服入口 / 条款链接都不是商户（Umi-OCR 忽略区域思路）
+        if (PageChromeFilter.isChrome(value)) return false
         // 纯英文：至少 4 个字符，且不能全是 2~3 字母的渠道/设备标记
         val hasCjk = value.any { it.code in 0x4E00..0x9FFF }
         if (!hasCjk) {
@@ -239,6 +242,8 @@ object WechatBillParser {
     private fun isNoiseLine(text: String): Boolean {
         val value = text.trim()
         if (UI_WORDS.any { value == it }) return true
+        // v1.3.27：装饰行在「金额上溯」窗口里也只是干扰，直接当噪声跳过
+        if (PageChromeFilter.isChrome(value)) return true
         if (NOISE_KEYWORDS.any { value.contains(it) }) return true
         // 单号 / 卡号 / 长数字
         return LONG_DIGITS.containsMatchIn(value)

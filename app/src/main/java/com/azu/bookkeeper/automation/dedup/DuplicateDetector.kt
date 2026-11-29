@@ -24,6 +24,8 @@ class DuplicateDetector @Inject constructor(
 
     private val recentKeys = ArrayDeque<String>()
     private val seen = HashSet<String>()
+    /** v1.3.27：无交易时间页面的「同屏指纹 → 首次出现时间」。 */
+    private val recentPages = LinkedHashMap<String, Long>()
     private val mutex = Mutex()
 
     /** 精确去重键（与 Bill.dedupKey 语义一致，备注归一化）。 */
@@ -101,6 +103,34 @@ class DuplicateDetector @Inject constructor(
         if (windowHit.amountFen != amount) return false
         if (windowHit.accountFrom != accountId) return false
         return DuplicateRules.merchantMatches(windowHit.remark, remark)
+    }
+
+    /**
+     * 第四层：无交易时间页面的「同屏守卫」（v1.3.27）。
+     *
+     * 只由调用方在**页面读不到交易时间**时调用——那种页面的 billTime 是识屏时刻，
+     * 精确键每扫一次都不同，同一笔会被记成多笔。这里按「金额 + 商户 + 场景」在
+     * [SamePageGuard.WINDOW_MS] 内判同一屏；超窗自动放行，不长期压制。
+     *
+     * 指纹为空（金额 / 商户缺失）一律不判重，避免退化成「同金额即重复」。
+     */
+    suspend fun isSamePageRepeat(
+        signature: String,
+        nowMillis: Long = System.currentTimeMillis(),
+        windowMs: Long = SamePageGuard.WINDOW_MS
+    ): Boolean = mutex.withLock {
+        if (signature.isEmpty()) return@withLock false
+        val previousAt = recentPages[signature]
+        val blocked = SamePageGuard.shouldBlock(previousAt, nowMillis, windowMs)
+        if (!blocked) {
+            // 只保留首次出现时间：反复扫到也只延长到窗口边界，不无限续期
+            recentPages[signature] = nowMillis
+            if (recentPages.size > SamePageGuard.MAX_TRACKED) {
+                val expireBefore = nowMillis - windowMs
+                recentPages.entries.removeAll { it.value < expireBefore }
+            }
+        }
+        blocked
     }
 
     /** 供领域层重用的精确键构造（避免两处字符串拼接漂移）。 */

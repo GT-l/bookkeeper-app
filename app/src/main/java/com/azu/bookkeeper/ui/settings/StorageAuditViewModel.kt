@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.azu.bookkeeper.core.Constants
+import com.azu.bookkeeper.data.local.db.DatabaseSpaceReclaimer
+import com.azu.bookkeeper.data.local.db.DbSpaceStats
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +38,8 @@ import javax.inject.Inject
  */
 @HiltViewModel
 class StorageAuditViewModel @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val spaceReclaimer: DatabaseSpaceReclaimer
 ) : ViewModel() {
 
     enum class Kind(val label: String) {
@@ -71,7 +74,11 @@ class StorageAuditViewModel @Inject constructor(
         val selected: Set<String> = emptySet(),
         val message: String? = null,
         val rootPath: String = "",
-        val lastScanAt: Long = 0L
+        val lastScanAt: Long = 0L,
+        /** v1.3.27：当前数据库的体积构成（页数 / 空闲页 / 原文占用 / 行数）。 */
+        val dbStats: DbSpaceStats? = null,
+        /** 正在整理数据库（VACUUM 重写整库），期间禁用按钮。 */
+        val organizing: Boolean = false
     ) {
         val totalBytes: Long get() = items.sumOf { it.sizeBytes }
         val totalText: String get() = formatStorageSize(totalBytes)
@@ -148,19 +155,58 @@ class StorageAuditViewModel @Inject constructor(
             state.copy(loading = true, message = if (clearMessage) null else state.message)
         }
         viewModelScope.launch {
-            val items = withContext(Dispatchers.IO) { runCatching { scan() }.getOrElse { e ->
-                Timber.w(e, "storage audit scan failed")
-                emptyList()
-            } }
+            val (items, stats) = withContext(Dispatchers.IO) {
+                val scanned = runCatching { scan() }.getOrElse { e ->
+                    Timber.w(e, "storage audit scan failed")
+                    emptyList()
+                }
+                // v1.3.27：体积构成单独读，读失败（库未打开等）只是不显示，不影响文件清单
+                scanned to spaceReclaimer.stats()
+            }
             _uiState.update { state ->
                 state.copy(
                     loading = false,
                     items = items,
+                    dbStats = stats,
                     // 之前选过但这次扫不到的文件（已被删）要从选择里剔除
                     selected = state.selected.intersect(items.map { it.path }.toSet()),
                     rootPath = context.applicationInfo.dataDir
                 )
             }
+        }
+    }
+
+    /**
+     * v1.3.27：手动整理数据库（VACUUM 重写整库，把 freelist 里的空闲页还给系统）。
+     *
+     * 只回收空间，不动任何业务数据；用户删掉的终态事件腾出的空间要等这一步才真正释放。
+     * 库很大时会有短暂耗时，所以在 IO 线程做并禁用按钮。
+     */
+    fun organizeDatabase() {
+        if (_uiState.value.organizing) return
+        _uiState.update { it.copy(organizing = true, message = "正在整理数据库，请稍候…") }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val before = spaceReclaimer.stats()
+                val ok = spaceReclaimer.reclaim(force = true)
+                val after = spaceReclaimer.stats()
+                Triple(ok, before, after)
+            }
+            val (ok, before, after) = result
+            val freed = ((before?.freeBytes ?: 0L) - (after?.freeBytes ?: 0L)).coerceAtLeast(0L)
+            _uiState.update {
+                it.copy(
+                    organizing = false,
+                    dbStats = after,
+                    message = if (ok) {
+                        "数据库已整理，回收 ${formatStorageSize(freed)}"
+                    } else {
+                        "整理没有执行（当前没有可回收空间，或正在下载更新）"
+                    }
+                )
+            }
+            // 文件大小变了，重扫一次列表；保留上面这句话
+            rescan(clearMessage = false)
         }
     }
 

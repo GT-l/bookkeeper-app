@@ -131,7 +131,7 @@ object PaymentMerchantLocator {
      * 英文大小写用 (?i) 局部开关，避免为每种大小写写一份。
      */
     private val PAYEE_LABEL = SafeRegex.of(
-        """(?:(?:收款方|收款人|收款单位|商户名称|商户全称|商户简称|商户|商家|交易对方|付款给|付款至)|(?i:Merchant(?: Name)?|Payee|Beneficiary|Store))\s*[:：]?\s*([^ ，。；;：:]{2,40})"""
+        """(?:(?:收款方|收款人|收款单位|商户名称|商户全称|商户简称|商户|商家|交易对方|付款给|付款至)|(?i:Merchant(?: Name)?|Payee|Beneficiary|Store))\s*[:：]?\s*([^，。；;：:]{2,40})"""
     )
     private val AMOUNT_LINE = SafeRegex.of("^[-+−]?(?:¥|￥)?[0-9][0-9,]*(?:\\.[0-9]{1,2})?元?$")
     private val AMOUNT_AMOUNT = SafeRegex.of("[0-9][0-9,]*(?:\\.[0-9]{1,2})?")

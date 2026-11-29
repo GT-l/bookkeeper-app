@@ -380,7 +380,7 @@ class PaymentTextAnalyzer @Inject constructor() {
         // 这里字符类只保留「普通空格 + 中文标点」的否定，语义几乎等价且各版本都能编译。
         // 用 raw string：普通字符串里的 \s 会被 Kotlin 当非法转义，编译就挂。
         private val MERCHANT_LABELLED = SafeRegex.of(
-            """(?:(?:收款方|收款人|收款单位|商户名称|商户全称|商户简称|商户|商家|交易对方|付款给|付款至|向)|(?i:Merchant(?: Name)?|Payee|Beneficiary|Store))\s*[:：]?\s*([^ ，。；;：:]{2,40})"""
+            """(?:(?:收款方|收款人|收款单位|商户名称|商户全称|商户简称|商户|商家|交易对方|付款给|付款至|向)|(?i:Merchant(?: Name)?|Payee|Beneficiary|Store))\s*[:：]?\s*([^，。；;：:]{2,40})"""
         )
         /**
          * v1.3.9：标签独占一行的版式（微信账单详情）。

@@ -15,8 +15,8 @@
 接入点：`PaymentTextAnalyzer.analyze()`、`PaymentMerchantLocator.locateAboveAmount()`、
 `WechatPayFinalPageResolver.isFinalPayPage()`。下游词表只维护简体一套。
 
-**不做**语义猜测型映射（例如「眼→服」）：真机「账单眼务」中的「账单」本身已在排除表里，
-靠猜字修反而会引入新误判。
+**不做单字级语义猜测**（例如全局 `闻→间` 会误伤「新闻」）。形近字误识只在固定搭配上做
+词组级归一化（`时闻→时间`、`眼务→服务`），集中在一个表里管理，不散落到业务词表。
 
 | 用例 | 输入 | 期望 |
 |---|---|---|

@@ -52,6 +52,16 @@ object OcrTextNormalizer {
         '帳' to '账'
     )
 
+    /**
+     * 形近字误识：只按固定搭配替换，不做单字全局映射。
+     * 例如「闻」是合法汉字（新闻），直接 闻→间 会误伤；但「时闻」只可能是「时间」的误识。
+     * 集中放在这里，比散落到各业务词表里更安全、也更容易扩充。
+     */
+    private val PHRASE_MAP = listOf(
+        "时闻" to "时间",
+        "眼务" to "服务"
+    )
+
     private val SYMBOL_MAP = mapOf(
         '：' to ':',
         '￥' to '¥',
@@ -61,8 +71,12 @@ object OcrTextNormalizer {
 
     fun normalize(text: String): String {
         if (text.isEmpty()) return text
-        val sb = StringBuilder(text.length)
-        text.forEach { ch ->
+        var current = text
+        for ((wrong, right) in PHRASE_MAP) {
+            if (wrong in current) current = current.replace(wrong, right)
+        }
+        val sb = StringBuilder(current.length)
+        current.forEach { ch ->
             val mapped = CHAR_MAP[ch] ?: SYMBOL_MAP[ch] ?: ch
             sb.append(mapped)
         }

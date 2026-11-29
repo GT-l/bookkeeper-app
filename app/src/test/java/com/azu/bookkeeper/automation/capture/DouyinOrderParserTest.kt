@@ -69,6 +69,26 @@ class DouyinOrderParserTest {
     }
 
     @Test
+    fun `实付独占一行时从下面找带货币符号的金额`() {
+        // 真机日志：…|实付||郭郭 182**9233 号 —— 标签与值分行
+        val r = resolve("订单详情", "实付", "¥19.90", "商家：瑞幸咖啡")
+        assertEquals("19.90", r.amountRaw)
+    }
+
+    @Test
+    fun `货币符号与数字被拆成多行时拼回小数金额`() {
+        // 真机节点文本：交易完成|¥|17|.9|29|.8
+        val r = resolve("订单详情", "实付", "¥", "17", ".9")
+        assertEquals("17.9", r.amountRaw)
+    }
+
+    @Test
+    fun `实付下面是收件人手机号时不取数字`() {
+        val r = resolve("订单详情", "实付", "郭郭 182**9233 号", "共2件")
+        assertEquals("", r.amountRaw)
+    }
+
+    @Test
     fun `商品说明同行取值`() {
         val r = resolve("订单详情", "商品说明：生椰拿铁（大杯）", "实付 ¥19.90")
         assertEquals("生椰拿铁（大杯）", r.goods)

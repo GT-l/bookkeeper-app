@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.automation.capture
 
+import com.azu.bookkeeper.automation.ocr.UiChromeText
 import com.azu.bookkeeper.core.SafeRegex
 
 /**
@@ -77,6 +78,16 @@ object DouyinOrderParser {
 
     private val AMOUNT_TOKEN = SafeRegex.of("[0-9][0-9,]*(?:\\.[0-9]{1,2})?")
     private val LONG_DIGITS = SafeRegex.of("\\d{7,}")
+    /** 金额碎片：`17` / `.9` / `90` / `19.90`。 */
+    private val FRAGMENT = SafeRegex.of("[0-9]{1,6}(?:\\.[0-9]{1,2})?|\\.[0-9]{1,2}")
+    /** 整行就是一个金额（可带货币符号）。 */
+    private val AMOUNT_LINE_ONLY = SafeRegex.of("[0-9][0-9,]*(?:\\.[0-9]{1,2})?元?")
+
+    /** 收件人 / 地址 / 单号 / 数量语境：这些行里的数字不是实付。 */
+    private val NON_AMOUNT_CONTEXT = listOf(
+        "号", "地址", "收件", "手机", "电话", "件", "个", "共", "姓名",
+        "收货", "快递", "物流", "单号", "**", "数量", "限时", "新人", "券后"
+    )
 
     /** 解析订单页文本。lines 顺序必须与页面阅读顺序一致。 */
     fun resolve(lines: List<String>): OrderFields {
@@ -99,18 +110,67 @@ object DouyinOrderParser {
      */
     fun findAmount(lines: List<String>): String {
         for (labels in listOf(FINAL_LABELS, FALLBACK_LABELS)) {
-            for (line in lines) {
+            for ((index, line) in lines.withIndex()) {
                 val label = labels.firstOrNull { line.contains(it) } ?: continue
                 // 同一行混了「原价 / 优惠 / 运费」且没有货币符号时，无法判断哪个数字是实付，
                 // 宁可跳过这一行；带 ¥ 时符号后面的数字就是实付，可以放心取。
                 if (NON_FINAL_HINTS.any { line.contains(it) && it != label } &&
                     !line.contains('¥') && !line.contains('￥')
                 ) continue
-                val amount = amountInLine(line, label) ?: continue
+                val amount = amountInLine(line, label)
+                    ?: amountInFollowingLines(lines, index)
+                    ?: continue
                 return amount
             }
         }
         return ""
+    }
+
+    /**
+     * v1.3.29：「实付」独占一行、金额在下面（真机日志 `…|实付||郭郭 182**9233 号`），
+     * 或者 OCR 把 `¥17.9` 拆成 `¥` / `17` / `.9` 三行（日志 `交易完成|¥|17|.9|29|.8`）。
+     *
+     * 只接受「带货币符号」或「带小数」的可信金额形态；收件人、手机号、地址、
+     * 券后价 / 新人价、订单号一律跳过。绝不因为看到一个整数就把它当价格。
+     */
+    private fun amountInFollowingLines(lines: List<String>, fromIndex: Int): String? {
+        val end = minOf(lines.size, fromIndex + 7)
+        var index = fromIndex + 1
+        while (index < end) {
+            val line = lines[index].trim()
+            if (UiChromeText.isPromoPriceLine(line)) return null
+            if (NON_AMOUNT_CONTEXT.any { line.contains(it) }) return null
+            if (LONG_DIGITS.containsMatchIn(line)) return null
+
+            // 形态一：货币符号独占一行，后面跟 1~2 个数字 / 小数碎片
+            if (line == "¥" || line == "￥") {
+                val merged = buildString {
+                    append(line)
+                    var cursor = index + 1
+                    var count = 0
+                    while (cursor < end && count < 2) {
+                        val fragment = lines[cursor].trim()
+                        if (!FRAGMENT.matches(fragment)) break
+                        append(fragment)
+                        cursor++
+                        count++
+                    }
+                }
+                val token = AMOUNT_TOKEN.find(merged)?.value.orEmpty()
+                // 拼出来必须带小数，否则「¥ | 2 | 件」之类会被误认成金额
+                if (token.contains('.')) return token.takeIf { isAmountToken(it, line) }
+            }
+            // 形态二：独立金额行（带货币符号或带小数）
+            val token = AMOUNT_TOKEN.find(line)?.value.orEmpty()
+            val hasSymbol = line.contains('¥') || line.contains('￥')
+            if (token.isNotEmpty() && (hasSymbol || token.contains('.')) &&
+                AMOUNT_LINE_ONLY.matches(line.removePrefix("¥").removePrefix("￥").trim())
+            ) {
+                return token.takeIf { isAmountToken(it, line) }
+            }
+            index++
+        }
+        return null
     }
 
     /**
@@ -168,6 +228,7 @@ object DouyinOrderParser {
             if (value.length !in 2..24) continue
             if (value.any { it.isDigit() } && value.length < 4) continue
             if (GOODS_EXCLUDES.any { value.contains(it) }) continue
+            if (UiChromeText.isUiChrome(value)) continue
             return value
         }
         return ""
@@ -199,6 +260,7 @@ object DouyinOrderParser {
         if (value.none { it.isLetter() }) return ""       // 「共2件」、纯数字
         if (LONG_DIGITS.containsMatchIn(value)) return ""
         if (GOODS_EXCLUDES.any { value.contains(it) }) return ""
+        if (UiChromeText.isUiChrome(value)) return ""
         if (value.any { it == '¥' || it == '￥' }) return ""
         // 「商品名 ×2」剥掉数量尾巴。必须后面跟数字才剥，
         // 否则「Apple Box」里的 x 会被误当成乘号，把商品名截成「Apple Bo」。

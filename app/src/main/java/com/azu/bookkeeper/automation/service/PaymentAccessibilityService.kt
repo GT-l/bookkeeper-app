@@ -569,7 +569,11 @@ class PaymentAccessibilityService : AccessibilityService() {
      * 成功页常因为动画节点读不到金额，靠这份缓存补齐，解决「付了却识别失败」。
      */
     private fun rememberPendingPayment(packageName: String, text: String) {
-        val money = firstMoneyKey(text)
+        // v1.3.29：真机日志里 `收银台缓存 fen=4990/990/15801` 来自「秒杀 57.8 / 限时省92.21元 /
+        // 券后价」这类促销数字，成功页字段缺失时会被补进账本 → 错账。
+        // 只从带明确支付标签（实付 / 应付 / 支付金额 …）的行取金额，拿不到就只缓存商户。
+        val money = com.azu.bookkeeper.automation.ocr.UiChromeText
+            .paymentAmountFrom(text.lines()).orEmpty()
         val fen = money.toDoubleOrNull()?.let { (it * 100).roundToLong() } ?: 0L
         val merchant = extractMerchantHint(text)
         if (fen > 0L || merchant.isNotBlank()) {

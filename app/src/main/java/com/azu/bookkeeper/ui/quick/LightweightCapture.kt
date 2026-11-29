@@ -7,6 +7,7 @@ import com.azu.bookkeeper.automation.capture.ScreenTextCollector
 import com.azu.bookkeeper.automation.ocr.FieldExtractor
 import com.azu.bookkeeper.automation.ocr.OcrIpcClient
 import com.azu.bookkeeper.automation.ocr.PaymentTextAnalyzer
+import com.azu.bookkeeper.automation.ocr.UiChromeText
 import com.azu.bookkeeper.automation.service.PaymentAccessibilityService
 import com.azu.bookkeeper.core.CaptureDiagnostics
 import com.azu.bookkeeper.core.composeRemark
@@ -152,6 +153,17 @@ class LightweightCapture @Inject constructor(
                 captureType: CaptureType,
                 goodsWarning: Boolean = false
             ) {
+                // v1.3.29 真机日志：10:28 三次摇一摇都在「全部账单」列表页，
+                // 一屏同时有 -10.00 / -16.00 / -416.00，却各记了一笔（billId 88/89/90）。
+                // 列表页取哪一笔都是猜，直接拦掉，提示用户点开单笔账单详情。
+                if (UiChromeText.isBillListPage(rawText)) {
+                    com.azu.bookkeeper.core.CaptureLog.w(
+                        context, "CAPTURE",
+                        "账单列表页拦截，不自动记账 preview=${ScreenTextCollector.preview(rawText)}"
+                    )
+                    fail(CaptureFailReason.NOT_SINGLE_BILL, "识别到列表页多笔金额", rawText)
+                    return
+                }
                 val remark = composeRemark(merchant, goods)
                 // v1.3.19：按页面文本判收入/支出（收款、到账类页面不再被记成支出）
                 val billType = if (PaymentScreenRecognizer.looksLikeIncome(rawText)) {
@@ -340,10 +352,13 @@ class LightweightCapture @Inject constructor(
         val fallback = runCatching {
             extractor.extract(text, System.currentTimeMillis())
         }.getOrNull()
+        // v1.3.29：分析器留空时，FieldExtractor 的标签兜底也可能抓到按钮/提示文案，
+        // 这里同样过一遍非商户文案过滤，避免「商户：了解商品详情」被写进备注。
+        val fallbackMerchant = fallback?.merchant.orEmpty()
+            .takeUnless { UiChromeText.isUiChrome(it) }.orEmpty()
         return ScreenFields(
             amountFen = analysis?.amountFen ?: fallback?.amountFen,
-            merchant = analysis?.merchant?.takeIf { it.isNotBlank() }
-                ?: fallback?.merchant.orEmpty(),
+            merchant = analysis?.merchant?.takeIf { it.isNotBlank() } ?: fallbackMerchant,
             goods = analysis?.goods.orEmpty(),
             confidence = analysis?.confidence ?: 0f,
             goodsWarning = analysis?.goodsWarning ?: false

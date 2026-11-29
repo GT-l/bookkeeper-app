@@ -79,6 +79,8 @@ object PaymentMerchantLocator {
         if (DATE_LINE.containsMatchIn(value)) return false
         // v1.3.27：页脚署名 / 营销位 / 客服入口 / 条款链接同样不是收款方
         if (PageChromeFilter.isChrome(value)) return false
+        // v1.3.29：UI / 提示 / 促销文案不能当收款方
+        if (UiChromeText.isUiChrome(value)) return false
         return true
     }
 

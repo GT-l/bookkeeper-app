@@ -68,6 +68,10 @@ class PaymentTextAnalyzer @Inject constructor() {
         if (merchant.isBlank()) {
             merchant = ChannelMerchantResolver.backtrack(lines).orEmpty()
         }
+        // v1.3.29 真机日志：merchant 曾被抽成「账单已存在 / 仍记该笔 / 了解商品详情> / 秒杀」，
+        // 并成功自动入账。三条抽取路径都已排除，这里再兜一层：
+        // 只要最终商户仍是 UI / 提示 / 促销文案，就留空走人工校对，绝不写进账本。
+        if (UiChromeText.isUiChrome(merchant)) merchant = ""
         val goods = extractBestGoods(lines, merchant)
 
         var confidence = 0f
@@ -346,6 +350,8 @@ class PaymentTextAnalyzer @Inject constructor() {
         if (value.none { it.isLetter() }) return ""
         if (LONG_DIGITS.containsMatchIn(value)) return ""
         if (GOODS_EXCLUDES.any { it in value }) return ""
+        // v1.3.29：按钮 / 提示 / 促销文案不能进备注
+        if (UiChromeText.isUiChrome(value)) return ""
         val name = merchant.trim()
         if (name.length >= 2 && value.startsWith(name)) {
             value = value.removePrefix(name).trim(' ', '-', '—', '·', '：', ':', '（', '(')

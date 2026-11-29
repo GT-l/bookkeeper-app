@@ -55,6 +55,8 @@ object ChannelMerchantResolver {
         if (BANK_TOKEN in line) return false
         if (STATUS_TOKENS.any { it in line }) return false
         if (UI_WORDS.any { it == line }) return false
+        // v1.3.29：按钮 / 提示 / 促销文案不参与商户回溯
+        if (UiChromeText.isUiChrome(line)) return false
         if (AMOUNT_LINE.matches(line)) return false
         if (DATE_LINE.containsMatchIn(line)) return false
         return true

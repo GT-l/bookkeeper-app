@@ -3,6 +3,7 @@ package com.azu.bookkeeper.automation.capture
 import com.azu.bookkeeper.automation.ocr.OcrLine
 import com.azu.bookkeeper.automation.ocr.OcrTextNormalizer
 import com.azu.bookkeeper.automation.ocr.PageChromeFilter
+import com.azu.bookkeeper.automation.ocr.UiChromeText
 import com.azu.bookkeeper.core.SafeRegex
 import kotlin.math.abs
 
@@ -204,6 +205,8 @@ object WechatBillParser {
         if (LABEL_EXACT.any { value.startsWith(it) }) return false
         // v1.3.27：页脚署名 / 营销位 / 客服入口 / 条款链接都不是商户（Umi-OCR 忽略区域思路）
         if (PageChromeFilter.isChrome(value)) return false
+        // v1.3.29：提示 / 按钮 / 促销文案不是商户（真机 merchant=账单已存在 / 仍记该笔 / 秒杀）
+        if (UiChromeText.isUiChrome(value)) return false
         // 纯英文：至少 4 个字符，且不能全是 2~3 字母的渠道/设备标记
         val hasCjk = value.any { it.code in 0x4E00..0x9FFF }
         if (!hasCjk) {

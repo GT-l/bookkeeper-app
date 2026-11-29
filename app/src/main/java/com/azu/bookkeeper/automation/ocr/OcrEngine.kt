@@ -67,6 +67,12 @@ class OcrEngine @Inject constructor(
         runCatching {
             com.google.mlkit.common.MlKit.initialize(context)
         }.onFailure { e ->
+            // v1.3.29 真机日志：主进程的 MlKitInitProvider 已经初始化过时，
+            // 再调 initialize 会抛 "MlKitContext is already initialized"。
+            // 这是幂等成功，不是故障——以前记成 WARN，日志里看着像「双语初始化失败」。
+            if (e is IllegalStateException &&
+                e.message?.contains("already initialized", ignoreCase = true) == true
+            ) return@onFailure
             // 初始化失败也要留痕：上层拿到的是 MlKitContext 异常，需要能和这里对上
             Timber.w(e, "MlKit.initialize failed")
             com.azu.bookkeeper.core.CaptureLog.w(

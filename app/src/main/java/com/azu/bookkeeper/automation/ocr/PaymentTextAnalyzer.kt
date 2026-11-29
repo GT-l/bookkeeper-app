@@ -47,7 +47,14 @@ class PaymentTextAnalyzer @Inject constructor() {
         val labelMerchant = extractBestMerchant(lines)
         val positionedMerchant = PaymentMerchantLocator.locateAboveAmount(lines).orEmpty()
         var merchant = when {
-            bill.name.isNotBlank() -> bill.name
+            // 居中标题优先；无坐标的上溯片段用「商户全称」补齐
+            // （真机 Apple / Apple Distribution International / limited）
+            bill.name.isNotBlank() -> {
+                if (bill.source != "centerBand" &&
+                    bill.fullName.length > bill.name.length &&
+                    bill.fullName.startsWith(bill.name)
+                ) bill.fullName else bill.name
+            }
             positionedMerchant.isBlank() -> labelMerchant
             labelMerchant.isBlank() -> positionedMerchant
             // 标签路径偶尔抓到「单号」残片或短名，此时金额上方的实体名更可信；

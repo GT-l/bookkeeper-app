@@ -145,7 +145,8 @@ object WechatBillParser {
         for ((index, line) in lines.withIndex()) {
             val labelled = LABEL_WITH_VALUE.find(line)?.groupValues?.getOrNull(1)?.trim()
             if (!labelled.isNullOrBlank() && isMerchantCandidate(labelled)) return labelled
-            if (!isLabelLine(line)) continue
+            // 只有「商户类」标签才允许向下取值；支付方式 / 收单机构 / 单号 一律跳过
+            if (!isMerchantLabelLine(line)) continue
             for (offset in 1..LABEL_LOOK_DOWN) {
                 val value = lines.getOrNull(index + offset)?.trim().orEmpty()
                 if (value.isEmpty()) continue
@@ -163,7 +164,15 @@ object WechatBillParser {
             if (!line.contains("商户全称") && !line.contains("商户名称")) continue
             LABEL_WITH_VALUE.find(line)?.groupValues?.getOrNull(1)?.trim()
                 ?.takeIf { it.length >= 2 }?.let { return it }
-            lines.getOrNull(index + 1)?.trim()?.takeIf { it.length >= 2 }?.let { return it }
+            val first = lines.getOrNull(index + 1)?.trim().orEmpty()
+            if (first.length >= 2) {
+                // 英文公司名常被拆成两行：Apple Distribution International / limited
+                val second = lines.getOrNull(index + 2)?.trim().orEmpty()
+                if (isLatinName(first) && isLatinName(second) && "$first $second".length <= MAX_NAME_LENGTH) {
+                    return "$first $second"
+                }
+                return first
+            }
         }
         return ""
     }
@@ -171,7 +180,7 @@ object WechatBillParser {
     private fun channelOf(lines: List<String>): String {
         for ((index, line) in lines.withIndex()) {
             if (!PAYMENT_CHANNEL_LABEL.containsMatchIn(line)) continue
-            LABEL_WITH_VALUE.find(line)?.groupValues?.getOrNull(1)?.trim()
+            CHANNEL_WITH_VALUE.find(line)?.groupValues?.getOrNull(1)?.trim()
                 ?.takeIf { it.length >= 2 }?.let { return it }
             lines.getOrNull(index + 1)?.trim()?.takeIf { it.length >= 2 }?.let { return it }
         }
@@ -211,6 +220,15 @@ object WechatBillParser {
     private fun isStatusLine(text: String): Boolean = STATUS_WORDS.any { text.contains(it) }
 
     private fun isTimeLine(text: String): Boolean = DATE_LINE.containsMatchIn(text)
+
+    /** 是否是商户类标签（可带值），用于 P1 向下取值。 */
+    private fun isMerchantLabelLine(text: String): Boolean {
+        val value = text.trim()
+        return MERCHANT_LABEL_WORDS.any { word ->
+            value == word || value.startsWith("$word ") || value.startsWith("$word:") ||
+                value.startsWith("$word：")
+        }
+    }
 
     private fun isLabelLine(text: String): Boolean {
         val value = text.trim().trim(':')
@@ -255,6 +273,13 @@ object WechatBillParser {
         "全称", "简称", "名称", "商户全称", "商户简称", "商户名称", "单号"
     )
 
+    /** 商户类标签词（P1 专用）。 */
+    private val MERCHANT_LABEL_WORDS = listOf(
+        "商户全称", "商户名称", "商户简称", "商户", "商家", "店铺名称",
+        "收款方", "收款人", "交易对方", "付款给", "付款至",
+        "Merchant", "Merchant Name", "Payee", "Beneficiary", "Store"
+    )
+
     private val LABEL_EXACT = listOf(
         "商户全称", "商户名称", "商户简称", "商户", "商家", "店铺名称", "收款方", "收款人",
         "交易对方", "付款给", "付款至", "支付方式", "付款方式", "交易单号", "商户单号",
@@ -267,9 +292,13 @@ object WechatBillParser {
         "优惠", "红包", "积分", "客服", "账单", "明细", "记录", "对订单有疑惑"
     )
 
+    /** 商户类标签 + 值（同行）。支付方式 / 收单机构不在此列——它们不是商户来源。 */
     private val LABEL_WITH_VALUE = SafeRegex.of(
-        """^(?:(?:商户全称|商户名称|商户简称|商户|商家|店铺名称|收款方|收款人|交易对方|付款给|付款至|支付方式|付款方式|转账说明)|(?i:Merchant(?: Name)?|Payee|Beneficiary|Store))\s*[:：]?\s*(.+)$"""
+        """^(?:(?:商户全称|商户名称|商户简称|商户|商家|店铺名称|收款方|收款人|交易对方|付款给|付款至)|(?i:Merchant(?: Name)?|Payee|Beneficiary|Store))\s*[:：]?\s*(.+)$"""
     )
+
+    /** 支付方式 / 付款方式 + 值，只用于 payment_channel。 */
+    private val CHANNEL_WITH_VALUE = SafeRegex.of("""^(?:支付方式|付款方式)\s*[:：]?\s*(.+)$""")
 
     private val PAYMENT_CHANNEL_LABEL = SafeRegex.of("""(?:支付方式|付款方式)""")
 

@@ -48,6 +48,37 @@ object FrameSanity {
     fun isUniform(minLuma: Int, maxLuma: Int, samples: Int): Boolean =
         samples >= MIN_SAMPLES && (maxLuma - minLuma) < UNIFORM_SPAN
 
+    /**
+     * v1.3.28：帧指纹（16×32 采样点的 FNV-1a）。
+     *
+     * 用途：节点读不到时每 15s 会截一次图跑 OCR。同一页一直停留（例如用户在看账单详情）
+     * 时这 15s 一次的全屏 OCR 纯属重复劳动，还费电。用指纹判断「屏没变就不必重跑」。
+     *
+     * 采样而非全图哈希：分辨率微变、状态栏时间跳动都不会影响判定，只关心内容是否换页。
+     */
+    fun digest(bitmap: Bitmap): Long {
+        val width = bitmap.width
+        val height = bitmap.height
+        if (width <= 0 || height <= 0) return 0L
+        val stepX = (width / 16).coerceAtLeast(1)
+        val stepY = (height / 32).coerceAtLeast(1)
+        var hash = -0x340d631b7bdddcdbL // FNV-1a 64 偏移基准
+        var y = 0
+        while (y < height) {
+            var x = 0
+            while (x < width) {
+                val px = runCatching { bitmap.getPixel(x, y) }.getOrDefault(0)
+                // 量化到 5 位颜色通道，抗 JPEG / 缩放带来的细微抖动
+                val quant = ((px shr 19 and 0x1F) shl 10) or
+                    ((px shr 11 and 0x1F) shl 5) or (px shr 3 and 0x1F)
+                hash = (hash xor quant.toLong()) * 0x100000001b3L
+                x += stepX
+            }
+            y += stepY
+        }
+        return hash
+    }
+
     fun analyze(bitmap: Bitmap): Stats {
         val width = bitmap.width
         val height = bitmap.height

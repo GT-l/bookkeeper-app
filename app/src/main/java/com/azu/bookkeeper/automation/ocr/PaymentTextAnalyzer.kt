@@ -213,6 +213,13 @@ class PaymentTextAnalyzer @Inject constructor() {
         if (NON_PAYMENT_AMOUNT_HINTS.any { line.contains(it) } &&
             AMOUNT_STRONG_LABELS.none { line.contains(it) }
         ) return false
+        // v1.3.28：用户反馈「订单页面要找实付，不能识别到一个数字就认为是价格」。
+        // 「实付 共2件 ¥19.90」「数量 1」这类行里的**孤立短整数**是数量，
+        // 没有小数也没有货币符号，不能当金额。带小数 / 带 ¥ 的真金额不受影响。
+        if (!raw.contains('.') && raw.replace(",", "").length <= 2 &&
+            QUANTITY_LINE_HINTS.any { line.contains(it) } &&
+            !line.contains("¥") && !line.contains("￥") && !line.contains("元")
+        ) return false
         return true
     }
 
@@ -375,6 +382,11 @@ class PaymentTextAnalyzer @Inject constructor() {
 
         private val AMOUNT_STRONG_LABELS = listOf("实付", "付款金额", "支付金额", "扣款金额", "交易金额")
         private val NON_PAYMENT_AMOUNT_HINTS = listOf("余额", "剩余", "可用", "优惠", "红包", "积分", "退款", "返现")
+
+        /** v1.3.28：数量语境（数字是「几件」而不是「几元」）。 */
+        private val QUANTITY_LINE_HINTS = listOf(
+            "件", "个", "数量", "×", "x", "笔", "条", "人", "份", "箱", "套", "共"
+        )
         private val AMOUNT_SOFT_LABELS = listOf("订单金额", "合计", "金额", "支付成功", "付款成功", "交易成功", "扣款成功")
 
         private val PAID_OK_KEYWORDS = listOf(

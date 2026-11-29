@@ -11,7 +11,9 @@ data class OcrResult(
     val lines: List<OcrLine> = emptyList(),
     /** v1.3.26：原图宽度（像素），用于计算居中带。0 表示未知。 */
     val pageWidth: Int = 0,
-    val pageHeight: Int = 0
+    val pageHeight: Int = 0,
+    /** v1.3.28：实际生效的识别模型（zh / latin / empty），用于日志核对双语是否命中。 */
+    val language: String = ""
 )
 
 /** 正则抽取出的账单字段。 */

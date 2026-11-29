@@ -8,7 +8,9 @@ import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.azu.bookkeeper.core.di.IoDispatcher
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
@@ -45,9 +47,20 @@ class OcrEngine @Inject constructor(
      * `MlKit.initialize(context)` 是幂等的：主进程里 provider 已初始化过时再调也不会报错，
      * 未初始化时它就把 MlKitContext 建起来。
      */
-    private val recognizer by lazy {
+    private val chineseRecognizer by lazy {
         initializeMlKit()
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+    }
+
+    /**
+     * v1.3.28：拉丁模型（中英双语识别的第二通道）。
+     *
+     * 只在中文结果「几乎没有汉字」或 0 字时才创建并调用——纯中文页面永远走不到这里，
+     * 不会为国内支付页多付一次推理时间。用例：海外商户小票、`Apple Store` 这类英文名称。
+     */
+    private val latinRecognizer by lazy {
+        initializeMlKit()
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     }
 
     private fun initializeMlKit() {
@@ -99,7 +112,50 @@ class OcrEngine @Inject constructor(
         }
     }
 
+    /**
+     * v1.3.28：中英双语识别 —— 不是二选一，而是**按行合并**。
+     *
+     * 中文模型负责中文页（也能顺带读英文），拉丁模型补英文页和混排页里的英文行。
+     * [OcrLanguage.shouldTryLatin] 决定要不要付第二次推理；[OcrLanguage.mergeLines]
+     * 按行框配对，只让拉丁模型修「纯英文行」，中文行与坐标一律以中文模型为准。
+     */
     private fun process(image: InputImage): OcrResult {
+        val zh = read(chineseRecognizer, image, OcrLanguage.ZH)
+        if (!OcrLanguage.shouldTryLatin(zh.rawText)) return zh
+        val latin = runCatching { read(latinRecognizer, image, OcrLanguage.LATIN) }.getOrNull()
+            ?: return zh
+
+        // 整页以中文为主时，只允许「修已有的英文行」，不让拉丁模型的噪声行混进解析文本；
+        // 整页几乎没汉字（英文页）时才允许把中文模型漏读的英文行补进来。
+        val mostlyChinese = OcrLanguage.countCjk(zh.rawText) >= OcrLanguage.MIN_CJK_FOR_CHINESE
+        val mergedLines = OcrLanguage.mergeLines(
+            zh.lines, latin.lines, allowAdditions = !mostlyChinese
+        )
+        if (mergedLines.isEmpty()) {
+            // 两份结果都没有行框（极端情况）：退回「谁读得多用谁」，不让双语改造导致 0 字
+            val useLatin = OcrLanguage.preferLatin(zh.rawText, latin.rawText)
+            com.azu.bookkeeper.core.CaptureLog.i(
+                context, "OCR",
+                "双语无坐标，择一 ${if (useLatin) "latin" else "zh"} " +
+                    "zh=${OcrLanguage.usefulChars(zh.rawText)}字 " +
+                    "latin=${OcrLanguage.usefulChars(latin.rawText)}字"
+            )
+            return if (useLatin) latin else zh
+        }
+        val mergedText = OcrLanguage.composeText(mergedLines, zh.rawText)
+        com.azu.bookkeeper.core.CaptureLog.i(
+            context, "OCR",
+            "双语合并 zh=${zh.lines.size}行 latin=${latin.lines.size}行 " +
+                "结果=${mergedLines.size}行 ${mergedText.length}字"
+        )
+        return zh.copy(
+            rawText = mergedText,
+            lines = mergedLines,
+            language = OcrLanguage.MERGED
+        )
+    }
+
+    private fun read(recognizer: TextRecognizer, image: InputImage, language: String): OcrResult {
         val text = Tasks.await(recognizer.process(image))
         val blocks = text.textBlocks
         // ML Kit 的 TextBlock 不暴露置信度，取各 Line 的置信度均值（范围 0~1）。
@@ -129,12 +185,14 @@ class OcrEngine @Inject constructor(
             blockCount = blocks.size,
             lines = positioned,
             pageWidth = width,
-            pageHeight = height
+            pageHeight = height,
+            language = language
         )
     }
 
     /** 释放底层识别器（可选，进程退出时系统亦会回收）。 */
     fun close() {
-        runCatching { recognizer.close() }
+        runCatching { chineseRecognizer.close() }
+        runCatching { latinRecognizer.close() }
     }
 }

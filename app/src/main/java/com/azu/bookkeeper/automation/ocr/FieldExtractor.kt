@@ -60,6 +60,12 @@ class FieldExtractor @Inject constructor() {
         if (fen >= MAX_SINGLE_BILL_FEN) return false
         val line = text.lineSequence().firstOrNull { it.contains(raw) }.orEmpty()
         if (SERIAL_HINTS.any { line.contains(it) }) return false
+        // v1.3.28：「实付 共2件」里的 2 是数量，不是价格。
+        // 只挡「无小数、无货币符号、无元字」的孤立短整数，真金额不受影响。
+        if (!raw.contains('.') && cleaned.length <= 2 &&
+            QUANTITY_HINTS.any { line.contains(it) } &&
+            !line.contains("¥") && !line.contains("￥") && !line.contains("元")
+        ) return false
         return true
     }
 
@@ -87,6 +93,9 @@ class FieldExtractor @Inject constructor() {
             // v1.3.20：这些是金额构成项，不是最终实付
             "小计", "原价", "优惠", "运费", "商品总价"
         )
+
+        /** v1.3.28：数量语境，配合「孤立短整数」判断，避免把件数当金额。 */
+        val QUANTITY_HINTS = listOf("件", "个", "数量", "×", "x", "笔", "条", "人", "份", "箱", "套", "共")
 
         /** 从带标签的行中抓取 ISO/中文日期时间子串（含可选秒）。 */
         val DATE_TIME_TOKEN = SafeRegex.of(

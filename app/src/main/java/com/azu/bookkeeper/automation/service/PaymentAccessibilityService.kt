@@ -22,6 +22,8 @@ import com.azu.bookkeeper.automation.capture.PaymentScreen
 import com.azu.bookkeeper.automation.capture.PaymentScene
 import com.azu.bookkeeper.automation.capture.PaymentScreenRecognizer
 import com.azu.bookkeeper.automation.capture.PendingPaymentCache
+import com.azu.bookkeeper.automation.capture.ScreenDigestGuard
+import com.azu.bookkeeper.automation.capture.ScreenPollPolicy
 import com.azu.bookkeeper.automation.capture.ScreenTextCollector
 import com.azu.bookkeeper.automation.capture.WechatPayFinalPageResolver
 import com.azu.bookkeeper.automation.ocr.OcrIpcClient
@@ -95,24 +97,68 @@ class PaymentAccessibilityService : AccessibilityService() {
     private val screenPollRunnable = object : Runnable {
         override fun run() {
             runCatching {
+                val now = System.currentTimeMillis()
                 val root = runCatching { rootInActiveWindow }.getOrNull()
-                val rawPkg = runCatching { root?.packageName?.toString().orEmpty() }.getOrDefault("")
+                val rootPkg = runCatching { root?.packageName?.toString().orEmpty() }.getOrDefault("")
+                // v1.3.28：root 为 null 时 old code 拿到空包名 → 白名单判定 false → 整轮扫描被跳过。
+                // 微信账单详情这类自绘页恰恰会返回 null，这里按「其它窗口 → 刚确认过的包名」回落。
+                val windowRoots = runCatching { getWindows() }
+                    .getOrNull().orEmpty()
+                    .mapNotNull { w -> runCatching { w.root }.getOrNull() }
+                val windowPkgs = windowRoots.mapNotNull {
+                    runCatching { it.packageName?.toString() }.getOrNull()
+                }.filter { it.isNotBlank() }
+                val rawPkg = ScreenPollPolicy.resolvePackage(
+                    rootPackage = rootPkg,
+                    windowPackages = windowPkgs,
+                    lastPackage = lastPaymentPackage,
+                    lastSeenAtMillis = lastPaymentPackageAt,
+                    nowMillis = now
+                )
                 if (PaymentScreenRecognizer.isPaymentPackage(rawPkg)) {
+                    lastPaymentPackage = rawPkg
+                    lastPaymentPackageAt = now
                     val cls = runCatching { root?.className?.toString().orEmpty() }.getOrDefault("")
-                    val parser = runCatching { deps.parser() }.getOrNull()
-                    if (root != null && parser != null) {
-                        val snapshot = ScreenTextCollector.merge(listOf(parser.collectText(root)))
-                        if (snapshot.isNotBlank()) {
-                            processScreenText(
-                                PaymentScreenRecognizer.normalizePackage(rawPkg), cls, snapshot
-                            )
+                        .ifBlank {
+                            windowRoots.mapNotNull {
+                                runCatching { it.className?.toString() }.getOrNull()
+                            }.firstOrNull().orEmpty()
                         }
+                    val parser = runCatching { deps.parser() }.getOrNull()
+                    if (parser != null) {
+                        // root 为 null 时没有节点可读，snapshot 就是空串；
+                        // 空文本照样交给 processScreenText，由 UNKNOWN 分支触发截图 OCR 兜底。
+                        val parts = mutableListOf<String>()
+                        if (root != null) parts.add(parser.collectText(root))
+                        windowRoots.take(3).forEach { parts.add(parser.collectText(it)) }
+                        val snapshot = ScreenTextCollector.merge(parts)
+                        // v1.3.28 关键修复：空快照也必须送进 processScreenText。
+                        //
+                        // 微信「支付 → 账单详情 / 钱包」是自绘 WebView 页面，rootInActiveWindow
+                        // 读不到任何文本。旧代码这里写的是 `if (snapshot.isNotBlank())`，
+                        // 等于把空文本挡在门外 —— 而「节点为空 → 转截图 OCR」这条兜底
+                        // 恰恰在 processScreenText 的 UNKNOWN 分支里。结果就是：
+                        // 事件链路（realme 上微信不投递任何事件）走不到，主动扫描又被自己挡死，
+                        // 用户点开任意一笔账单都毫无反应，也没有任何日志。
+                        processScreenText(
+                            PaymentScreenRecognizer.normalizePackage(rawPkg),
+                            cls,
+                            snapshot,
+                            fromPoll = true
+                        )
                     }
                 }
             }
             mainHandler.postDelayed(this, SCREEN_POLL_INTERVAL_MS)
         }
     }
+    /** v1.3.28：上一次真正跑过 OCR 的帧指纹与其时间，用于「同一屏不重复识别」。 */
+    private var lastShotDigest = 0L
+    private var lastShotDigestAt = 0L
+    /** v1.3.28：最近一次确认「当前在支付应用里」的包名与时间。 */
+    private var lastPaymentPackage = ""
+    private var lastPaymentPackageAt = 0L
+
     private val gestureEntryPoint by lazy {
         EntryPointAccessors.fromApplication(
             applicationContext, QuickGestureEntryPoint::class.java
@@ -269,7 +315,14 @@ class PaymentAccessibilityService : AccessibilityService() {
      * 事件链路（dispatchEvent）与主动扫描（screenPollRunnable）共用同一套，
      * 避免两条链路判定口径漂移；静默期与指纹去重仍在 submitCapture 内生效。
      */
-    private fun processScreenText(packageName: String, className: String, text: String) {
+    private fun processScreenText(
+        packageName: String,
+        className: String,
+        text: String,
+        /** v1.3.28：来自主动扫描。扫描每 2.5s 一次，空文本时不必再排「有界重读」，
+         *  节点本身就是空的，重读多少次都一样，直接交给截图兜底（另有 15s 节流）。 */
+        fromPoll: Boolean = false
+    ) {
         // v1.3.26：不再对空文本早退。微信账单页节点本来就是空的，
         // 早退会让主动扫描永远空转（真机：扫描已启动但零识别）。
         // 空文本交给 UNKNOWN 分支触发截图 OCR 兜底。
@@ -344,7 +397,9 @@ class PaymentAccessibilityService : AccessibilityService() {
                     return
                 }
                 // 文本稀疏（v1.3.0「只剩支付两字」的现场）或类名像结果页 → 有界重读
-                if (sparse || (className.isNotBlank() && PaymentScreenRecognizer.looksLikeResultClass(className))) {
+                if (!fromPoll &&
+                    (sparse || (className.isNotBlank() && PaymentScreenRecognizer.looksLikeResultClass(className)))
+                ) {
                     retryGeneration++
                     scheduleResultRetry(parser, packageName, className, 1, retryGeneration)
                 }
@@ -590,18 +645,58 @@ class PaymentAccessibilityService : AccessibilityService() {
                     )
                     return@runCatching
                 }
+                // v1.3.28：同一屏不重复跑 OCR。用户停在账单页看时，屏没变就不必每 15s 再识一遍；
+                // 翻页 / 弹窗 / 金额变化都会让指纹变化，立刻恢复识别。
+                val digest = runCatching {
+                    com.azu.bookkeeper.automation.capture.FrameSanity.digest(bitmap)
+                }.getOrDefault(0L)
+                if (ScreenDigestGuard.shouldSkip(
+                        lastShotDigest, digest, now - lastShotDigestAt
+                    )
+                ) {
+                    runCatching { bitmap.recycle() }
+                    com.azu.bookkeeper.core.CaptureLog.forceInfo(
+                        applicationContext, "SCREEN",
+                        "截图跳过：与上次识别的画面相同（digest=$digest）"
+                    )
+                    return@runCatching
+                }
                 val ipc = withContext(dispatcher) { deps.ocrIpc().recognize(bitmap) }
                 runCatching { bitmap.recycle() }
                 val ocrText = ipc.payload?.text.orEmpty()
                 if (ocrText.isBlank()) {
+                    // 识别失败必须清掉指纹，否则同一屏接下来 2 分钟会被判成「已识别过」而彻底不重试
+                    lastShotDigest = 0L
+                    lastShotDigestAt = 0L
                     com.azu.bookkeeper.core.CaptureLog.w(
                         applicationContext, "SCREEN",
                         "截图 OCR 无文本：${ipc.error ?: "empty"}"
                     )
                     return@runCatching
                 }
-                val recognition = PaymentScreenRecognizer.classify(packageName, className, ocrText)
-                if (recognition.screen == PaymentScreen.UNKNOWN) {
+                // 只有真的读到文本才记指纹
+                lastShotDigest = digest
+                lastShotDigestAt = now
+
+                // v1.3.28：截图链路与节点链路用同一套判定，不再「OCR 出字但没命中词表就丢弃」。
+                // 微信账单详情页 OCR 常只有「商户 / 金额 / 支付方式」，没有「支付成功」字样，
+                // 旧代码 classify 得到 UNKNOWN 直接 return，用户看到的就是点了账单没反应。
+                val base = PaymentScreenRecognizer.classify(packageName, className, ocrText)
+                val wechatFinal = packageName == PaymentScreenRecognizer.WECHAT &&
+                    WechatPayFinalPageResolver.isFinalPayPage(ocrText)
+                val looksReceipt = PaymentScreenRecognizer.looksLikeReceipt(ocrText)
+                val recognition = if (wechatFinal &&
+                    (base.screen == PaymentScreen.UNKNOWN || base.screen == PaymentScreen.ENTRY)
+                ) {
+                    base.copy(
+                        screen = PaymentScreen.SUCCESS,
+                        reason = "ocrWechatFinalPage",
+                        confidence = 0.86f,
+                        scene = WechatPayFinalPageResolver.scene(ocrText),
+                        direction = WechatPayFinalPageResolver.direction(ocrText)
+                    )
+                } else base
+                if (recognition.screen == PaymentScreen.UNKNOWN && !wechatFinal && !looksReceipt) {
                     com.azu.bookkeeper.core.CaptureLog.forceInfo(
                         applicationContext, "SCREEN",
                         "截图 OCR 完成但仍未识别 len=${ocrText.length} " +
@@ -612,7 +707,8 @@ class PaymentAccessibilityService : AccessibilityService() {
                 com.azu.bookkeeper.core.CaptureLog.forceInfo(
                     applicationContext, "SCREEN",
                     "截图 OCR 识别成功 screen=${recognition.screen} reason=${recognition.reason} " +
-                        "len=${ocrText.length}"
+                        "len=${ocrText.length} lang=${ipc.payload?.language.orEmpty()} " +
+                        "lines=${ipc.payload?.lines?.size ?: 0}"
                 )
                 submitCapture(
                     parser, packageName, className, recognition,

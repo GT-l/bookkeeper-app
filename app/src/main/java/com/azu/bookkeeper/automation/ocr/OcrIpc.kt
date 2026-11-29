@@ -22,6 +22,9 @@ import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** v1.3.28：日志里表示「没有语言标记」（旧版本落下的载荷 / 识别失败）。 */
+private const val UNKNOWN_LANG = "unknown"
+
 /** OCR 文本载荷（跨进程写文件传递，避免 Binder 大小限制）。 */
 @Serializable
 data class OcrIpcPayload(
@@ -33,7 +36,9 @@ data class OcrIpcPayload(
     /** v1.3.26：行级坐标（受微信账单适配模块约束），跨进程透传给版面判定。 */
     val lines: List<OcrLine> = emptyList(),
     val pageWidth: Int = 0,
-    val pageHeight: Int = 0
+    val pageHeight: Int = 0,
+    /** v1.3.28：实际生效的识别模型（zh / latin / empty）。 */
+    val language: String = ""
 )
 
 data class OcrIpcResult(val payload: OcrIpcPayload?, val error: String?)
@@ -112,7 +117,10 @@ class OcrIpcClient @Inject constructor(
             "本地识别完成 ${r.rawText.length} 字 blocks=${r.blockCount}（$why）"
         )
         OcrIpcResult(
-            OcrIpcPayload(r.rawText, r.confidence, r.blockCount, r.error, r.lines, r.pageWidth, r.pageHeight),
+            OcrIpcPayload(
+                r.rawText, r.confidence, r.blockCount, r.error, r.lines, r.pageWidth, r.pageHeight,
+                r.language
+            ),
             r.error
         )
     }.getOrElse { e ->
@@ -154,7 +162,9 @@ class OcrIpcClient @Inject constructor(
                             )
                         } else {
                             com.azu.bookkeeper.core.CaptureLog.i(
-                                context, "OCR", "识别完成 ${payload.text.length} 字 conf=${payload.confidence} blocks=${payload.blocks}"
+                                context, "OCR", "识别完成 ${payload.text.length} 字 " +
+                                    "conf=${payload.confidence} blocks=${payload.blocks} " +
+                                    "lang=" + payload.language.ifEmpty { UNKNOWN_LANG }
                             )
                         }
                         return@withContext OcrIpcResult(payload, payload.error)
@@ -200,7 +210,8 @@ class OcrWorkerService : Service() {
                         error = result.error,
                         lines = result.lines,
                         pageWidth = result.pageWidth,
-                        pageHeight = result.pageHeight
+                        pageHeight = result.pageHeight,
+                        language = result.language
                     )
                     File(outPath).writeText(Json.encodeToString(OcrIpcPayload.serializer(), payload))
                 } finally {

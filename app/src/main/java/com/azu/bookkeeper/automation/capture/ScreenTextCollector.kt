@@ -77,10 +77,53 @@ object ScreenTextCollector {
         val pkg = PaymentScreenRecognizer.normalizePackage(packageName)
         return when (pkg) {
             PaymentScreenRecognizer.WECHAT -> PaymentScreenRecognizer.refineWeChatText(text)
-            PaymentScreenRecognizer.DOUYIN -> PaymentScreenRecognizer.refineDouyinText(text)
+            // v1.3.28：抖音走严格订单解析（冻结文件 PaymentScreenRecognizer 不动）
+            PaymentScreenRecognizer.DOUYIN -> refineDouyinOrder(text)
             else -> text
         }
     }
+
+    /**
+     * v1.3.28：抖音订单页结构化文本。
+     *
+     * 冻结文件里的 `refineDouyinText` 会在「实付」行里取**第一个数字**，
+     * 「实付 共2件 ¥19.90」会把 2 当金额；而且从来不补商品说明，备注只剩店铺名。
+     * 转账 / 红包判定文件按用户要求冻结，不能改，因此在这里接管抖音分支，
+     * 用 [DouyinOrderParser] 的明确标签规则重做。
+     *
+     * 只处理「订单现场」：收银台也会写「实付 ¥xx」，不能因为一个标签就补结构化行。
+     */
+    private fun refineDouyinOrder(text: String): String {
+        if (text.isBlank()) return text
+        val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val isOrderPage = lines.any { PaymentScreenRecognizer.isDetailText(it) } ||
+            (lines.any { it.contains("实付") } &&
+                DOUYIN_ORDER_CONTEXT.any { ctx -> lines.any { it.contains(ctx) } })
+        if (!isOrderPage) return text
+
+        val fields = DouyinOrderParser.resolve(lines)
+        val hasAmountLabel = lines.any { it.startsWith("金额：") }
+        val hasMerchantLabel = lines.any { it.startsWith("商户：") }
+        val hasGoodsLabel = lines.any {
+            it.startsWith("商品说明：") || it.startsWith("商品名称：") ||
+                it.startsWith("订单标题：") || it.startsWith("购买内容：")
+        }
+        val appendAmount = fields.hasAmount && !hasAmountLabel
+        val appendMerchant = fields.merchant.isNotEmpty() && !hasMerchantLabel
+        val appendGoods = fields.goods.isNotEmpty() && !hasGoodsLabel
+        if (!appendAmount && !appendMerchant && !appendGoods) return text
+
+        return buildString {
+            append(text)
+            if (!text.endsWith('\n')) append('\n')
+            if (appendAmount) append("金额：").append(fields.amountRaw).append('\n')
+            if (appendMerchant) append("商户：").append(fields.merchant).append('\n')
+            // 补进结构化文本后，购买内容标签就能命中，备注由「商户 · 商品」正确组装
+            if (appendGoods) append("商品说明：").append(fields.goods).append('\n')
+        }
+    }
+
+    private val DOUYIN_ORDER_CONTEXT = listOf("订单", "交易", "已支付", "完成", "账单", "收货", "待评价")
 
     /** 诊断预览：把前若干字压成单行，方便复制到 log 里看「到底读到了什么」。 */
     fun preview(text: String, limit: Int = 60): String =

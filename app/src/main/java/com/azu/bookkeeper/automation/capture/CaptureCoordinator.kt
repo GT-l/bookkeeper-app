@@ -88,7 +88,8 @@ class CaptureCoordinator @Inject constructor(
             // runCatching 的 lambda 推断不出 suspend 返回值类型（T-v1.3.27 CI 编译失败点），
             // 这里显式 try/catch：回收失败绝不能让本笔入账中断。
             try {
-                reclaimSpace()
+                // 注意：这里是 reclaim()，不是 invoke()——回收器没有 operator invoke
+                reclaimSpace.reclaim()
             } catch (e: Exception) {
                 Timber.w(e, "数据库空间回收失败，下次清理再试")
             }

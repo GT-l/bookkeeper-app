@@ -113,7 +113,8 @@ object OcrLanguage {
 
     /** 由合并后的行重建整页文本；行不可用时回退到原始中文结果。 */
     fun composeText(lines: List<OcrLine>, fallback: String): String =
-        if (lines.isEmpty()) fallback else lines.joinToString("\n") { it.text }
+        if (lines.isEmpty()) fallback
+        else lines.sortedByTopLeft().joinToString("\n") { it.text }
 
     private fun isUsefulLatinLine(line: OcrLine): Boolean =
         countCjk(line.text) == 0 && usefulChars(line.text) >= 2

@@ -90,7 +90,15 @@ fun AboutScreen() {
                             fontWeight = FontWeight.SemiBold
                         )
                         ChangelogRow(
-                            version = "v1.3.29 · 最新",
+                            version = "v1.3.30 · 最新",
+                            items = listOf(
+                                "OCR 按坐标切掉状态栏与页脚：错字的署名也不会再混进商户候选",
+                                "页脚过滤只做排除，页面尺寸不明时完全不启用，不会切掉真实商户",
+                                "同类项目清单五类建议已逐条对照落地，取舍写在发布说明里"
+                            )
+                        )
+                        ChangelogRow(
+                            version = "v1.3.29",
                             items = listOf(
                                 "修掉「账单已存在 / 仍记该笔 / 秒杀」被当商户记成账的脏数据",
                                 "账单列表页不再自动记一笔，会提示点开单笔详情",

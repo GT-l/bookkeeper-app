@@ -185,11 +185,22 @@ class OcrEngine @Inject constructor(
         }
         val width = runCatching { image.width }.getOrDefault(0)
         val height = runCatching { image.height }.getOrDefault(0)
+        // v1.3.30：坐标级忽略区域（Umi-OCR ignore_area 思路）。用真实页面尺寸先切掉
+        // 状态栏与页脚。只在「所有行都有 bbox」时才重建 rawText，避免丢掉无框行。
+        val canRebuild = positioned.size == lines.size
+        val masked = if (canRebuild) OcrPageMask.filter(positioned, width, height) else positioned
+        val finalText = if (canRebuild && masked.size != positioned.size) {
+            com.azu.bookkeeper.core.CaptureLog.i(
+                context, "OCR",
+                "忽略区域过滤 ${positioned.size - masked.size} 行（状态栏 / 页脚）"
+            )
+            OcrPageMask.compose(masked)
+        } else text.text
         return OcrResult(
-            rawText = text.text,
+            rawText = finalText,
             confidence = confidence,
             blockCount = blocks.size,
-            lines = positioned,
+            lines = masked,
             pageWidth = width,
             pageHeight = height,
             language = language

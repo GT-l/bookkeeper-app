@@ -1263,8 +1263,8 @@ check("T-131-08 指纹条件注册纯函数", "object FingerprintGesturePolicy" 
 check("T-131-09 仅指纹手势才注册", "QuickGestureCodes.isFingerprint(selectedCode)" in fingerprint_policy)
 check("T-131-10 服务按策略同步", "FingerprintGesturePolicy.shouldRegister(" in service)
 check("T-131-11 关闭时解绑", "unregisterFingerprintGestureCallback(cb)" in service)
-check("T-131-12 设置变更即时同步", "QuickGestureCache.onCodeChanged = " in service and "QuickGestureCache.setCode(code)" in gesture_vm)
-check("T-131-13 缓存带监听 setter", "fun setCode(value: Int)" in gesture_cache)
+check("T-131-12 设置变更即时同步", "QuickGestureCache.onCodeChanged = " in service and "QuickGestureCache.updateCode(code)" in gesture_vm)
+check("T-131-13 缓存带监听 setter", "fun updateCode(value: Int)" in gesture_cache)
 
 check("T-131-14 收银台缓存防污染策略", "object PendingPaymentPolicy" in pending_policy)
 check("T-131-15 短窗校验", "const val SHORT_WINDOW_MS = 60L * 1000L" in pending_policy)

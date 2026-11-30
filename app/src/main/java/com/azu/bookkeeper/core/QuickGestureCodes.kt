@@ -95,12 +95,12 @@ object QuickGestureCache {
 
     /**
      * v1.3.31：手势选择变化监听。无障碍服务用它即时同步指纹回调的注册/解绑，
-     * 不再等下一次服务重启；设置页写值必须走 [setCode] 才能触发。
+     * 不再等下一次服务重启；设置页写值必须走 [updateCode] 才能触发。
      */
     @Volatile
     var onCodeChanged: ((Int) -> Unit)? = null
 
-    fun setCode(value: Int) {
+    fun updateCode(value: Int) {
         code = value
         runCatching { onCodeChanged?.invoke(value) }
     }

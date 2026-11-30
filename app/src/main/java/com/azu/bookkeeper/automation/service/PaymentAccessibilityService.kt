@@ -288,7 +288,7 @@ class PaymentAccessibilityService : AccessibilityService() {
         QuickGestureCache.onCodeChanged = { runCatching { syncFingerprintGestures() } }
         scope.launch {
             runCatching {
-                QuickGestureCache.setCode(gestureEntryPoint.automationSettings().quickGesture.first())
+                QuickGestureCache.updateCode(gestureEntryPoint.automationSettings().quickGesture.first())
             }
         }
         runCatching { setupFingerprintGestures() }.onFailure {

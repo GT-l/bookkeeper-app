@@ -134,7 +134,7 @@ class QuickGestureViewModel @Inject constructor(
         automation.setQuickGesture(code)
         // v1.3.31：同进程即时同步无障碍服务的指纹回调注册状态。
         // 关闭 / 切到摇一摇时必须立刻 unregister，不能让回调常驻干扰前台。
-        com.azu.bookkeeper.core.QuickGestureCache.setCode(code)
+        com.azu.bookkeeper.core.QuickGestureCache.updateCode(code)
         // 摇一摇由独立前台服务负责；其他手势（含关闭）都停掉它
         if (code == QuickGestureCodes.SHAKE) {
             ShakeQuickAddService.start(context)

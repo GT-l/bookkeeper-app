@@ -31,6 +31,7 @@ import com.azu.bookkeeper.automation.capture.ScreenDigestGuard
 import com.azu.bookkeeper.automation.capture.ScreenPollPolicy
 import com.azu.bookkeeper.automation.capture.StrictOrderId
 import com.azu.bookkeeper.automation.capture.ScreenTextCollector
+import com.azu.bookkeeper.automation.capture.WechatNonPaymentPageGuard
 import com.azu.bookkeeper.automation.capture.WechatPayFinalPageResolver
 import com.azu.bookkeeper.automation.dedup.MoneyKey
 import com.azu.bookkeeper.automation.ocr.OcrIpcClient
@@ -391,6 +392,17 @@ class PaymentAccessibilityService : AccessibilityService() {
             logScreenThrottled(
                 "通知栏/状态栏快照跳过 pkg=$packageName cls=$className " +
                     "preview=${ScreenTextCollector.preview(text)}"
+            )
+            return
+        }
+        // v1.3.33：微信会话列表 / 我页 / 联系人资料页只有用户信息，转账气泡里的
+        // 「对方已收款」会被冻结词表判成 SUCCESS。按页面结构整轮跳过：
+        // 不识别、不有界重读、不截图 OCR、不提交。真实支付页不会带微信底部 tab。
+        val nonPayment = WechatNonPaymentPageGuard.evaluate(packageName, text)
+        if (nonPayment.skip) {
+            logScreenThrottled(
+                "微信非交易页面跳过 pkg=$packageName cls=$className " +
+                    "reason=${nonPayment.reason} preview=${ScreenTextCollector.preview(text)}"
             )
             return
         }
@@ -765,6 +777,16 @@ class PaymentAccessibilityService : AccessibilityService() {
                     )
                     return@runCatching
                 }
+                // v1.3.33：OCR 也可能拍到聊天列表，结构门禁与节点链路同口径
+                val ocrNonPayment = WechatNonPaymentPageGuard.evaluate(packageName, ocrText)
+                if (ocrNonPayment.skip) {
+                    com.azu.bookkeeper.core.CaptureLog.w(
+                        applicationContext, "SCREEN",
+                        "截图 OCR 命中微信非交易页面，跳过 reason=${ocrNonPayment.reason} " +
+                            "preview=${ScreenTextCollector.preview(ocrText)}"
+                    )
+                    return@runCatching
+                }
                 // v1.3.28：截图链路与节点链路用同一套判定，不再「OCR 出字但没命中词表就丢弃」。
                 // 微信账单详情页 OCR 常只有「商户 / 金额 / 支付方式」，没有「支付成功」字样，
                 // 旧代码 classify 得到 UNKNOWN 直接 return，用户看到的就是点了账单没反应。
@@ -828,6 +850,10 @@ class PaymentAccessibilityService : AccessibilityService() {
             if (generation != retryGeneration) return@postDelayed
             runCatching {
                 val text = readActiveWindowText(parser)
+                // v1.3.33：重读期间用户可能已切回聊天列表，提交前再判一次非交易页
+                if (WechatNonPaymentPageGuard.shouldSkip(packageName, text)) {
+                    return@runCatching
+                }
                 val recognition = PaymentScreenRecognizer.classify(packageName, className, text)
                 com.azu.bookkeeper.core.CaptureLog.forceInfo(
                     applicationContext, "SCREEN",

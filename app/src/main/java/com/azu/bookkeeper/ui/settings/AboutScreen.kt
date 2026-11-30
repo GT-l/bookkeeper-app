@@ -90,11 +90,11 @@ fun AboutScreen() {
                             fontWeight = FontWeight.SemiBold
                         )
                         ChangelogRow(
-                            version = "v1.3.32 · 最新",
+                            version = "v1.3.33 · 最新",
                             items = listOf(
-                                "看视频时消息弹窗不再误识别下拉通知栏",
-                                "通知栏快照无单笔凭据时整轮跳过，旧窗口类名不再硬判成功页",
-                                "README 项目主页同步到当前版本与识屏能力说明"
+                                "微信聊天列表出现支付 / 银行字眼不再自动记一笔",
+                                "主界面 / 我页 / 会话列表按页面结构整轮跳过，聊天气泡不当页面状态",
+                                "冻结词表未改，真实支付结果与账单详情照常识别"
                             )
                         )
                         ChangelogRow(

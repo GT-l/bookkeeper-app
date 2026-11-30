@@ -106,6 +106,31 @@ class DuplicateDetector @Inject constructor(
     }
 
     /**
+     * 第四层（v1.3.35）：同一订单跨界面去重——只按「金额 + 交易时间」，不看备注 / 账户。
+     *
+     * 真机场景：付款时（收银台）→ 付款结束（成功页，billTime 是识屏时刻）→ 回看订单
+     * （账单详情，billTime 是页面支付时间），同一笔被识别三次。成功页与详情页的商户名、
+     * 账户抽取不稳定，上面的精确键 / 三元组都漏判。这里查库后用 [AmountTimeDedup] 比对，
+     * 备注不确定也能命中。
+     *
+     * 复用既有 [BillRepository.findByTimeRange] + 内存过滤，不新增 DB 接口 / schema；
+     * 窗口内若有多笔同额真实消费，调用方会走校对分支让用户排查，不会静默吞掉。
+     * 查询异常一律兜底「未命中」，去重失败不阻断写入。
+     */
+    suspend fun isSameAmountTimeDuplicate(candidate: CaptureCandidate): Boolean {
+        val amount = candidate.amountFen ?: return false
+        val time = candidate.billTime ?: return false
+        if (amount <= 0L || time <= 0L) return false
+        val (start, end) = AmountTimeDedup.queryRange(time)
+        val rows = runCatching {
+            billRepository.findByTimeRange(candidate.bookId, start, end).getOrNull()
+        }.getOrNull() ?: return false
+        return rows.any { bill ->
+            AmountTimeDedup.isSameBill(bill.amountFen, bill.billTime, amount, time)
+        }
+    }
+
+    /**
      * 第四层：无交易时间页面的「同屏守卫」（v1.3.27）。
      *
      * 只由调用方在**页面读不到交易时间**时调用——那种页面的 billTime 是识屏时刻，

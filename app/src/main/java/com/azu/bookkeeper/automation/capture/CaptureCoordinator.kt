@@ -286,12 +286,20 @@ class CaptureCoordinator @Inject constructor(
         val samePageRepeat = !isSms && screenTimeMillis == null && dedup.isSamePageRepeat(
             SamePageGuard.signature(candidate.amountFen, displayRemark, event.sceneType)
         )
-        if (samePageRepeat || dedup.isDuplicateWithTolerance(candidate, toleranceSec)) {
+        // v1.3.35：同一订单在「付款结束 → 回看订单」两个界面各识别一次，
+        // billTime 一个来自识屏时刻、一个来自页面支付时间，备注也抽取不同，
+        // 上面的精确键 / 三元组都会漏判。这里按「金额 + 交易时间」再查一次库，
+        // 备注不确定也能命中——用户工单明确要求「时间相同金额相同在库里也应该做判定」。
+        // 短信源已有 ±180s 容差键，不重复走这一层。
+        val amountTimeRepeat = !isSms && dedup.isSameAmountTimeDuplicate(candidate)
+        if (samePageRepeat || amountTimeRepeat || dedup.isDuplicateWithTolerance(candidate, toleranceSec)) {
             // 先去重命中不直接丢弃：若近 24 小时内同账本 + 同商户 + 同金额已有 >=2 笔，
             // 本次就是第 3 笔，属于「疑似重复」而不是确定重复——转人工校验让用户判断
             // （用户可能确实连续买了 3 次同价商品）。截图文件此时不删，校对弹窗还要看图。
+            // v1.3.35：金额+时间命中也走校对——时间窗内确实可能是两笔真实同额消费，
+            // 交给用户排查比静默吞掉更稳（用户要求「对比排查是否是重复的记录」）。
             val recentSame = countRecentSameAmountMerchant(bookId, candidate)
-            if (recentSame >= SUSPECTED_DUPLICATE_HIT_THRESHOLD) {
+            if (amountTimeRepeat || recentSame >= SUSPECTED_DUPLICATE_HIT_THRESHOLD) {
                 captureDao.markStatus(event.eventId, CaptureEventStatus.LOW_CONFIDENCE.code)
                 // v1.3.1：疑似重复走底部轻卡片，不再发通知栏确认
                 verifier.requestVerify(candidate, duplicate = true)

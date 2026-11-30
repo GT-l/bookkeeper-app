@@ -1,0 +1,57 @@
+package com.azu.bookkeeper.automation.dedup
+
+import com.azu.bookkeeper.core.DateTimeUtils
+
+/**
+ * v1.3.35：同一订单跨界面重复识别的判重（金额 + 交易时间，刻意不含备注）。
+ *
+ * 真机场景（用户工单）：同一笔订单在三个界面各识别一次，却被记成三笔——
+ * 1. 付款时（收银台 / ENTRY）：旧逻辑不提交，但缓存金额商户；
+ * 2. 付款结束（成功页 / SUCCESS）：有页面交易时间时用它，没有时用识屏时刻；
+ * 3. 回看订单（账单详情 / DETAIL）：用页面「支付时间」。
+ *
+ * 为什么现有去重漏判：
+ * - 精确键 = 账本 + 秒级时间 + 金额 + 账户 + **归一化备注**；
+ * - 时间窗（非短信 ±2s）仍要求商户前缀一致；
+ * - 成功页与详情页的备注抽取不同（一个「商户名」、一个「商户全称」），
+ *   且成功页无交易时间时 billTime 是识屏时刻、详情页是页面支付时间，两者常差数秒 →
+ *   两个键都不命中 → 同一笔入库两次。
+ *
+ * 本判据只认「金额 + 交易时间」，备注不确定时也能判重，正是用户要求的口径：
+ * 「时间相同金额相同在库里也应该做判定」。纯函数、只做肯定判重，不改冻结词表。
+ *
+ * 误伤防护：
+ * - 金额必须 > 0；交易时间必须能解析（否则无法证明是同一笔）；
+ * - 时间窗口按秒级比较，且要求页面交易时间或识屏时刻落在同一秒 / 相邻秒；
+ * - 命中后由调用方走「校对 / 轻提醒」分支，不直接静默丢弃，用户可纠正。
+ */
+object AmountTimeDedup {
+
+    /** 相邻秒容差：成功页识屏时刻与账单详情页面支付时间可能差 1~2 秒。 */
+    const val ADJACENT_SECONDS = 1L
+
+    /**
+     * 金额分 + 秒级交易时间是否指向同一笔。
+     * 时间用秒级截断比较，避免毫秒抖动；允许相邻 1 秒覆盖跨界面时间源差异。
+     */
+    fun isSameBill(
+        storedAmountFen: Long,
+        storedBillTimeMillis: Long,
+        currentAmountFen: Long?,
+        currentBillTimeMillis: Long?
+    ): Boolean {
+        val amount = currentAmountFen ?: return false
+        val time = currentBillTimeMillis ?: return false
+        if (storedAmountFen <= 0L || storedBillTimeMillis <= 0L) return false
+        if (amount != storedAmountFen) return false
+        val storedSecond = DateTimeUtils.truncateToSecond(storedBillTimeMillis) / 1000L
+        val currentSecond = DateTimeUtils.truncateToSecond(time) / 1000L
+        return kotlin.math.abs(storedSecond - currentSecond) <= ADJACENT_SECONDS
+    }
+
+    /** 供 DAO 区间查询使用：秒级起止（含相邻秒容差），转回毫秒。 */
+    fun queryRange(billTimeMillis: Long): Pair<Long, Long> {
+        val second = DateTimeUtils.truncateToSecond(billTimeMillis) / 1000L
+        return (second - ADJACENT_SECONDS) * 1000L to (second + ADJACENT_SECONDS) * 1000L
+    }
+}

@@ -128,6 +128,32 @@ class DuplicateDetectorTest {
         assertTrue(detector.isDuplicateWithTolerance(c, 0L)) // 第二次命中内存精确键
     }
 
+    // ---------- v1.3.35 回归：同一订单跨界面（金额 + 交易时间，不看备注） ----------
+
+    @Test
+    fun `同金额同秒库内账单命中金额时间判重`() = runBlocking {
+        val c = candidate(type = CaptureType.ACCESSIBILITY_TEXT)
+        val existing = Bill(
+            bookId = 1L,
+            amountFen = 12_345L,
+            billTime = 1_700_000_000_000L,
+            remark = "完全不同的商户名"
+        )
+        coEvery { repository.findByTimeRange(any(), any(), any()) } returns Result.Success(listOf(existing))
+        assertTrue("备注不同也要按金额+时间判重（回看订单 vs 成功页）", detector.isSameAmountTimeDuplicate(c))
+    }
+
+    @Test
+    fun `金额不同或时间超窗时金额时间判重不命中`() = runBlocking {
+        val c = candidate(type = CaptureType.ACCESSIBILITY_TEXT)
+        val differentAmount = Bill(bookId = 1L, amountFen = 99_999L, billTime = 1_700_000_000_000L)
+        val differentTime = Bill(bookId = 1L, amountFen = 12_345L, billTime = 1_700_000_010_000L)
+        coEvery { repository.findByTimeRange(any(), any(), any()) } returns Result.Success(
+            listOf(differentAmount, differentTime)
+        )
+        assertFalse(detector.isSameAmountTimeDuplicate(c))
+    }
+
     // ---------- F-03 回归：库级回查 + 跨源跨秒窗口 ----------
 
     @Test

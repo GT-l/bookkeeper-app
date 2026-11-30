@@ -2,11 +2,16 @@
 
 **纯本地记账应用。** 手动记 / 自动识屏 / 一键补记三条路都能进账，数据用 SQLCipher 加密后只存在这台手机上；只有你在关于页主动点「检查更新」时才会联网读取 GitHub Releases。
 
-当前版本 **v1.3.34**（versionCode 41，Debug APK，Android 8.0+）
+当前版本 **v1.3.35**（versionCode 42，Debug APK，Android 8.0+）
 
 ---
 
-## 这一版（v1.3.34）改了什么
+## 这一版（v1.3.35）改了什么
+
+- **同一订单跨界面不再重复记账**：付款时（收银台缓存）、付款结束（成功页）、回看订单（账单详情）是同一笔，但三个界面的备注与 billTime 来源不同（识屏时刻 vs 页面支付时间），旧去重键漏判。新增纯函数 `AmountTimeDedup`，按「金额 + 秒级交易时间（相邻 1 秒容差）」查库判重，**不依赖备注**；命中后转校对卡片让用户排查，不静默丢弃——避免把真实的两笔同额消费误合并。
+- 继承 v1.3.34 的四项安全加固（支付现场闭眼 / 一键暂停 / 更新后无障碍复查 / APK 静默清理）。
+
+### 上一版（v1.3.34）已有
 
 安全加固，四项一起落地：
 
@@ -65,7 +70,7 @@ Kotlin + Jetpack Compose（Material3 / Navigation）、MVVM + UseCase + Reposito
 
 构建环境：JDK 17、Android SDK Platform 35、Gradle 8.9。
 
-测试记录见 [`docs/testing/`](docs/testing/)（按版本目录）；静态一致性测试可执行 `python3 scripts/verify_v1_3_34.py`。ADB 一键解除受限设置 / 自动恢复见 [`scripts/android_unlock_accessibility.sh`](scripts/android_unlock_accessibility.sh)（`unlock` / `grant` / `restore`）。
+测试记录见 [`docs/testing/`](docs/testing/)（按版本目录）；静态一致性测试可执行 `python3 scripts/verify_v1_3_35.py`。ADB 一键解除受限设置 / 自动恢复见 [`scripts/android_unlock_accessibility.sh`](scripts/android_unlock_accessibility.sh)（`unlock` / `grant` / `restore`）。
 
 ```bash
 ./gradlew assembleDebug        # 构建

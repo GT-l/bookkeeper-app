@@ -912,7 +912,10 @@ class PaymentAccessibilityService : AccessibilityService() {
 
             override fun onGestureDetectionAvailabilityChanged(available: Boolean) {
                 if (!available) {
-                    runCatching { active.unregisterFingerprintGestureCallback(callback) }
+                    // 不能在匿名对象初始化器里引用它自己的变量名，用外层字段
+                    runCatching {
+                        fingerprintCallback?.let { active.unregisterFingerprintGestureCallback(it) }
+                    }
                     fingerprintCallback = null
                 }
             }

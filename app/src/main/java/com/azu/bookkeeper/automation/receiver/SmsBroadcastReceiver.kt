@@ -59,10 +59,16 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
 
         // onReceive 在主线程且只有 ~10s：解析为纯正则（<5ms），用 goAsync 把结构化摘要异步入队，
         // 正文不出本方法栈帧；不把原文带入协程作用域。
+        // v1.3.34：通知栏「暂停识屏」对短信源同样生效，一键按下后所有自动源立即停手。
+        if (com.azu.bookkeeper.core.AutomationPause.isPaused(context.applicationContext)) return
+
         val pending = goAsync()
         receiverScope.launch {
             try {
                 if (!automationSettings.enabled.first() || !automationSettings.smsEnabled.first()) {
+                    return@launch
+                }
+                if (com.azu.bookkeeper.core.AutomationPause.isPaused(context.applicationContext)) {
                     return@launch
                 }
                 val bookId = settings.defaultBookId.first()

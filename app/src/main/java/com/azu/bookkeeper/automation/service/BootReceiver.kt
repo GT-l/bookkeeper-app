@@ -46,6 +46,14 @@ class BootReceiver : BroadcastReceiver() {
             action != Intent.ACTION_MY_PACKAGE_REPLACED
         ) return
 
+        // v1.3.34：覆盖安装完成 → 标记「更新后复查无障碍」。部分 ROM 会在升级后
+        // 重置第三方无障碍授权，不能直接放过去；MainActivity 消费标记并按需弹窗引导重授权。
+        if (action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            com.azu.bookkeeper.core.UpdateA11yRecheck.markPending(context.applicationContext)
+            // v1.3.34：覆盖安装成功后静默删除下载的 APK（含本地选择的 incoming）
+            com.azu.bookkeeper.core.update.UpdateInstaller.cleanupDownloadedApks(context.applicationContext)
+        }
+
         val entry = runCatching {
             EntryPointAccessors.fromApplication(context.applicationContext, BootDepsEntryPoint::class.java)
         }.getOrNull() ?: return

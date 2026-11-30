@@ -155,6 +155,39 @@ class MainActivity : FragmentActivity() {
                         )
                     }
 
+                    // v1.3.34：更新完成后复查无障碍授权。ROM 升级常会重置它，
+                    // 静默失败会让用户以为「自动记账坏了」。只在更新过且确实未开启时弹一次。
+                    var needA11yRecheck by remember { mutableStateOf(false) }
+                    LaunchedEffect(Unit) {
+                        if (com.azu.bookkeeper.core.UpdateA11yRecheck.consumePending(this@MainActivity)) {
+                            needA11yRecheck = !permissionGuide.isAccessibilityEnabled()
+                        }
+                    }
+                    if (needA11yRecheck) {
+                        AlertDialog(
+                            onDismissRequest = { needA11yRecheck = false },
+                            title = { Text("更新完成，请重新开启无障碍") },
+                            text = {
+                                Text(
+                                    "系统可能在更新后撤销了「少花点儿」的识屏授权。" +
+                                        "当前自动记账不会触发，请到系统设置里重新打开；" +
+                                        "手动记账不受影响。"
+                                )
+                            },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    needA11yRecheck = false
+                                    runCatching {
+                                        startActivity(permissionGuide.accessibilitySettingsIntent())
+                                    }
+                                }) { Text("去开启") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { needA11yRecheck = false }) { Text("稍后") }
+                            }
+                        )
+                    }
+
                     LaunchedEffect(Unit) {
                         quickCaptureEvents.collect { request ->
                             navController.navigate(Screen.billEdit(prefill = request.toPrefill())) {

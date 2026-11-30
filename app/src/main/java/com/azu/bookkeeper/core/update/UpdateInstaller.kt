@@ -60,6 +60,25 @@ object UpdateInstaller {
     }
 
     /**
+     * v1.3.34：更新完成后静默删除所有已下载的安装包（覆盖安装已经生效，APK 不再有用）。
+     *
+     * 与 [cleanupOldApks] 的区别：这里不看文件年龄，覆盖两个目录——
+     * `filesDir/updates`（在线下载）与 `cacheDir/incoming-apk`（本地选择安装）。
+     * 只删 `.apk`，保留 `.part`：后者是断点续传的分片，删掉会让用户在下载中被误伤。
+     * 调用时机：App 启动（更新后必然重启）与 `MY_PACKAGE_REPLACED` 广播，均为静默无提示。
+     */
+    fun cleanupDownloadedApks(context: Context) {
+        runCatching {
+            listOf(File(context.filesDir, "updates"), File(context.cacheDir, "incoming-apk"))
+                .forEach { dir ->
+                    dir.listFiles()?.forEach { file ->
+                        if (file.isFile && file.name.endsWith(".apk")) file.delete()
+                    }
+                }
+        }
+    }
+
+    /**
      * 从用户选择的本地 APK（例如电脑上用代理下载后传到手机）安装。
      * 系统文件选择器的 URI 权限是一次性的，先复制到应用私有目录再授权给安装器。
      */

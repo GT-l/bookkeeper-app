@@ -22,6 +22,7 @@ import com.azu.bookkeeper.automation.capture.BillDirection
 import com.azu.bookkeeper.automation.capture.PaymentScreen
 import com.azu.bookkeeper.automation.capture.PaymentScene
 import com.azu.bookkeeper.automation.capture.PaymentScreenRecognizer
+import com.azu.bookkeeper.automation.capture.PaymentSceneSilencer
 import com.azu.bookkeeper.automation.capture.FingerprintGesturePolicy
 import com.azu.bookkeeper.automation.capture.ForegroundShadeGuard
 import com.azu.bookkeeper.automation.capture.OcrFailureBackoff
@@ -385,7 +386,19 @@ class PaymentAccessibilityService : AccessibilityService() {
         // v1.3.26：不再对空文本早退。微信账单页节点本来就是空的，
         // 早退会让主动扫描永远空转（真机：扫描已启动但零识别）。
         // 空文本交给 UNKNOWN 分支触发截图 OCR 兜底。
+        // v1.3.34：安全闸门，先于一切识别。通知栏「暂停识屏」后所有源立即停手；
+        // 收银台 / 密码输入 / 付款码页直接闭眼，既不提交也不截图（防密码被 OCR 采集）。
+        if (com.azu.bookkeeper.core.AutomationPause.isPaused(applicationContext)) {
+            logScreenThrottled("一键暂停中，跳过全部识屏 pkg=$packageName")
+            return
+        }
         val parser = runCatching { deps.parser() }.getOrNull() ?: return
+        if (PaymentSceneSilencer.shouldSilence(text)) {
+            logScreenThrottled(
+                "支付现场静默 pkg=$packageName cls=$className reason=${PaymentSceneSilencer.reason(text)}"
+            )
+            return
+        }
         // v1.3.32：看视频时消息弹窗会把下拉通知栏节点混进快照，且类名可能来自旧窗口。
         // 没有单笔凭据的通知栏快照整轮跳过；有凭据时也清掉不可信类名再判定。
         if (ForegroundShadeGuard.shouldSkip(text)) {
@@ -570,6 +583,9 @@ class PaymentAccessibilityService : AccessibilityService() {
         ocrLines: List<com.azu.bookkeeper.automation.ocr.OcrLine> = emptyList()
     ) {
         if (text.isBlank()) return
+        // v1.3.34：异步兜底——暂停可能在截图 / 重读排队后发生，提交前再读一次状态，
+        // 保证「按了暂停就一笔都不落」，包括已经进入 OCR 回调的那一帧。
+        if (com.azu.bookkeeper.core.AutomationPause.isPaused(applicationContext)) return
         val now = System.currentTimeMillis()
         val fingerprint = (packageName + text).hashCode().toLong()
         if (fingerprint == lastSuccessFingerprint && now - lastSuccessAt < SUCCESS_DEDUP_MS) return
@@ -680,6 +696,8 @@ class PaymentAccessibilityService : AccessibilityService() {
         className: String
     ) {
         val now = System.currentTimeMillis()
+        // v1.3.34：暂停时连截图都不做——支付密码页一旦被拍下来就有泄露面，必须彻底闭眼
+        if (com.azu.bookkeeper.core.AutomationPause.isPaused(applicationContext)) return
         // v1.3.31（P1-3）：连续 OCR 失败时按 15→30→60→120s 退避，成功立刻归零
         val retryInterval = OcrFailureBackoff.intervalFor(ocrFailures)
         if (now - lastShotFallbackAt < retryInterval) return
@@ -769,6 +787,15 @@ class PaymentAccessibilityService : AccessibilityService() {
                 lastShotDigest = digest
                 lastShotDigestAt = now
 
+                // v1.3.34：节点读不到时也会走到截图，OCR 文本里若出现密码 / 付款码输入
+                // 现场，同样闭眼，不让任何密码相关文本进入解析与落库链路。
+                if (PaymentSceneSilencer.shouldSilence(ocrText)) {
+                    com.azu.bookkeeper.core.CaptureLog.w(
+                        applicationContext, "SCREEN",
+                        "截图 OCR 命中支付现场，静默跳过 reason=${PaymentSceneSilencer.reason(ocrText)}"
+                    )
+                    return@runCatching
+                }
                 // v1.3.32：截图 OCR 也可能只拍到下拉通知栏，没有凭据就不进判定链
                 if (ForegroundShadeGuard.shouldSkip(ocrText)) {
                     com.azu.bookkeeper.core.CaptureLog.w(

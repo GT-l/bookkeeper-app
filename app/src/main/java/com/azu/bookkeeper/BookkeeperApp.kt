@@ -72,6 +72,10 @@ class BookkeeperApp : Application(), Configuration.Provider {
         // 无障碍守护已并入自动记账前台服务（每 15 秒检查），不再单独占一条常驻通知。
         // 截屏通道对账：上次调用没收尾（进程被杀）→ 自动熔断该通道，避免反复闪退
         runCatching { com.azu.bookkeeper.core.CaptureBreakerStore.reconcile(this) }
+        // v1.3.34：更新完成后静默删除下载的 APK（覆盖安装已生效，90MB 安装包不再有用）。
+        // 放在主进程启动、与 legacyCleanup 的一次性门控解耦：每次启动都清，失败只记日志。
+        runCatching { com.azu.bookkeeper.core.update.UpdateInstaller.cleanupDownloadedApks(this) }
+            .onFailure { Timber.w(it, "update apk cleanup failed") }
         val workManager = WorkManager.getInstance(this)
         workManager.enqueueUniquePeriodicWork(
             "recurring_bills",

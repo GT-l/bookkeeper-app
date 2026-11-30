@@ -80,5 +80,16 @@
             android:text="显示/隐藏悬浮球"
             android:textColor="#C74372"
             android:textSize="13sp" />
+
+        <!-- v1.3.34：安全开关，文案由代码按当前暂停状态设置 -->
+        <TextView
+            android:id="@+id/nf_pause_toggle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingStart="16dp"
+            android:text="暂停识屏"
+            android:textColor="#C74372"
+            android:textSize="13sp"
+            android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>

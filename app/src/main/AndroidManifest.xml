@@ -91,6 +91,13 @@
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- v1.3.34：通知栏「暂停 / 恢复识屏」中转页，透明、瞬时、不留在最近任务 -->
+        <activity
+            android:name=".ui.quick.ScreenRecognitionToggleActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- 识屏轻确认弹窗：中等置信度时只弹一张小卡片，确认即记账 -->
         <activity
             android:name=".ui.quick.QuickConfirmActivity"

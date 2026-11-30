@@ -400,6 +400,14 @@ class AutoCaptureForegroundService : Service() {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 flags
             )
+            // v1.3.34：一键暂停识屏。安全开关始终可见，不受「通知显示内容」偏好影响
+            val pauseIntent = android.app.PendingIntent.getActivity(
+                context,
+                Constants.FOREGROUND_SERVICE_ID + 3,
+                Intent(context, com.azu.bookkeeper.ui.quick.ScreenRecognitionToggleActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                flags
+            )
             views.setOnClickPendingIntent(R.id.nf_root, contentIntent)
             views.setViewVisibility(
                 R.id.nf_quick_add,
@@ -411,10 +419,14 @@ class AutoCaptureForegroundService : Service() {
                 if (prefs.showBallToggle) View.VISIBLE else View.GONE
             )
             views.setOnClickPendingIntent(R.id.nf_ball_toggle, ballIntent)
-            views.setViewVisibility(
-                R.id.nf_actions,
-                if (prefs.showQuickAdd || prefs.showBallToggle) View.VISIBLE else View.GONE
+            // 暂停时显示「恢复识屏」，提醒用户当前处于闭眼状态
+            views.setTextViewText(
+                R.id.nf_pause_toggle,
+                if (com.azu.bookkeeper.core.AutomationPause.isPaused(context)) "恢复识屏" else "暂停识屏"
             )
+            views.setViewVisibility(R.id.nf_pause_toggle, View.VISIBLE)
+            views.setOnClickPendingIntent(R.id.nf_pause_toggle, pauseIntent)
+            views.setViewVisibility(R.id.nf_actions, View.VISIBLE)
 
             val fallback = buildPlainText(context, prefs, summary)
             return NotificationCompat.Builder(context, Constants.CHANNEL_AUTO_CAPTURE)

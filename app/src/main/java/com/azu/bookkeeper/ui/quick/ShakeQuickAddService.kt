@@ -164,6 +164,14 @@ class ShakeQuickAddService : Service() {
         handling = true
         // 每次命中都双震 + Toast：不依赖通知权限，用户一定能感知到「已经触发了」
         vibrate()
+        // v1.3.34：一键暂停期间，摇一摇识屏不截图；「打开表单」属手动记账不拦
+        if (QuickGestureCache.shakeAction == ShakeActions.SCREEN_CAPTURE &&
+            com.azu.bookkeeper.core.AutomationPause.isPaused(applicationContext)
+        ) {
+            Toast.makeText(applicationContext, "识屏已暂停，可在通知栏点「恢复识屏」", Toast.LENGTH_SHORT).show()
+            releaseHandlingLater(1_500L)
+            return
+        }
         if (QuickGestureCache.shakeAction == ShakeActions.SCREEN_CAPTURE) {
             Toast.makeText(applicationContext, "摇一摇已触发 · 正在识屏…", Toast.LENGTH_SHORT).show()
             // 兜底解锁：识屏最坏 25s 内一定会走完回调；即便卡住也不会永久锁死

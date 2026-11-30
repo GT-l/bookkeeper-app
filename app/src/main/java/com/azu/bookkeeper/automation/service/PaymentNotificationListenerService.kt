@@ -61,6 +61,8 @@ class PaymentNotificationListenerService : NotificationListenerService() {
 
     private fun handleNotification(sbn: StatusBarNotification?) {
         if (sbn == null) return
+        // v1.3.34：一键暂停对通知源同样生效，按下后所有自动源立即停手
+        if (com.azu.bookkeeper.core.AutomationPause.isPaused(applicationContext)) return
         // 忽略常驻 / 进行中通知，只处理一次性支付结果通知
         if (sbn.notification.flags and android.app.Notification.FLAG_ONGOING_EVENT != 0) return
 

@@ -223,6 +223,12 @@ class MainActivity : FragmentActivity() {
             runCatching {
                 com.azu.bookkeeper.automation.service.A11yWatchdogService.checkNow(this@MainActivity)
             }
+            // v1.3.31：回到前台先读系统真实授权再刷新本地状态，
+            // 覆盖安装后系统撤销授权时，开关不会停留在「已开启」的假状态。
+            runCatching {
+                com.azu.bookkeeper.automation.permission.AccessibilityHealth
+                    .detect(this@MainActivity, permissionGuide)
+            }
             // 摇一摇走独立前台服务：与悬浮层安全模式无关，回到前台时按设置恢复
             runCatching {
                 if (automationSettings.quickGesture.first() == QuickGestureCodes.SHAKE) {

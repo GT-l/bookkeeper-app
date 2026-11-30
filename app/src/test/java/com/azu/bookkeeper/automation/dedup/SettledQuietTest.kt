@@ -97,6 +97,35 @@ class SettledQuietTest {
     }
 
     @Test
+    fun `微信账单详情页静默期为60秒`() {
+        assertEquals(60_000L, SettledQuiet.quietMsFor(PaymentScene.WECHAT_BILL_DETAIL))
+        val mark = SettledQuiet.Mark(now - 30_000L, "2160", "2026-11-30 10:00:00")
+        assertTrue(
+            SettledQuiet.shouldBlock(
+                previous = mark,
+                nowMillis = now,
+                currentMoney = "2160",
+                currentTimeKey = "2026-11-30 10:00:00",
+                scene = PaymentScene.WECHAT_BILL_DETAIL
+            )
+        )
+    }
+
+    @Test
+    fun `元字符串与分字符串不破坏静默`() {
+        val mark = SettledQuiet.Mark(now - 1_000L, "21.60", "")
+        assertTrue(
+            SettledQuiet.shouldBlock(
+                previous = mark,
+                nowMillis = now,
+                currentMoney = "2160",
+                currentTimeKey = "",
+                scene = PaymentScene.DOUYIN_ORDER
+            )
+        )
+    }
+
+    @Test
     fun `没有历史标记时不拦截`() {
         assertFalse(
             SettledQuiet.shouldBlock(

@@ -63,6 +63,7 @@ object WechatPayFinalPageResolver {
         TRANSFER_HINTS.any { text.contains(it) } ->
             if (INCOME_HINTS.any { text.contains(it) }) PaymentScene.WECHAT_TRANSFER_IN
             else PaymentScene.WECHAT_TRANSFER_OUT
+        GROUP_COLLECT_HINTS.any { text.contains(it) } -> PaymentScene.WECHAT_BILL_DETAIL
         text.contains("账单详情") || text.contains("交易详情") ||
             text.contains("订单详情") -> PaymentScene.WECHAT_BILL_DETAIL
         else -> PaymentScene.WECHAT_MERCHANT_PAY
@@ -93,6 +94,8 @@ object WechatPayFinalPageResolver {
         "已存入对方零钱", "已到账", "转账完成",
         // 红包收发
         "红包已领取", "红包已发出", "已发送红包", "已存入零钱", "已存入你的零钱",
+        // v1.3.31（P1-2）：群收款「已支付」属于真实支出；「发起群收款」仍在 PENDING 里挡住
+        "群收款已支付", "已支付群收款", "群收款付款成功", "已付群收款",
         // 单笔详情（详情页本身即最终结果）
         "账单详情", "交易详情", "订单详情", "转账详情", "红包详情"
     )
@@ -102,7 +105,9 @@ object WechatPayFinalPageResolver {
         "待支付", "未支付", "待付款", "支付中", "处理中", "待确认", "待确认收款",
         "确认收款", "等待对方确认收款", "立即支付", "确认支付", "确认付款",
         "请输入支付密码", "付款码", "向商家付款", "收付款", "选择付款方式",
-        "选择支付方式", "待发货", "待收货", "退款中"
+        "选择支付方式", "待发货", "待收货", "退款中",
+        // 群收款的发起 / 待收阶段不是付款，不能自动记账
+        "发起群收款", "群收款待支付", "等待群成员付款", "待收款"
     )
 
     private val NEGATIVE_HINTS = listOf("支付失败", "付款失败", "交易失败", "已取消", "订单关闭")
@@ -121,4 +126,5 @@ object WechatPayFinalPageResolver {
     )
     private val RED_PACKET_HINTS = listOf("红包", "已存入零钱", "已存入你的零钱")
     private val TRANSFER_HINTS = listOf("转账", "已收钱", "已存入对方零钱")
+    private val GROUP_COLLECT_HINTS = listOf("群收款")
 }

@@ -41,6 +41,7 @@ object SettledQuiet {
         PaymentScene.DOUYIN_ORDER,
         PaymentScene.WECHAT_TRANSFER_IN,
         PaymentScene.WECHAT_RED_PACKET_IN,
+        PaymentScene.WECHAT_BILL_DETAIL,
         PaymentScene.ALIPAY_TRANSFER_IN,
         PaymentScene.ALIPAY_RED_PACKET_IN -> 60_000L
         else -> 12_000L
@@ -60,9 +61,9 @@ object SettledQuiet {
         if (previous == null) return false
         if (isDifferentBill(previous, currentTimeKey)) return false
         if (nowMillis - previous.at >= quietMsFor(scene)) return false
-        val oldMoney = previous.money.trim()
-        val newMoney = currentMoney.trim()
-        // 金额两边都非空且不同 → 是另一笔，放行；任一为空则证据不足，继续静默
-        return oldMoney.isEmpty() || newMoney.isEmpty() || oldMoney == newMoney
+        // v1.3.31（P0-1）：统一走 MoneyKey 的「分」口径。
+        // 旧实现拿 trim 后的元字符串直接比，`¥21.60 / 21.6 / 21.60 元` 会被判成两笔；
+        // 抖音订单页因此反复提交。任一侧解析不出来时 MoneyKey 判为「证据不足」，继续静默。
+        return MoneyKey.sameAmount(previous.money, currentMoney)
     }
 }

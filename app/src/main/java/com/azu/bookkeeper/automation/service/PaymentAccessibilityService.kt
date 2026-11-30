@@ -12,6 +12,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.app.NotificationCompat
 import com.azu.bookkeeper.R
 import com.azu.bookkeeper.automation.capture.AccessibilityCaptureParser
@@ -21,13 +22,17 @@ import com.azu.bookkeeper.automation.capture.BillDirection
 import com.azu.bookkeeper.automation.capture.PaymentScreen
 import com.azu.bookkeeper.automation.capture.PaymentScene
 import com.azu.bookkeeper.automation.capture.PaymentScreenRecognizer
+import com.azu.bookkeeper.automation.capture.FingerprintGesturePolicy
+import com.azu.bookkeeper.automation.capture.OcrFailureBackoff
 import com.azu.bookkeeper.automation.capture.PendingPaymentCache
+import com.azu.bookkeeper.automation.capture.PollIntervalPolicy
 import com.azu.bookkeeper.automation.capture.ScreenDigestGuard
 import com.azu.bookkeeper.automation.capture.ScreenPollPolicy
+import com.azu.bookkeeper.automation.capture.StrictOrderId
 import com.azu.bookkeeper.automation.capture.ScreenTextCollector
 import com.azu.bookkeeper.automation.capture.WechatPayFinalPageResolver
+import com.azu.bookkeeper.automation.dedup.MoneyKey
 import com.azu.bookkeeper.automation.ocr.OcrIpcClient
-import kotlin.math.roundToLong
 import com.azu.bookkeeper.automation.classify.BusinessTag
 import com.azu.bookkeeper.automation.classify.DouyinBusinessTagger
 import com.azu.bookkeeper.core.CaptureBudget
@@ -45,12 +50,14 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 无障碍读屏捕获（主架构 §5.1 主路径，AC-4）：
@@ -94,70 +101,90 @@ class PaymentAccessibilityService : AccessibilityService() {
      * 与摇一摇的区别：摇一摇走截图 OCR，这里走节点读屏（失败时仍会走截图兜底），
      * 两条链路共用 processScreenText，判定口径一致。
      */
+    /**
+     * v1.3.31（真机问题 A）：主线程**只做调度**，整轮读屏下沉 IO。
+     *
+     * 旧实现每 2.5s 在主线程调用 rootInActiveWindow / getWindows() / collectText，
+     * 与账单首页 LazyColumn 的滑动重组抢主线程，真机表现为「上下滑动卡顿」。
+     * 现在 Handler 只 postDelayed + 启动协程；间隔按 [PollIntervalPolicy] 自适应，
+     * 非支付包长时间空转降到 5s/10s，不再永远 2.5s 满载。
+     */
     private val screenPollRunnable = object : Runnable {
         override fun run() {
             runCatching {
-                val now = System.currentTimeMillis()
-                val root = runCatching { rootInActiveWindow }.getOrNull()
-                val rootPkg = runCatching { root?.packageName?.toString().orEmpty() }.getOrDefault("")
-                // v1.3.28：root 为 null 时 old code 拿到空包名 → 白名单判定 false → 整轮扫描被跳过。
-                // 微信账单详情这类自绘页恰恰会返回 null，这里按「其它窗口 → 刚确认过的包名」回落。
-                val windowRoots = runCatching { getWindows() }
-                    .getOrNull().orEmpty()
-                    .mapNotNull { w -> runCatching { w.root }.getOrNull() }
-                val windowPkgs = windowRoots.mapNotNull {
-                    runCatching { it.packageName?.toString() }.getOrNull()
-                }.filter { it.isNotBlank() }
-                val rawPkg = ScreenPollPolicy.resolvePackage(
-                    rootPackage = rootPkg,
-                    windowPackages = windowPkgs,
-                    lastPackage = lastPaymentPackage,
-                    lastSeenAtMillis = lastPaymentPackageAt,
-                    nowMillis = now
-                )
-                if (PaymentScreenRecognizer.isPaymentPackage(rawPkg)) {
-                    lastPaymentPackage = rawPkg
-                    lastPaymentPackageAt = now
-                    val cls = runCatching { root?.className?.toString().orEmpty() }.getOrDefault("")
-                        .ifBlank {
-                            windowRoots.mapNotNull {
-                                runCatching { it.className?.toString() }.getOrNull()
-                            }.firstOrNull().orEmpty()
-                        }
-                    val parser = runCatching { deps.parser() }.getOrNull()
-                    if (parser != null) {
-                        // root 为 null 时没有节点可读，snapshot 就是空串；
-                        // 空文本照样交给 processScreenText，由 UNKNOWN 分支触发截图 OCR 兜底。
-                        val parts = mutableListOf<String>()
-                        if (root != null) parts.add(parser.collectText(root))
-                        windowRoots.take(3).forEach { parts.add(parser.collectText(it)) }
-                        val snapshot = ScreenTextCollector.merge(parts)
-                        // v1.3.28 关键修复：空快照也必须送进 processScreenText。
-                        //
-                        // 微信「支付 → 账单详情 / 钱包」是自绘 WebView 页面，rootInActiveWindow
-                        // 读不到任何文本。旧代码这里写的是 `if (snapshot.isNotBlank())`，
-                        // 等于把空文本挡在门外 —— 而「节点为空 → 转截图 OCR」这条兜底
-                        // 恰恰在 processScreenText 的 UNKNOWN 分支里。结果就是：
-                        // 事件链路（realme 上微信不投递任何事件）走不到，主动扫描又被自己挡死，
-                        // 用户点开任意一笔账单都毫无反应，也没有任何日志。
-                        processScreenText(
-                            PaymentScreenRecognizer.normalizePackage(rawPkg),
-                            cls,
-                            snapshot,
-                            fromPoll = true
-                        )
+                val dispatcher = runCatching { deps.ioDispatcher() }.getOrDefault(Dispatchers.IO)
+                scope.launch {
+                    runCatching {
+                        val gotText = withContext(dispatcher) { pollOnce() }
+                        pollMisses = PollIntervalPolicy.nextMisses(pollMisses, gotText)
+                    }.onFailure { t ->
+                        timber.log.Timber.w(t, "screen poll failed (service kept alive)")
                     }
                 }
             }
-            mainHandler.postDelayed(this, SCREEN_POLL_INTERVAL_MS)
+            // 无论本轮是否异常都必须续下一次，否则主动扫描会永久停摆
+            runCatching {
+                mainHandler.postDelayed(
+                    this, PollIntervalPolicy.nextInterval(pollMisses, lastPollInPayment)
+                )
+            }
         }
     }
+
+    /** 后台执行一轮读屏。返回值表示是否读到文本，供自适应降频使用。 */
+    private suspend fun pollOnce(): Boolean {
+        val now = System.currentTimeMillis()
+        val root = runCatching { rootInActiveWindow }.getOrNull()
+        val rootPkg = runCatching { root?.packageName?.toString().orEmpty() }.getOrDefault("")
+        // root 为 null 时按「其它窗口 → 刚确认过的包名」回落（v1.3.28 微信账单页修复）
+        val windowRoots = runCatching { getWindows() }
+            .getOrNull().orEmpty()
+            .mapNotNull { w -> runCatching { w.root }.getOrNull() }
+        val windowPkgs = windowRoots.mapNotNull {
+            runCatching { it.packageName?.toString() }.getOrNull()
+        }.filter { it.isNotBlank() }
+        val rawPkg = ScreenPollPolicy.resolvePackage(
+            rootPackage = rootPkg,
+            windowPackages = windowPkgs,
+            lastPackage = lastPaymentPackage,
+            lastSeenAtMillis = lastPaymentPackageAt,
+            nowMillis = now
+        )
+        val inPayment = PaymentScreenRecognizer.isPaymentPackage(rawPkg)
+        lastPollInPayment = inPayment
+        if (!inPayment) return false
+        lastPaymentPackage = rawPkg
+        lastPaymentPackageAt = now
+        val cls = runCatching { root?.className?.toString().orEmpty() }.getOrDefault("")
+            .ifBlank {
+                windowRoots.mapNotNull {
+                    runCatching { it.className?.toString() }.getOrNull()
+                }.firstOrNull().orEmpty()
+            }
+        val parser = runCatching { deps.parser() }.getOrNull() ?: return false
+        val parts = mutableListOf<String>()
+        if (root != null) parts.add(parser.collectText(root))
+        windowRoots.take(3).forEach { parts.add(parser.collectText(it)) }
+        val snapshot = ScreenTextCollector.merge(parts)
+        // 空快照照样进共用入口，由 UNKNOWN 分支触发截图 OCR 兜底
+        processScreenText(
+            PaymentScreenRecognizer.normalizePackage(rawPkg),
+            cls,
+            snapshot,
+            fromPoll = true
+        )
+        return snapshot.isNotBlank()
+    }
+
     /** v1.3.28：上一次真正跑过 OCR 的帧指纹与其时间，用于「同一屏不重复识别」。 */
-    private var lastShotDigest = 0L
-    private var lastShotDigestAt = 0L
+    @Volatile private var lastShotDigest = 0L
+    @Volatile private var lastShotDigestAt = 0L
     /** v1.3.28：最近一次确认「当前在支付应用里」的包名与时间。 */
-    private var lastPaymentPackage = ""
-    private var lastPaymentPackageAt = 0L
+    @Volatile private var lastPaymentPackage = ""
+    @Volatile private var lastPaymentPackageAt = 0L
+    /** v1.3.31：轮询自适应状态（由后台任务更新，主线程只读取决定下一次间隔）。 */
+    @Volatile private var pollMisses = 0
+    @Volatile private var lastPollInPayment = false
 
     private val gestureEntryPoint by lazy {
         EntryPointAccessors.fromApplication(
@@ -167,9 +194,9 @@ class PaymentAccessibilityService : AccessibilityService() {
 
     // v1.3.0：旧的两个去抖状态会「先占位」吞掉结果页事件，已移除。
     // 改为「成功页内容指纹 5s 冷却」+「付款界面识别日志 5s 节流」。
-    private var lastEntryAt = 0L
-    private var lastSuccessFingerprint = 0L
-    private var lastSuccessAt = 0L
+    @Volatile private var lastEntryAt = 0L
+    @Volatile private var lastSuccessFingerprint = 0L
+    @Volatile private var lastSuccessAt = 0L
 
     // v1.3.4：同一轮支付只提交一次。
     // 成功页文字是逐步加载的（先「支付成功」，再金额、商户），
@@ -187,13 +214,15 @@ class PaymentAccessibilityService : AccessibilityService() {
      * 不同笔即使金额相同时间也不同，靠这一项区分，不再只依赖 12 秒 + 金额。
      */
     // v1.3.22 问题三方案 A：改用 SettledQuiet.Mark，静默期判定抽成纯函数可单测
-    private val settledPackages = mutableMapOf<String, com.azu.bookkeeper.automation.dedup.SettledQuiet.Mark>()
+    private val settledPackages = ConcurrentHashMap<String, com.azu.bookkeeper.automation.dedup.SettledQuiet.Mark>()
 
     /** 重试链代号：新的读屏事件让旧链失效，避免多条链并行各提交一次。 */
     private var retryGeneration = 0
 
     /** v1.3.12：上次截图兜底的时间，15 秒节流，避免在自绘页面上反复截图耗电。 */
-    private var lastShotFallbackAt = 0L
+    @Volatile private var lastShotFallbackAt = 0L
+    /** v1.3.31：连续 OCR 失败次数，退避与用户通知都依据它。 */
+    @Volatile private var ocrFailures = 0
 
     // ---- 手势相关状态 ----
     private var fingerprintController: FingerprintGestureController? = null
@@ -255,9 +284,11 @@ class PaymentAccessibilityService : AccessibilityService() {
                 .onServiceConnected(applicationContext)
         }
         // 手势选择从持久化值回填；设置页改动会通过 QuickGestureCache 立即同步（同进程）
+        // 设置变更即时同步：关闭 / 切到摇一摇时立刻解绑，不常驻回调
+        QuickGestureCache.onCodeChanged = { runCatching { syncFingerprintGestures() } }
         scope.launch {
             runCatching {
-                QuickGestureCache.code = gestureEntryPoint.automationSettings().quickGesture.first()
+                QuickGestureCache.setCode(gestureEntryPoint.automationSettings().quickGesture.first())
             }
         }
         runCatching { setupFingerprintGestures() }.onFailure {
@@ -306,8 +337,23 @@ class PaymentAccessibilityService : AccessibilityService() {
         val className = runCatching { event.className?.toString().orEmpty() }.getOrDefault("")
 
         val parser = runCatching { deps.parser() }.getOrNull() ?: return
-        val text = readScreenText(parser, event)
-        processScreenText(packageName, className, text)
+        // v1.3.31：事件的 source 节点在回调返回后会被系统回收，这里先 obtain 一份副本；
+        // 节点遍历本身全部移到 IO，主线程只保留事件字段读取与调度。
+        val sourceNode = runCatching {
+            event.source?.let { AccessibilityNodeInfo.obtain(it) }
+        }.getOrNull()
+        val dispatcher = runCatching { deps.ioDispatcher() }.getOrDefault(Dispatchers.IO)
+        scope.launch {
+            runCatching {
+                withContext(dispatcher) {
+                    val text = readScreenText(parser, sourceNode)
+                    processScreenText(packageName, className, text)
+                }
+            }.onFailure { t ->
+                timber.log.Timber.w(t, "event parse failed (service kept alive)")
+            }
+            runCatching { sourceNode?.recycle() }
+        }
     }
 
     /**
@@ -346,6 +392,18 @@ class PaymentAccessibilityService : AccessibilityService() {
                 direction = WechatPayFinalPageResolver.direction(text)
             )
         } else recognition
+
+        // v1.3.31（P1-1）：冻结文件 PaymentScreenRecognizer 的 hasOrderId 一个字未改。
+        // 抖音订单在进入提交前用严格版再判一次：必须有「标签 + 长数字」，
+        // 列表页 / 仅标题「订单」/ 只有价格的页面一律不提交。
+        if (effectiveRecognition.scene == PaymentScene.DOUYIN_ORDER &&
+            !StrictOrderId.hasOrderId(ScreenTextCollector.refine(packageName, text))
+        ) {
+            logScreenThrottled(
+                "抖音订单号证据不足，跳过提交 pkg=$packageName preview=${ScreenTextCollector.preview(text)}"
+            )
+            return
+        }
 
         when (recognition.screen) {
             PaymentScreen.ENTRY -> {
@@ -443,7 +501,7 @@ class PaymentAccessibilityService : AccessibilityService() {
      */
     private fun readScreenText(
         parser: AccessibilityCaptureParser,
-        event: AccessibilityEvent
+        sourceNode: AccessibilityNodeInfo? = null
     ): String = runCatching {
         val parts = mutableListOf<String>()
         val activeRoot = runCatching { rootInActiveWindow }.getOrNull()
@@ -456,8 +514,7 @@ class PaymentAccessibilityService : AccessibilityService() {
         // 既不稀疏也没有金额 —— 旧逻辑就此收手，金额在别的窗口里永远读不到。
         // 现在以「有没有交易证据（金额 / 单号 / 商户 / 订单）」为准，没有就继续读。
         if (!PaymentScreenRecognizer.hasTransactionSignal(ScreenTextCollector.merge(parts))) {
-            val source = runCatching { event.source }.getOrNull()
-            if (source != null) parts.add(parser.collectText(source))
+            if (sourceNode != null) parts.add(parser.collectText(sourceNode))
             val windows = runCatching { getWindows() }.getOrNull().orEmpty()
             for (w in windows.take(3)) {
                 val node = runCatching { w.root }.getOrNull() ?: continue
@@ -489,7 +546,7 @@ class PaymentAccessibilityService : AccessibilityService() {
         // 同一笔反复识屏时间一致 → 继续静默；连续看两笔即使金额相同，时间不同 → 放行。
         // 用户再次进入付款界面（ENTRY）也会解除静默，下一笔照常识别。
         val mark = settledPackages[packageName]
-        val money = firstMoneyKey(text)
+        val money = MoneyKey.keyOf(text)
         val timeKey = PaymentScreenRecognizer.transactionTimeKey(text)
         // v1.3.22 问题三方案 A：静默期判定抽成纯函数 SettledQuiet。
         // 旧逻辑「时间串不等就放行」会让转账详情页的时间抖动绕过静默期 → 同一笔收入记两遍。
@@ -536,33 +593,7 @@ class PaymentAccessibilityService : AccessibilityService() {
      * 粗提页面里的第一个金额数字，仅用于判断「是不是同一笔」。
      * 纯字符扫描，不用正则（Android 17 的 ICU 对字符类 \s 会抛异常）。
      */
-    private fun firstMoneyKey(text: String): String {
-        if (text.isBlank()) return ""
-        for (i in text.indices) {
-            if (text[i] == '¥' || text[i] == '￥') {
-                var end = i + 1
-                while (end < text.length &&
-                    (text[end].isDigit() || text[end] == '.' || text[end] == ',')
-                ) end++
-                val s = text.substring(i + 1, end).replace(",", "")
-                if (s.any { it.isDigit() }) return s
-            }
-        }
-        // 没有货币符号时，退化为「含小数点的数字串」（如 23.00）
-        var i = 0
-        while (i < text.length) {
-            if (text[i].isDigit()) {
-                var j = i
-                while (j < text.length && (text[j].isDigit() || text[j] == '.')) j++
-                val s = text.substring(i, j)
-                if (s.contains('.') && s.length >= 3) return s
-                i = j
-            } else {
-                i++
-            }
-        }
-        return ""
-    }
+    private fun firstMoneyKey(text: String): String = MoneyKey.firstToken(text)
 
     /**
      * 收银台阶段把「即将支付的金额 / 商户」缓存 5 分钟。
@@ -574,7 +605,8 @@ class PaymentAccessibilityService : AccessibilityService() {
         // 只从带明确支付标签（实付 / 应付 / 支付金额 …）的行取金额，拿不到就只缓存商户。
         val money = com.azu.bookkeeper.automation.ocr.UiChromeText
             .paymentAmountFrom(text.lines()).orEmpty()
-        val fen = money.toDoubleOrNull()?.let { (it * 100).roundToLong() } ?: 0L
+        // v1.3.31：金额统一走 Money.parse → 分，不再 Double*100 造成口径抖动
+        val fen = com.azu.bookkeeper.core.Money.parse(money).takeIf { it != null && it > 0L } ?: 0L
         val merchant = extractMerchantHint(text)
         if (fen > 0L || merchant.isNotBlank()) {
             PendingPaymentCache.remember(packageName, fen, merchant)
@@ -614,7 +646,9 @@ class PaymentAccessibilityService : AccessibilityService() {
         className: String
     ) {
         val now = System.currentTimeMillis()
-        if (now - lastShotFallbackAt < SHOT_FALLBACK_INTERVAL_MS) return
+        // v1.3.31（P1-3）：连续 OCR 失败时按 15→30→60→120s 退避，成功立刻归零
+        val retryInterval = OcrFailureBackoff.intervalFor(ocrFailures)
+        if (now - lastShotFallbackAt < retryInterval) return
         // v1.3.15：更新包下载期间关闸。截图 + 中文 OCR 会跟单线程下载抢 CPU / IO，
         // 用户看到的「下载越下越慢」有这一份；此时只保留读节点这条零成本路径。
         if (CaptureBudget.isBusy) {
@@ -643,10 +677,19 @@ class PaymentAccessibilityService : AccessibilityService() {
                 val frame = withContext(dispatcher) { channels.capture() }
                 val bitmap = frame.bitmap
                 if (bitmap == null) {
+                    ocrFailures = OcrFailureBackoff.onFailure(ocrFailures)
                     com.azu.bookkeeper.core.CaptureLog.w(
                         applicationContext, "SCREEN",
-                        "截图兜底失败：${frame.attempts.joinToString("；").ifBlank { frame.detail }}"
+                        "截图兜底失败（连续 ${ocrFailures} 次）：" +
+                            frame.attempts.joinToString("；").ifBlank { frame.detail }
                     )
+                    if (OcrFailureBackoff.shouldNotify(ocrFailures)) {
+                        runCatching {
+                            CaptureHealthNotifier.notifyUnavailable(
+                                applicationContext, "截图 OCR 连续 ${ocrFailures} 次失败"
+                            )
+                        }
+                    }
                     return@runCatching
                 }
                 // v1.3.28：同一屏不重复跑 OCR。用户停在账单页看时，屏没变就不必每 15s 再识一遍；
@@ -672,12 +715,22 @@ class PaymentAccessibilityService : AccessibilityService() {
                     // 识别失败必须清掉指纹，否则同一屏接下来 2 分钟会被判成「已识别过」而彻底不重试
                     lastShotDigest = 0L
                     lastShotDigestAt = 0L
+                    ocrFailures = OcrFailureBackoff.onFailure(ocrFailures)
                     com.azu.bookkeeper.core.CaptureLog.w(
                         applicationContext, "SCREEN",
-                        "截图 OCR 无文本：${ipc.error ?: "empty"}"
+                        "截图 OCR 无文本（连续 ${ocrFailures} 次）：${ipc.error ?: "empty"}"
                     )
+                    if (OcrFailureBackoff.shouldNotify(ocrFailures)) {
+                        runCatching {
+                            CaptureHealthNotifier.notifyUnavailable(
+                                applicationContext, "截图 OCR 连续 ${ocrFailures} 次无文本"
+                            )
+                        }
+                    }
                     return@runCatching
                 }
+                // 读到文本即认为通道恢复，退避归零
+                ocrFailures = OcrFailureBackoff.onSuccess()
                 // 只有真的读到文本才记指纹
                 lastShotDigest = digest
                 lastShotDigestAt = now
@@ -790,7 +843,8 @@ class PaymentAccessibilityService : AccessibilityService() {
         val businessTag: BusinessTag = tagger?.let { runCatching { it.tag(packageName, text) }.getOrNull() }
             ?: BusinessTag.NONE
         // v1.3.6：带上收银台缓存的金额/商户，成功页读不全时由协调器补齐
-        val pending = PendingPaymentCache.take(packageName)
+        // 成功页自己读到金额时，与缓存不一致就整条丢弃（P0-4 防上一笔污染）
+        val pending = PendingPaymentCache.take(packageName, MoneyKey.fenOf(text))
         val captureEvent = parser.buildEvent(
             eventId = eventId,
             packageName = packageName,
@@ -809,11 +863,39 @@ class PaymentAccessibilityService : AccessibilityService() {
         withContext(dispatcher) { coordinator.onCapture(captureEvent) }
     }
 
-    /** 指纹传感器四向滑动：不需要触摸探索模式，不影响正常点击/滑动。 */
-    private fun setupFingerprintGestures() {
+    /**
+     * v1.3.31（P0-2）：条件注册指纹手势。
+     *
+     * 旧实现几乎无条件 register，用户关掉手势后回调仍常驻，干扰前台操作。
+     * 现在只有「用户选了四向指纹 + 系统版本支持 + 控制器可用」才注册；
+     * 关闭或不可用时立即 unregister（onServiceConnected 与设置变更都会调用）。
+     */
+    private fun setupFingerprintGestures() = syncFingerprintGestures()
+
+    private fun syncFingerprintGestures() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val controller = runCatching { fingerprintGestureController }.getOrNull() ?: return
-        fingerprintController = controller
+        val controller = runCatching { fingerprintGestureController }.getOrNull()
+        val want = FingerprintGesturePolicy.shouldRegister(
+            selectedCode = QuickGestureCache.code,
+            sdkInt = Build.VERSION.SDK_INT,
+            controllerAvailable = controller != null
+        )
+        if (!want) {
+            runCatching {
+                fingerprintCallback?.let { cb ->
+                    fingerprintController?.unregisterFingerprintGestureCallback(cb)
+                }
+            }
+            fingerprintCallback = null
+            com.azu.bookkeeper.core.CaptureLog.i(
+                applicationContext, "GESTURE",
+                "指纹手势回调已解绑（未启用或不可用）code=${QuickGestureCache.code}"
+            )
+            return
+        }
+        if (fingerprintCallback != null) return // 已注册，避免重复 callback
+        val active = controller ?: return
+        fingerprintController = active
         val callback = object : FingerprintGestureController.FingerprintGestureCallback() {
             override fun onGestureDetected(gesture: Int) {
                 val actual = when (gesture) {
@@ -828,10 +910,21 @@ class PaymentAccessibilityService : AccessibilityService() {
                 }
             }
 
-            override fun onGestureDetectionAvailabilityChanged(available: Boolean) = Unit
+            override fun onGestureDetectionAvailabilityChanged(available: Boolean) {
+                if (!available) {
+                    runCatching { active.unregisterFingerprintGestureCallback(callback) }
+                    fingerprintCallback = null
+                }
+            }
         }
         fingerprintCallback = callback
-        runCatching { controller.registerFingerprintGestureCallback(callback, mainHandler) }
+        runCatching { active.registerFingerprintGestureCallback(callback, mainHandler) }
+            .onFailure {
+                fingerprintCallback = null
+                com.azu.bookkeeper.core.CaptureLog.w(
+                    applicationContext, "GESTURE", "指纹手势注册失败（读屏不受影响）", it
+                )
+            }
     }
 
     /**
@@ -926,6 +1019,7 @@ class PaymentAccessibilityService : AccessibilityService() {
         runCatching {
             fingerprintCallback?.let { fingerprintController?.unregisterFingerprintGestureCallback(it) }
         }
+        QuickGestureCache.onCodeChanged = null
         scope.cancel()
         super.onDestroy()
     }

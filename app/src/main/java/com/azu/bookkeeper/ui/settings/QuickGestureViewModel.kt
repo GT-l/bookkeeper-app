@@ -73,6 +73,9 @@ class QuickGestureViewModel @Inject constructor(
             }
             _uiState.update { it.copy(selected = selected) }
             if (selected == QuickGestureCodes.SHAKE) ShakeQuickAddService.start(context)
+            // v1.3.31：进页面就以 Settings.Secure 的真实授权为准，不信任本地缓存。
+            // 覆盖安装后系统会撤销授权，旧实现要到退出再进才刷新，出现「假开启」。
+            refreshPermission()
         }
     }
 
@@ -129,6 +132,9 @@ class QuickGestureViewModel @Inject constructor(
             return@launch
         }
         automation.setQuickGesture(code)
+        // v1.3.31：同进程即时同步无障碍服务的指纹回调注册状态。
+        // 关闭 / 切到摇一摇时必须立刻 unregister，不能让回调常驻干扰前台。
+        com.azu.bookkeeper.core.QuickGestureCache.setCode(code)
         // 摇一摇由独立前台服务负责；其他手势（含关闭）都停掉它
         if (code == QuickGestureCodes.SHAKE) {
             ShakeQuickAddService.start(context)

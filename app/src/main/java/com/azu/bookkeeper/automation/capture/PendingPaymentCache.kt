@@ -37,10 +37,19 @@ object PendingPaymentCache {
         )
     }
 
-    /** 取最近一次待支付上下文；过期或包名不符返回 null。 */
-    fun take(packageName: String): PendingPayment? {
+    /**
+     * 取最近一次待支付上下文；过期、包名不符、金额冲突或超出短窗都返回 null。
+     *
+     * @param observedAmountFen 成功页自己读到的金额（分）。非空且与缓存不一致时
+     *  说明缓存来自上一笔，整条丢弃——v1.3.31 抖音错账的直接修法。
+     */
+    fun take(
+        packageName: String,
+        observedAmountFen: Long? = null,
+        nowMillis: Long = System.currentTimeMillis()
+    ): PendingPayment? {
         val item = store[packageName] ?: return null
-        if (System.currentTimeMillis() - item.at > TTL_MS) {
+        if (!PendingPaymentPolicy.shouldUse(item, packageName, observedAmountFen, nowMillis)) {
             store.remove(packageName)
             return null
         }

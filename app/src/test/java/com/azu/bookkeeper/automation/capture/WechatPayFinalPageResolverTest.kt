@@ -13,6 +13,20 @@ import org.junit.Test
 class WechatPayFinalPageResolverTest {
 
     @Test
+    fun `群收款已支付属于真实支出`() {
+        val text = "群收款已支付\n¥18.00\n聚餐AA"
+        assertTrue(WechatPayFinalPageResolver.isFinalPayPage(text))
+        assertEquals(PaymentScene.WECHAT_BILL_DETAIL, WechatPayFinalPageResolver.scene(text))
+        assertEquals(BillDirection.EXPENSE, WechatPayFinalPageResolver.direction(text))
+    }
+
+    @Test
+    fun `发起群收款不是付款不能触发`() {
+        val text = "发起群收款\n¥18.00\n等待群成员付款"
+        assertFalse(WechatPayFinalPageResolver.isFinalPayPage(text))
+    }
+
+    @Test
     fun `扫码支付成功页触发`() {
         val text = "支付成功\n¥21.60\n喜茶点单小程序\n付款方式：零钱"
         assertTrue(WechatPayFinalPageResolver.isFinalPayPage(text))

@@ -23,6 +23,7 @@ import com.azu.bookkeeper.automation.capture.PaymentScreen
 import com.azu.bookkeeper.automation.capture.PaymentScene
 import com.azu.bookkeeper.automation.capture.PaymentScreenRecognizer
 import com.azu.bookkeeper.automation.capture.FingerprintGesturePolicy
+import com.azu.bookkeeper.automation.capture.ForegroundShadeGuard
 import com.azu.bookkeeper.automation.capture.OcrFailureBackoff
 import com.azu.bookkeeper.automation.capture.PendingPaymentCache
 import com.azu.bookkeeper.automation.capture.PollIntervalPolicy
@@ -150,6 +151,11 @@ class PaymentAccessibilityService : AccessibilityService() {
             lastSeenAtMillis = lastPaymentPackageAt,
             nowMillis = now
         )
+        // 下拉通知栏 / SystemUI 窗口不能算支付前台（v1.3.32）
+        if (ForegroundShadeGuard.isSystemUiPackage(rawPkg)) {
+            lastPollInPayment = false
+            return false
+        }
         val inPayment = PaymentScreenRecognizer.isPaymentPackage(rawPkg)
         lastPollInPayment = inPayment
         if (!inPayment) return false
@@ -166,6 +172,12 @@ class PaymentAccessibilityService : AccessibilityService() {
         if (root != null) parts.add(parser.collectText(root))
         windowRoots.take(3).forEach { parts.add(parser.collectText(it)) }
         val snapshot = ScreenTextCollector.merge(parts)
+        if (ForegroundShadeGuard.shouldSkip(snapshot)) {
+            logScreenThrottled(
+                "下拉通知栏快照跳过 pkg=$rawPkg preview=${ScreenTextCollector.preview(snapshot)}"
+            )
+            return false
+        }
         // 空快照照样进共用入口，由 UNKNOWN 分支触发截图 OCR 兜底
         processScreenText(
             PaymentScreenRecognizer.normalizePackage(rawPkg),
@@ -373,7 +385,17 @@ class PaymentAccessibilityService : AccessibilityService() {
         // 早退会让主动扫描永远空转（真机：扫描已启动但零识别）。
         // 空文本交给 UNKNOWN 分支触发截图 OCR 兜底。
         val parser = runCatching { deps.parser() }.getOrNull() ?: return
-        val recognition = PaymentScreenRecognizer.classify(packageName, className, text)
+        // v1.3.32：看视频时消息弹窗会把下拉通知栏节点混进快照，且类名可能来自旧窗口。
+        // 没有单笔凭据的通知栏快照整轮跳过；有凭据时也清掉不可信类名再判定。
+        if (ForegroundShadeGuard.shouldSkip(text)) {
+            logScreenThrottled(
+                "通知栏/状态栏快照跳过 pkg=$packageName cls=$className " +
+                    "preview=${ScreenTextCollector.preview(text)}"
+            )
+            return
+        }
+        val effectiveClassName = ForegroundShadeGuard.classNameForRecognition(className, text)
+        val recognition = PaymentScreenRecognizer.classify(packageName, effectiveClassName, text)
         val sparse = ScreenTextCollector.isSparse(text)
         // v1.3.23 · 受 [问题一-全场景触发] 约束：结构性判定提到分支之前。
         // 有些微信成功页带「支付金额」标签，会被旧词表判成 ENTRY 后直接 return；
@@ -735,10 +757,22 @@ class PaymentAccessibilityService : AccessibilityService() {
                 lastShotDigest = digest
                 lastShotDigestAt = now
 
+                // v1.3.32：截图 OCR 也可能只拍到下拉通知栏，没有凭据就不进判定链
+                if (ForegroundShadeGuard.shouldSkip(ocrText)) {
+                    com.azu.bookkeeper.core.CaptureLog.w(
+                        applicationContext, "SCREEN",
+                        "截图 OCR 命中通知栏快照，跳过 preview=${ScreenTextCollector.preview(ocrText)}"
+                    )
+                    return@runCatching
+                }
                 // v1.3.28：截图链路与节点链路用同一套判定，不再「OCR 出字但没命中词表就丢弃」。
                 // 微信账单详情页 OCR 常只有「商户 / 金额 / 支付方式」，没有「支付成功」字样，
                 // 旧代码 classify 得到 UNKNOWN 直接 return，用户看到的就是点了账单没反应。
-                val base = PaymentScreenRecognizer.classify(packageName, className, ocrText)
+                val base = PaymentScreenRecognizer.classify(
+                    packageName,
+                    ForegroundShadeGuard.classNameForRecognition(className, ocrText),
+                    ocrText
+                )
                 val wechatFinal = packageName == PaymentScreenRecognizer.WECHAT &&
                     WechatPayFinalPageResolver.isFinalPayPage(ocrText)
                 val looksReceipt = PaymentScreenRecognizer.looksLikeReceipt(ocrText)

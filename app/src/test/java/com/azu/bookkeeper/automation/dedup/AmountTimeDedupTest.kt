@@ -27,8 +27,9 @@ class AmountTimeDedupTest {
     }
 
     @Test
-    fun `时间相差超过一秒不算同一笔`() {
-        assertFalse(AmountTimeDedup.isSameBill(amount, baseTime, amount, baseTime + 3_000L))
+    fun `时间相差超过一分钟不算同一笔`() {
+        // v1.3.40：ADJACENT_SECONDS 从 1s 扩到 60s，覆盖消费 App 订单详情页跨源去重
+        assertFalse(AmountTimeDedup.isSameBill(amount, baseTime, amount, baseTime + 120_000L))
     }
 
     @Test
@@ -51,8 +52,9 @@ class AmountTimeDedupTest {
 
     @Test
     fun `查询窗口覆盖相邻秒`() {
+        // v1.3.40：ADJACENT_SECONDS 扩到 60s，±60s = 120s 跨度
         val (start, end) = AmountTimeDedup.queryRange(baseTime)
         assertTrue(start <= baseTime && end >= baseTime)
-        assertTrue(end - start == 2_000L)
+        assertTrue(end - start == 120_000L)
     }
 }

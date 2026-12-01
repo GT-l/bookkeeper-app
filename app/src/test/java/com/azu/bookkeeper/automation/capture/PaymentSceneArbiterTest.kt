@@ -32,6 +32,14 @@ class PaymentSceneArbiterTest {
         sessionId: String = SESSION
     ): Event.FRAME = Event.FRAME(packageName, hasEvidence, timestampMs, sessionId)
 
+    /** EvidenceCounter 接受的是 Frame（不是 Event.FRAME），两者字段相同但类型不同。 */
+    private fun sceneFrame(
+        packageName: String = WECHAT,
+        hasEvidence: Boolean = true,
+        timestampMs: Long = T0,
+        sessionId: String = SESSION
+    ) = PaymentSceneArbiter.Frame(packageName, hasEvidence, timestampMs, sessionId)
+
     private fun step(
         state: SceneState,
         memory: SceneMemory,
@@ -253,19 +261,19 @@ class PaymentSceneArbiterTest {
     @Test
     fun `EvidenceCounter不修改传入快照且到2封顶`() {
         val previous = EvidenceSnapshot(1, T0, WECHAT, SESSION)
-        val next = EvidenceCounter.onFrame(previous, frame(timestampMs = T0 + 800))
+        val next = EvidenceCounter.onFrame(previous, sceneFrame(timestampMs = T0 + 800))
         assertEquals(1, previous.consecutiveEvidenceFrames)
         assertEquals(2, next.consecutiveEvidenceFrames)
         assertEquals(T0, next.firstEvidenceAtMs)
 
-        val capped = EvidenceCounter.onFrame(next, frame(timestampMs = T0 + 1_600))
+        val capped = EvidenceCounter.onFrame(next, sceneFrame(timestampMs = T0 + 1_600))
         assertEquals(2, capped.consecutiveEvidenceFrames)
     }
 
     @Test
     fun `无证据帧会把证据累计清零`() {
         val previous = EvidenceSnapshot(1, T0, WECHAT, SESSION)
-        val next = EvidenceCounter.onFrame(previous, frame(hasEvidence = false, timestampMs = T0 + 100))
+        val next = EvidenceCounter.onFrame(previous, sceneFrame(hasEvidence = false, timestampMs = T0 + 100))
         assertEquals(0, next.consecutiveEvidenceFrames)
         assertEquals("", next.lastSessionId)
     }

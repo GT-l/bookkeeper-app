@@ -93,14 +93,7 @@ jobs:
 
       - name: Run unit tests
         shell: bash
-        run: ./gradlew testDebugUnitTest --stacktrace 2>&1 | tee test-run.log; exit ${PIPESTATUS[0]}
-
-      - name: Dump test errors to artifact name (temporary debug)
-        if: failure()
-        shell: bash
-        run: |
-          ERR=$(grep -E '^e: file:///' test-run.log | head -1 | sed 's#e: file:///home/runner/work/bookkeeper-app/bookkeeper-app/##' | tr -cd '[:alnum:] _.' | cut -c1-110)
-          echo "TESTERR=$ERR" >> "$GITHUB_ENV"
+        run: ./gradlew testDebugUnitTest --stacktrace
 
       # 统计结果写进 artifact 名：公开 API 无需认证就能读到，方便核对「绿色」是否掩盖失败
       - name: Summarize unit tests
@@ -272,7 +265,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: build-log-${{ env.BUILD_ERROR }}-${{ env.TESTERR }}
+          name: build-log-${{ env.BUILD_ERROR }}
           path: build.log
           if-no-files-found: ignore
 

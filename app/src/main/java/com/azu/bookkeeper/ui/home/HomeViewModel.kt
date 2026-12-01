@@ -9,19 +9,23 @@ import com.azu.bookkeeper.domain.model.Account
 import com.azu.bookkeeper.domain.model.Bill
 import com.azu.bookkeeper.domain.model.BillType
 import com.azu.bookkeeper.domain.model.Book
+import com.azu.bookkeeper.domain.model.MonthTotals
 import com.azu.bookkeeper.domain.repository.AccountRepository
+import com.azu.bookkeeper.domain.repository.BillRepository
 import com.azu.bookkeeper.domain.repository.BookRepository
 import com.azu.bookkeeper.domain.repository.SettingsRepository
 import com.azu.bookkeeper.domain.usecase.bill.DeleteBillUseCase
 import com.azu.bookkeeper.domain.usecase.bill.InstantBillCreator
 import com.azu.bookkeeper.domain.usecase.bill.ObserveBillsUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -31,6 +35,7 @@ import javax.inject.Inject
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val observeBills: ObserveBillsUseCase,
+    private val billRepository: BillRepository,
     private val bookRepository: BookRepository,
     private val accountRepository: AccountRepository,
     private val settings: SettingsRepository,
@@ -50,43 +55,44 @@ class HomeViewModel @Inject constructor(
         val bookId: Long = 0L,
         val books: List<Book> = emptyList(),
         val accounts: List<Account> = emptyList(),
+        /** 当前可见窗口（最新 [pageLimit] 条）；不再是整本账单。 */
         val bills: List<Bill> = emptyList(),
-        val visibleCount: Int = PAGE_SIZE,
+        /** 数据库里是否还有更早的账单（决定「加载更多」显示与否）。 */
+        val hasMore: Boolean = false,
         /** C1：折叠状态只影响 UI 展示，不参与 incomeFen / expenseFen 全局统计。 */
         val collapsedMonths: Set<String> = emptySet(),
         val collapsedDays: Set<Long> = emptySet(),
-        val message: String? = null
+        val message: String? = null,
+        val monthIncomeFen: Long = 0L,
+        val monthExpenseFen: Long = 0L
     ) {
         /**
-         * 分组结果（v1.3.9 性能修复）。
+         * 分组结果（v1.3.9 性能修复，v1.3.39 起只对可见窗口计算）。
          *
          * 旧实现是 `get()` 派生属性：**每次访问**都会 `take + groupBy + 两次 filter + sumOf`，
          * 而首页一次重组会访问 2~3 次（标题计数、概览卡、列表），账单几百条时每次切页
          * 都要白白分配几十个临时 List —— 这是「上下滑动不流畅」的主要来源。
          *
          * 现在改为构造时算一次（单次遍历、无中间集合）。`copy()` 会走主构造器，
-         * 因此 bills / visibleCount 变化时仍会即时重算，语义不变。
+         * 因此 bills / 折叠状态变化时仍会即时重算，语义不变。
          */
-        val dayGroups: List<DayGroup> = buildDayGroups(bills, visibleCount)
+        val dayGroups: List<DayGroup> = buildDayGroups(bills)
 
         /** 当前可见范围内的收支合计，同样只算一次。 */
         val incomeFen: Long = dayGroups.sumOf { it.incomeFen }
         val expenseFen: Long = dayGroups.sumOf { it.expenseFen }
-
-        /**
-         * 严格「本月」收支合计（自然月）。
-         *
-         * 概览卡的「本月支出」必须用这个，不能用可见账单合计：[bills] 是分页的（PAGE_SIZE=30），
-         * 往下翻会把上个月甚至更早的账滚进可见范围，旧口径于是把上月金额也算成本月支出，
-         * 与「我的」/统计页数字对不上。口径与 ProfileViewModel.applyBills 一致：
-         * 排除 0 值占位、余额校准（ADJUSTMENT）与转账（TRANSFER）。
-         */
-        val monthIncomeFen: Long = bills.sumInMonth(BillType.INCOME)
-        val monthExpenseFen: Long = bills.sumInMonth(BillType.EXPENSE)
     }
 
     private val _uiState = MutableStateFlow(UiState())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
+
+    /**
+     * 当前页大小（v1.3.39）。
+     *
+     * 旧实现先读全量再 `take(visibleCount)`；现在页大小变化会重新发起一次带 LIMIT 的查询，
+     * 内存与映射成本始终只和「看得到的条数」有关。
+     */
+    private val pageLimit = MutableStateFlow(PAGE_SIZE)
 
     /** 当前账本的数据订阅任务；切换账本时取消重建，避免跨账本串流。 */
     private var dataJob: Job? = null
@@ -121,42 +127,74 @@ class HomeViewModel @Inject constructor(
                         ?: bookRepository.observeAll().first().firstOrNull()?.bookId
                         ?: 0L
                 }
-                _uiState.update { it.copy(bookId = resolved, bills = emptyList(), visibleCount = PAGE_SIZE) }
+                pageLimit.value = PAGE_SIZE
+                _uiState.update {
+                    it.copy(
+                        bookId = resolved,
+                        bills = emptyList(),
+                        hasMore = false,
+                        monthIncomeFen = 0L,
+                        monthExpenseFen = 0L
+                    )
+                }
                 dataJob?.cancel()
-                if (resolved > 0L) {
-                    // 修复「添加消费后概览/列表不更新」：账户流与账单流必须各自独立协程收集。
-                    // 旧实现把 observeBills().collect 串在 observeAll().collect 之后，
-                    // 而 Flow.collect 永不返回，账单流永远不会被订阅，数据库变更推送全部丢失。
-                    dataJob = launch {
-                        launch {
-                            accountRepository.observeAll(resolved)
-                                .catch { e ->
-                                    Timber.w(e, "observe accounts failed")
-                                    emit(emptyList())
-                                }
-                                .collect { accounts ->
-                                    _uiState.update { it.copy(accounts = accounts) }
-                                }
-                        }
-                        launch {
-                            observeBills(resolved)
-                                .catch { e ->
-                                    Timber.w(e, "observe bills failed")
-                                    emit(emptyList())
-                                }
-                                .collect { bills ->
-                                    // 展示层过滤 0 值账单（一键建单的 0 分占位账单、余额校准残留等）：
-                                    // 只影响列表呈现，不删库——数据由详情页 onLeave / 用户删除负责清理。
-                                    _uiState.update {
-                                        it.copy(
-                                            bills = bills.filter { bill -> bill.amountFen > 0L },
-                                            message = null
-                                        )
-                                    }
-                                }
+                if (resolved > 0L) observeBook(resolved)
+            }
+        }
+    }
+
+    /**
+     * 订阅单个账本：账户、自然月合计、可见窗口三路各自独立协程。
+     *
+     * 三路必须并行收集（Flow.collect 永不返回）：旧实现曾把账单流串在账户流之后，
+     * 导致数据库变更推送全部丢失（「记完账首页不更新」）。
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun observeBook(bookId: Long) {
+        val now = DateTimeUtils.nowMillis()
+        // 概览口径固定为「进入本账本时的自然月」，与旧版 sumInMonth 的取数范围一致
+        val monthStart = DateTimeUtils.startOfMonth(now)
+        val monthEnd = DateTimeUtils.endOfMonth(now)
+        dataJob = viewModelScope.launch {
+            launch {
+                accountRepository.observeAll(bookId)
+                    .catch { e ->
+                        Timber.w(e, "observe accounts failed")
+                        emit(emptyList())
+                    }
+                    .collect { accounts ->
+                        _uiState.update { it.copy(accounts = accounts) }
+                    }
+            }
+            launch {
+                // v1.3.39：本月收支由 SQLite 聚合，不再把整本账单读进内存求和
+                billRepository.observeMonthTotals(bookId, monthStart, monthEnd)
+                    .catch { e ->
+                        Timber.w(e, "observe month totals failed")
+                        emit(MonthTotals())
+                    }
+                    .collect { totals ->
+                        _uiState.update {
+                            it.copy(
+                                monthIncomeFen = totals.incomeFen,
+                                monthExpenseFen = totals.expenseFen
+                            )
                         }
                     }
-                }
+            }
+            launch {
+                pageLimit
+                    .flatMapLatest { limit -> observeBills(bookId, limit + 1) }
+                    .catch { e ->
+                        Timber.w(e, "observe bills failed")
+                        emit(emptyList())
+                    }
+                    .collect { rows ->
+                        val window = pageWindow(rows, pageLimit.value)
+                        _uiState.update {
+                            it.copy(bills = window.bills, hasMore = window.hasMore, message = null)
+                        }
+                    }
             }
         }
     }
@@ -198,8 +236,10 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    /** 加载更多：扩大 SQL 的 LIMIT，由 flatMapLatest 重新订阅（不会把历史读进内存两次）。 */
     fun loadMore() {
-        _uiState.update { it.copy(visibleCount = it.visibleCount + PAGE_SIZE) }
+        if (!_uiState.value.hasMore) return
+        pageLimit.value += PAGE_SIZE
     }
 
     /** C1：切换月折叠（yyyy-MM），写入 DataStore，Flow 回推 UI，不重新查库。 */
@@ -236,13 +276,8 @@ class HomeViewModel @Inject constructor(
  * 刻意不用 `groupBy { }` + 两次 `filter` + `sumOf`：那会在每次访问时产生
  * 1 个 Map + N 个 List + 2N 个过滤 List，滚动时反复分配正是卡顿来源。
  */
-private fun buildDayGroups(
-    bills: List<Bill>,
-    visibleCount: Int
-): List<HomeViewModel.DayGroup> {
+private fun buildDayGroups(bills: List<Bill>): List<HomeViewModel.DayGroup> {
     if (bills.isEmpty()) return emptyList()
-    val end = visibleCount.coerceIn(0, bills.size)
-    if (end == 0) return emptyList()
     val groups = ArrayList<HomeViewModel.DayGroup>()
     var currentDay = Long.MIN_VALUE
     var income = 0L
@@ -261,9 +296,8 @@ private fun buildDayGroups(
             items.clear()
         }
     }
-    for (index in 0 until end) {
-        val bill = bills[index]
-        val day = com.azu.bookkeeper.core.DateTimeUtils.startOfDay(bill.billTime)
+    for (bill in bills) {
+        val day = DateTimeUtils.startOfDay(bill.billTime)
         if (day != currentDay) {
             flush()
             currentDay = day
@@ -271,33 +305,12 @@ private fun buildDayGroups(
             expense = 0L
         }
         when (bill.billType) {
-            com.azu.bookkeeper.domain.model.BillType.INCOME -> income += bill.amountFen
-            com.azu.bookkeeper.domain.model.BillType.EXPENSE -> expense += bill.amountFen
+            BillType.INCOME -> income += bill.amountFen
+            BillType.EXPENSE -> expense += bill.amountFen
             else -> Unit
         }
         items.add(bill)
     }
     flush()
     return groups
-}
-
-/**
- * 当前自然月内、指定类型账单的合计（分）。
- *
- * 与 ProfileViewModel.applyBills 口径保持一致：只统计真实收支，排除 0 值占位、
- * 余额校准（ADJUSTMENT）与转账（TRANSFER，由 [type] 过滤天然排除）。
- * 单次遍历求和，避免 sort/filter 产生临时集合。
- */
-private fun List<Bill>.sumInMonth(type: BillType): Long {
-    val now = DateTimeUtils.nowMillis()
-    val start = DateTimeUtils.startOfMonth(now)
-    val end = DateTimeUtils.endOfMonth(now)
-    var sum = 0L
-    for (bill in this) {
-        if (bill.billType != type) continue
-        if (bill.amountFen <= 0L || bill.isAdjustment) continue
-        if (bill.billTime < start || bill.billTime > end) continue
-        sum += bill.amountFen
-    }
-    return sum
 }

@@ -24,6 +24,7 @@ import com.azu.bookkeeper.domain.model.BillType
 import com.azu.bookkeeper.domain.model.CaptureEventStatus
 import com.azu.bookkeeper.domain.model.CategoryAmount
 import com.azu.bookkeeper.domain.model.DedupKey
+import com.azu.bookkeeper.domain.model.MonthTotals
 import com.azu.bookkeeper.domain.repository.BillRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
@@ -50,6 +51,23 @@ class BillRepositoryImpl @Inject constructor(
 
     override fun observeBills(bookId: Long): Flow<List<Bill>> =
         billDao.observeByBook(bookId).map { entities -> entities.toDomainBills() }
+
+    override fun observeRecentBills(bookId: Long, limit: Int): Flow<List<Bill>> =
+        billDao.observeRecent(bookId, limit).map { entities -> entities.toDomainBills() }
+
+    override fun observeMonthTotals(
+        bookId: Long,
+        startMillis: Long,
+        endMillis: Long
+    ): Flow<MonthTotals> =
+        billDao.observeMonthTotals(
+            bookId = bookId,
+            startMillis = startMillis,
+            endMillis = endMillis,
+            excludedSource = BillSource.ADJUSTMENT.code
+        ).map { row -> MonthTotals(incomeFen = row.incomeFen, expenseFen = row.expenseFen) }
+
+    override fun observeBillStamp(bookId: Long): Flow<Int> = billDao.observeCountByBook(bookId)
 
     override suspend fun getBill(billId: Long): Result<Bill?> = safeResult {
         withContext(ioDispatcher) { billDao.findById(billId)?.toDomain() }

@@ -13,6 +13,7 @@ import com.azu.bookkeeper.core.getOrDefault
 import com.azu.bookkeeper.core.getOrNull
 import com.azu.bookkeeper.domain.model.Bill
 import com.azu.bookkeeper.domain.model.BillType
+import com.azu.bookkeeper.domain.model.CategoryKind
 import com.azu.bookkeeper.domain.model.StatisticsBundle
 import com.azu.bookkeeper.domain.repository.BillRepository
 import com.azu.bookkeeper.domain.repository.BookRepository
@@ -26,6 +27,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -260,21 +263,32 @@ class StatisticsViewModel @Inject constructor(
         val state = _uiState.value
         if (state.bookId <= 0L) return
         val (start, end) = state.bounds
-        when (val result = getStatistics(state.bookId, start, end, state.granularity)) {
-            is Result.Success -> _uiState.update { it.copy(bundle = result.data) }
-            is Result.Error -> _uiState.update { it.copy(message = result.error.userMessage) }
-            Result.Loading -> Unit
+        // v1.3.39：统计页一次进入要跑「区间聚合 + 原始流水 + 分类名 + 标签名」多组查询，
+        // 旧实现串行 await，首屏要等全部排队完成。这里并行发起，总耗时取最长的一组。
+        coroutineScope {
+            val statsDeferred = async { getStatistics(state.bookId, start, end, state.granularity) }
+            val billsDeferred = async { billRepository.findByTimeRange(state.bookId, start, end) }
+            val expenseCategories = async {
+                categoryRepository.observeByBook(state.bookId, CategoryKind.EXPENSE).first()
+            }
+            val incomeCategories = async {
+                categoryRepository.observeByBook(state.bookId, CategoryKind.INCOME).first()
+            }
+            val tagsDeferred = async { tagRepository.observeByBook(state.bookId).first() }
+
+            when (val result = statsDeferred.await()) {
+                is Result.Success -> _uiState.update { it.copy(bundle = result.data) }
+                is Result.Error -> _uiState.update { it.copy(message = result.error.userMessage) }
+                Result.Loading -> Unit
+            }
+            val rawBills = billsDeferred.await().getOrDefault(emptyList())
+            allBills = rawBills
+            val bills = rawBills.filter { !it.isAdjustment && it.billType != BillType.TRANSFER }
+            val categoryNames = (expenseCategories.await() + incomeCategories.await())
+                .associate { it.categoryId to it.name }
+            val tagNames = tagsDeferred.await().associate { it.tagId to it.name }
+            _uiState.update { it.copy(bills = bills, categoryNames = categoryNames, tagNames = tagNames) }
         }
-        val rawBills = billRepository.findByTimeRange(state.bookId, start, end)
-            .getOrDefault(emptyList())
-        allBills = rawBills
-        val bills = rawBills.filter { !it.isAdjustment && it.billType != BillType.TRANSFER }
-        val categoryNames = (
-            categoryRepository.observeByBook(state.bookId, com.azu.bookkeeper.domain.model.CategoryKind.EXPENSE).first() +
-                categoryRepository.observeByBook(state.bookId, com.azu.bookkeeper.domain.model.CategoryKind.INCOME).first()
-            ).associate { it.categoryId to it.name }
-        val tagNames = tagRepository.observeByBook(state.bookId).first().associate { it.tagId to it.name }
-        _uiState.update { it.copy(bills = bills, categoryNames = categoryNames, tagNames = tagNames) }
     }
 
     companion object {

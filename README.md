@@ -2,11 +2,25 @@
 
 **纯本地记账应用。** 手动记 / 自动识屏 / 一键补记三条路都能进账，数据用 SQLCipher 加密后只存在这台手机上；只有你在关于页主动点「检查更新」时才会联网读取 GitHub Releases。
 
-当前版本 **v1.3.38**（versionCode 45，Debug APK，Android 8.0+）
+当前版本 **v1.3.39**（versionCode 46，Release 包，Android 8.0+）
+
+> v1.3.39 起发布的是 release 构建（`debuggable = false`），签名与旧 debug 包一致，可直接覆盖安装。
 
 ---
 
-## 这一版（v1.3.38）改了什么
+## 这一版（v1.3.39）改了什么：流畅度专项
+
+这一版不动识别判定与记账口径，只修「卡」和「等」。
+
+- **发布包从 debug 换成 release**：在此之前发布的都是 `assembleDebug` 产物。debug 构建会关闭 ART 的 AOT/JIT 优化并打开大量运行时检查，Compose 的列表滑动、转场、弹层都明显更顿，这是「整体卡」里最大的一块，纯代码优化追不回来。本版改为 `assembleRelease`（`debuggable = false`），签名沿用固定密钥库，证书与旧包相同，**直接覆盖安装即可，账单不丢**。R8 混淆本轮先不开：XLSX（Apache POI）与 Room/Hilt 的反射面较大，没有真机回归前开启容易换来更难排查的崩溃。
+- **首页数据库分页**：旧实现把整个账本的账单全部读进内存再 `take(30)`，每写一笔都要把全量 Entity 重新映射成 Domain（每行两次 JSON 解析）。现在 `ORDER BY bill_time DESC LIMIT n` 只取可见窗口，多取一条判断「还有没有更多」（`pageWindow`）。
+- **本月收支改走 SQL 聚合**：概览卡的 `SUM(CASE WHEN ...)` 查询走 `index_bills_book_time`，不再遍历内存列表；口径不变（排除 0 值占位、余额校准与转账）。
+- **常驻通知只订阅变更戳**：Activity 之前为刷新一条通知订阅整本账单；现在订阅一行 `COUNT(*)` 变更戳 + 400ms 去抖，批量导入只刷新最后一屏（`ObserveBillChangeTicksUseCase`）。
+- **回到前台不重复拉起服务**：`ensureRunning` 在「服务在跑且通知可见」时直接返回，不再每次 `onResume` 都重建 RemoteViews 通知并重查金额聚合。
+- **查询并行化**：记账表单的六路首屏数据、统计页的「聚合 / 流水 / 分类 / 标签」、以及「我的」页的账单汇总（顺带把分类名改成换账本才刷新一次）都改为并行或单次遍历。
+- **映射快路径**：`tagIdsJson` / `imagePathsJson` 为 `[]` 时直接短路，不再逐行走 kotlinx.serialization。
+
+## 上一版（v1.3.38）改了什么
 
 - **自绘支付页兜底走截图 OCR**：微信转账 / 收款结果页、抖音订单页是自绘 / WebView 页面，无障碍节点树里读不到任何文字，`PaymentEvidence.hasEvidence` 永远为 false → 识屏状态机永远停在 IDLE → 截图 OCR（这类页面唯一的识别路径）被一并挡死。v1.3.37 只往凭据词表加词，对「节点本来就是空的」页面无效。本版新增 `mustFallbackToOcrInIdle`：只要前台是支付白名单包名，且命中「节点全空 / 只有零星字」「文案像交易页（支付 / 转账 / 收款 / 订单…）却没命中凭据」「类名像结果页」之一，IDLE 下仍触发截图 OCR 兜底；代价由既有的 15s 退避、同屏指纹去重、静默页 / 通知栏 / 微信非交易页三道门禁控制，未动任何冻结判定。
 - **底栏跳转彻底修复**：底部 Tab 此前沿用官方示例的 `popUpTo(findStartDestination().id){ saveState = true } + launchSingleTop + restoreState = true`。当「要去的目标」与「popUpTo 的目标」是同一个目的地（首页）时，Navigation 会把刚弹掉的统计页状态记在首页名下，紧接着的 `restoreState` 又把它原样还原 → 画面不动，表现为「点首页没反应」。本版改为 `saveState = false` 且不 `restoreState`：先弹掉首页之上的所有页面，再直达目标 tab。
@@ -93,11 +107,11 @@ Kotlin + Jetpack Compose（Material3 / Navigation）、MVVM + UseCase + Reposito
 
 构建环境：JDK 17、Android SDK Platform 35、Gradle 8.9。
 
-测试记录见 [`docs/testing/`](docs/testing/)（按版本目录）；静态一致性测试可执行 `python3 scripts/verify_v1_3_38.py`。ADB 一键解除受限设置 / 自动恢复见 [`scripts/android_unlock_accessibility.sh`](scripts/android_unlock_accessibility.sh)（`unlock` / `grant` / `restore`）。
+测试记录见 [`docs/testing/`](docs/testing/)（按版本目录）；静态一致性测试可执行 `python3 scripts/verify_v1_3_39.py`。ADB 一键解除受限设置 / 自动恢复见 [`scripts/android_unlock_accessibility.sh`](scripts/android_unlock_accessibility.sh)（`unlock` / `grant` / `restore`）。
 
 ```bash
-./gradlew assembleDebug        # 构建
-./gradlew testDebugUnitTest    # 单元测试
+./gradlew assembleRelease      # 构建（CI 同款，带固定签名）
+./gradlew testReleaseUnitTest  # 单元测试
 ```
 
 ## 项目结构
@@ -124,7 +138,7 @@ app/src/main/java/com/azu/bookkeeper/
 
 ## 已知限制
 
-- Debug 签名，仅供自己安装使用，未上架任何应用市场。
+- 固定密钥库签名（`keystore/bookkeeper-debug.p12`），仅供自己安装使用，未上架任何应用市场。
 - 部分支付页面会拦截截屏（FLAG_SECURE），此时走无障碍读屏；两者都拿不到时会直接开表单让你手填。
 - 各厂商 ROM 对后台与无障碍服务的限制不同；覆盖安装 / 侧载后授权可能被系统撤销，App 会在前台体检并以系统真实状态刷新开关。
 - 无 `原文=` 日志支撑的版式不写猜测规则；找不到明确标签的商品信息会留空待确认。

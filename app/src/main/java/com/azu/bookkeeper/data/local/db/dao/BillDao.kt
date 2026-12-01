@@ -23,11 +23,62 @@ data class TypeSum(
     @ColumnInfo(name = "totalFen") val totalFen: Long
 )
 
+/** 自然月收支合计投影（Data 层，v1.3.39 首页概览用）。 */
+data class MonthSumRow(
+    @ColumnInfo(name = "incomeFen") val incomeFen: Long,
+    @ColumnInfo(name = "expenseFen") val expenseFen: Long
+)
+
 @Dao
 interface BillDao {
 
     @Query("SELECT * FROM bills WHERE book_id = :bookId ORDER BY bill_time DESC")
     fun observeByBook(bookId: Long): Flow<List<BillEntity>>
+
+    /**
+     * 首页分页（v1.3.39）。
+     *
+     * 旧实现 `observeByBook` 把整本账（可能几千条历史）全部读进内存再在 UI 层 take(30)，
+     * 每次写库都要把全部 Entity 映射成 Domain（每行两次 JSON 解析），主线程收到的新列表
+     * 也一直在变大——这是「记账后首页一顿」和滑动掉帧的主要来源。
+     * 现在由 SQLite 直接按索引取最新 N 条，UI 层只持有可见窗口。
+     *
+     * `amount_fen > 0` 与展示层原来的过滤口径一致（0 元占位账单不展示）。
+     */
+    @Query(
+        "SELECT * FROM bills WHERE book_id = :bookId AND amount_fen > 0 " +
+            "ORDER BY bill_time DESC LIMIT :limit"
+    )
+    fun observeRecent(bookId: Long, limit: Int): Flow<List<BillEntity>>
+
+    /**
+     * 首页概览的自然月合计（v1.3.39）。
+     *
+     * 口径与旧 `sumInMonth` 完全一致：只统计真实收支，排除 0 值占位、余额校准
+     * （`source = ADJUSTMENT`）与转账（按 bill_type 区分，天然不计入收/支）。
+     * 由 SQLite 在 `index_bills_book_time` 上聚合，不再把整本账单读进内存求和。
+     */
+    @Query(
+        "SELECT " +
+            "COALESCE(SUM(CASE WHEN bill_type = 1 THEN amount_fen ELSE 0 END), 0) AS incomeFen, " +
+            "COALESCE(SUM(CASE WHEN bill_type = 0 THEN amount_fen ELSE 0 END), 0) AS expenseFen " +
+            "FROM bills WHERE book_id = :bookId AND amount_fen > 0 " +
+            "AND `source` != :excludedSource " +
+            "AND bill_time BETWEEN :startMillis AND :endMillis"
+    )
+    fun observeMonthTotals(
+        bookId: Long,
+        startMillis: Long,
+        endMillis: Long,
+        excludedSource: Int
+    ): Flow<MonthSumRow>
+
+    /**
+     * 账单变更戳（v1.3.39）：任何增删改都会让 Room 失效本表并重跑这条查询。
+     * 常驻通知只需要知道「变了」，不必为此订阅整本账单。
+     */
+    @Query("SELECT COUNT(*) FROM bills WHERE book_id = :bookId")
+    fun observeCountByBook(bookId: Long): Flow<Int>
 
     @Query(
         "SELECT * FROM bills WHERE book_id = :bookId AND bill_time BETWEEN :startMillis AND :endMillis " +

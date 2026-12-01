@@ -222,7 +222,7 @@ fun HomeScreen(
                     onBillClick = { id -> navController.navigate(Screen.billDetail(id)) },
                     onSwipeDelete = { id -> pendingDelete = id },
                     onLoadMore = { viewModel.loadMore() },
-                    hasMore = state.visibleCount < state.bills.size,
+                    hasMore = state.hasMore,
                     collapsedMonths = state.collapsedMonths,
                     collapsedDays = state.collapsedDays,
                     onToggleMonth = { month -> viewModel.toggleMonth(month) },

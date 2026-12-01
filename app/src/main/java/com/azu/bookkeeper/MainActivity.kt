@@ -31,7 +31,7 @@ import com.azu.bookkeeper.core.SafeMode
 import com.azu.bookkeeper.core.QuickGestureCodes
 import com.azu.bookkeeper.domain.model.QuickCaptureRequest
 import com.azu.bookkeeper.domain.repository.SettingsRepository
-import com.azu.bookkeeper.domain.usecase.bill.ObserveBillsUseCase
+import com.azu.bookkeeper.domain.usecase.bill.ObserveBillChangeTicksUseCase
 import com.azu.bookkeeper.ui.navigation.AppEntryRouter
 import com.azu.bookkeeper.ui.navigation.AppNavHost
 import com.azu.bookkeeper.ui.debug.CaptureLogActivity
@@ -48,6 +48,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -68,7 +69,7 @@ class MainActivity : FragmentActivity() {
     @Inject lateinit var automationSettings: AutomationSettingsDataStore
     @Inject lateinit var permissionGuide: PermissionGuide
     @Inject lateinit var settings: SettingsRepository
-    @Inject lateinit var observeBills: ObserveBillsUseCase
+    @Inject lateinit var observeBillTicks: ObserveBillChangeTicksUseCase
 
     /**
      * replay=1 很关键：热启动时 onNewIntent 可能早于 Compose 的 LaunchedEffect 订阅，
@@ -276,22 +277,27 @@ class MainActivity : FragmentActivity() {
      *
      * 为什么需要它：用户从常驻通知点「记一笔」→ 表单保存 → popBackStack 回到首页，
      * 整个过程 Activity 没有 pause/resume，onCreate 只跑一次，通知上的金额会一直是旧值。
-     * 这里订阅当前账本的账单流（Room 一写库就推新列表），算出当日支出再回写通知。
+     *
+     * v1.3.39：改为订阅「账单变更戳」而不是整本账单。
+     * 旧实现把账本全部账单读进内存（每行两次 JSON 解析）只为了在变化后触发一次刷新，
+     * 账本越记越厚，这一路的分配与 GC 就越明显；变更戳只有一行 COUNT 查询。
+     * 再加 400ms 去抖：批量导入 / 连续记账只刷新最后一次通知。
      *
      * 只更新「已经存在的常驻通知」，不拉起服务、不新建通知，异常全部吞掉记日志，
      * 记账功能绝不因为通知刷新失败受影响。
      */
-    @OptIn(ExperimentalCoroutinesApi::class)
+    @OptIn(ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
     private fun observeTodayExpenseForNotification() {
         uiScope.launch {
             runCatching {
                 settings.defaultBookId
                     .flatMapLatest { bookId ->
-                        if (bookId <= 0L) flowOf(emptyList()) else observeBills(bookId)
+                        if (bookId <= 0L) flowOf(Unit) else observeBillTicks(bookId)
                     }
+                    .debounce(NOTIFICATION_REFRESH_DEBOUNCE_MS)
                     .catch { e ->
-                        Timber.w(e, "observe today expense failed")
-                        emit(emptyList())
+                        Timber.w(e, "observe bill change ticks failed")
+                        emit(Unit)
                     }
                     .collect {
                         // 账单有任何变动就让服务重新取数并刷新通知（含今日/本月/预算等用户勾选项）
@@ -304,5 +310,10 @@ class MainActivity : FragmentActivity() {
     override fun onDestroy() {
         uiScope.cancel()
         super.onDestroy()
+    }
+
+    private companion object {
+        /** 连续记账 / 批量导入时，把常驻通知刷新合并到最后一次写库之后（v1.3.39）。 */
+        const val NOTIFICATION_REFRESH_DEBOUNCE_MS = 400L
     }
 }

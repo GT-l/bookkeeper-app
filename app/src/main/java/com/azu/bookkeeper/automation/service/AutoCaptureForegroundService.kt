@@ -500,14 +500,31 @@ class AutoCaptureForegroundService : Service() {
 
         /**
          * 幂等恢复 / 刷新常驻通知，App 回到前台（MainActivity.onResume）时调用。
+         *
+         * v1.3.39：已经在跑且通知可见时直接返回，不再重复 startForegroundService。
+         * 每次 start 都会走一遍 onStartCommand：重建 RemoteViews 通知 + 重查四组金额聚合，
+         * 用户频繁切前后台时这些工作全落在主线程调度链路上，是「切回来一顿」的来源之一。
+         * 仍然保留原来两种补救：进程被杀后 serviceRunning=true 但通知不在 → 重新拉起；
+         * 通知权限被撤销 → 不启动、也不覆盖状态。
          */
         suspend fun ensureRunning(context: Context, settings: AutomationSettingsDataStore): Boolean {
             val appContext = context.applicationContext
             if (!settings.enabled.first()) return false
             val running = settings.serviceRunning.first()
-            if (running && !areNotificationsEnabled(appContext)) return false
+            if (running) {
+                if (isForegroundNotificationVisible(appContext)) return true
+                if (!areNotificationsEnabled(appContext)) return false
+            }
             if (!settings.canStartService(System.currentTimeMillis())) return false
             return start(appContext)
+        }
+
+        /** 常驻通知是否还在通知栏里（Android 13+ 等价于「服务前台通知真的可见」）。 */
+        fun isForegroundNotificationVisible(context: Context): Boolean = try {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            manager?.activeNotifications?.any { it.id == Constants.FOREGROUND_SERVICE_ID } == true
+        } catch (_: Exception) {
+            false
         }
     }
 }

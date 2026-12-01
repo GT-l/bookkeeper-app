@@ -88,6 +88,9 @@ class ProfileViewModel @Inject constructor(
 
     private var dataJob: Job? = null
 
+    /** 当前账本的分类名缓存（v1.3.39）：换账本时刷新，账单变化时直接复用。 */
+    private var categoryNames: Map<Long, String> = emptyMap()
+
     init {
         viewModelScope.launch {
             bookRepository.observeAll()
@@ -136,6 +139,12 @@ class ProfileViewModel @Inject constructor(
 
     /** 三路 Flow 并行收集：任一路异常只影响自己那一块，不牵连整页。 */
     private suspend fun observeAll(bookId: Long) = coroutineScope {
+        // v1.3.39：分类名只在换账本时取一次。旧实现每次账单变化都重新查一遍分类表
+        // （首次 2 次 Flow.first()），而账单流的触发远比其他数据频繁。
+        categoryNames = runCatching {
+            categoryRepository.observeByBook(bookId, CategoryKind.EXPENSE).first()
+                .associate { it.categoryId to it.name }
+        }.getOrDefault(emptyMap())
         launch {
             accountRepository.observeAll(bookId)
                 .catch { e ->
@@ -168,48 +177,57 @@ class ProfileViewModel @Inject constructor(
                     Timber.w(e, "profile: observe bills failed")
                     emit(emptyList())
                 }
-                .collect { bills -> applyBills(bookId, bills) }
+                .collect { bills -> applyBills(bills) }
         }
     }
 
-    /** 把整本账单折成「累计 / 本月 / 天数 / Top 分类」四块，只遍历一次。 */
-    private suspend fun applyBills(bookId: Long, allBills: List<Bill>) {
-        // 与统计页口径一致：余额校准生成的 ADJUSTMENT 流水不是真实收支，转账也不算进「花在哪」
-        val bills = allBills.filter {
-            it.amountFen > 0L && !it.isAdjustment && it.billType != BillType.TRANSFER
-        }
+    /** 把整本账单折成「累计 / 本月 / 天数 / Top 分类」四块，只遍历一次（v1.3.39）。 */
+    private fun applyBills(allBills: List<Bill>) {
         val monthStart = DateTimeUtils.startOfMonth(DateTimeUtils.nowMillis())
         val monthEnd = DateTimeUtils.endOfMonth(DateTimeUtils.nowMillis())
-        val monthBills = bills.filter { it.billTime in monthStart..monthEnd }
+        var monthExpense = 0L
+        var monthIncome = 0L
+        var totalBills = 0
+        var autoBills = 0
+        var firstBillTime = Long.MAX_VALUE
+        val days = HashSet<Long>()
+        val categorySums = HashMap<Long, Long>()
+        for (bill in allBills) {
+            // 与统计页口径一致：余额校准生成的 ADJUSTMENT 流水不是真实收支，转账也不算进「花在哪」
+            if (bill.amountFen <= 0L || bill.isAdjustment || bill.billType == BillType.TRANSFER) continue
+            totalBills++
+            if (bill.source == BillSource.AUTO_CAPTURE) autoBills++
+            if (bill.billTime < firstBillTime) firstBillTime = bill.billTime
+            days.add(DateTimeUtils.startOfDay(bill.billTime))
+            if (bill.billTime < monthStart || bill.billTime > monthEnd) continue
+            when (bill.billType) {
+                BillType.EXPENSE -> {
+                    monthExpense += bill.amountFen
+                    if (bill.categoryId > 0L) {
+                        categorySums[bill.categoryId] =
+                            (categorySums[bill.categoryId] ?: 0L) + bill.amountFen
+                    }
+                }
+                BillType.INCOME -> monthIncome += bill.amountFen
+                else -> Unit
+            }
+        }
 
-        val monthExpense = monthBills.filter { it.billType == BillType.EXPENSE }.sumOf { it.amountFen }
-        val monthIncome = monthBills.filter { it.billType == BillType.INCOME }.sumOf { it.amountFen }
-        val days = bills.map { DateTimeUtils.startOfDay(it.billTime) }.distinct().size
-
-        val top = monthBills
-            .filter { it.billType == BillType.EXPENSE && it.categoryId > 0L }
-            .groupBy { it.categoryId }
-            .mapValues { (_, items) -> items.sumOf { it.amountFen } }
-            .entries
+        val top = categorySums.entries
             .sortedByDescending { it.value }
             .take(3)
-
-        val names = runCatching {
-            categoryRepository.observeByBook(bookId, CategoryKind.EXPENSE).first()
-                .associate { it.categoryId to it.name }
-        }.getOrDefault(emptyMap())
 
         _uiState.update {
             it.copy(
                 monthExpenseFen = monthExpense,
                 monthIncomeFen = monthIncome,
-                totalBills = bills.size,
-                autoBills = bills.count { bill -> bill.source == BillSource.AUTO_CAPTURE },
-                recordDays = days,
-                firstBillTime = bills.minOfOrNull { bill -> bill.billTime } ?: 0L,
+                totalBills = totalBills,
+                autoBills = autoBills,
+                recordDays = days.size,
+                firstBillTime = if (firstBillTime == Long.MAX_VALUE) 0L else firstBillTime,
                 topCategories = top.map { entry ->
                     CategorySlice(
-                        name = names[entry.key] ?: "未分类",
+                        name = categoryNames[entry.key] ?: "未分类",
                         amountFen = entry.value,
                         ratio = if (monthExpense <= 0L) 0f else entry.value.toFloat() / monthExpense
                     )

@@ -54,9 +54,17 @@ import kotlinx.serialization.json.Json
 /** Room Entity ↔ Domain Model 单向映射（Entity 绝不越过 Data 层）。 */
 private val mapperJson = Json { ignoreUnknownKeys = true }
 
-private inline fun <reified T : Any> decodeList(raw: String): List<T> = runCatching {
-    mapperJson.decodeFromString<List<T>>(raw)
-}.getOrDefault(emptyList())
+/**
+ * 列表字段反序列化（v1.3.39 快路径）。
+ *
+ * 绝大多数账单的 tagIdsJson / imagePathsJson 就是 `[]`，旧实现对每一行都走一次
+ * kotlinx.serialization 解析 + runCatching（异常对象构造），几百上千条时是明确的
+ * CPU 与 GC 浪费——首页/统计/我的三处都会经过这里。空字符串与 `[]` 直接短路。
+ */
+private inline fun <reified T : Any> decodeList(raw: String): List<T> {
+    if (raw.isEmpty() || raw == "[]") return emptyList()
+    return runCatching { mapperJson.decodeFromString<List<T>>(raw) }.getOrDefault(emptyList())
+}
 
 private fun decodeLongMap(raw: String): Map<Long, Long> = runCatching {
     mapperJson.decodeFromString<Map<Long, Long>>(raw)

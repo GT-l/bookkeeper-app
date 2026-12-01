@@ -8,6 +8,7 @@ import com.azu.bookkeeper.domain.model.BillSource
 import com.azu.bookkeeper.domain.model.CaptureEventStatus
 import com.azu.bookkeeper.domain.model.CategoryAmount
 import com.azu.bookkeeper.domain.model.DedupKey
+import com.azu.bookkeeper.domain.model.MonthTotals
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -17,6 +18,25 @@ import kotlinx.coroutines.flow.Flow
 interface BillRepository {
 
     fun observeBills(bookId: Long): Flow<List<Bill>>
+
+    /**
+     * 首页分页（v1.3.39）：只订阅最新 [limit] 条真实账单（金额 > 0）。
+     * 不再把整本历史读进内存，写入后的重新映射与 UI 重组的成本都只与可见窗口有关。
+     */
+    fun observeRecentBills(bookId: Long, limit: Int): Flow<List<Bill>>
+
+    /** 自然月收支合计（首页概览）：数据库聚合，口径同 [MonthTotals]。 */
+    fun observeMonthTotals(
+        bookId: Long,
+        startMillis: Long,
+        endMillis: Long
+    ): Flow<MonthTotals>
+
+    /**
+     * 账单变更戳（v1.3.39）：账本内任何增删改都会推一次。
+     * 常驻通知只关心「变了」，不需要为刷新一条通知订阅整本账单。
+     */
+    fun observeBillStamp(bookId: Long): Flow<Int>
 
     suspend fun getBill(billId: Long): Result<Bill?>
 

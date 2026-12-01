@@ -1,6 +1,10 @@
 # =============================================================================
-# 少花点儿 App — GitHub Actions 云端构建 Debug APK
+# 少花点儿 App — GitHub Actions 云端构建 Release APK
 # -----------------------------------------------------------------------------
+# v1.3.39 起发布 release 构建（assembleRelease + debuggable=false，固定密钥库签名），
+# 不再发布 assembleDebug 产物：debug 包会关闭 ART 优化并打开运行时检查，Compose 明显更顿。
+# 签名证书与旧 debug 包一致，因此可以直接覆盖安装，账单不丢。
+#
 # 源码由 git checkout 直接提供：全部 Kotlin 源文件、Gradle 脚本以及
 # gradle/wrapper/gradle-wrapper.jar 均已随 git 推送到 main 分支。
 # 修改源码后 push 即生效；不要再使用 ci-src 下的 base64 分块解压覆盖源码，
@@ -9,11 +13,11 @@
 # @HiltWorker 处理器声明，便于从日志直接确认源码来源。
 #
 # 用户取结果：打开本仓库的 Actions 页 -> 打开本次 workflow run -> Artifacts 区
-#   成功时下载 bookkeeper-debug-apk（内含 app-debug.apk）；
+#   成功时下载 bookkeeper-release-apk（内含 app-release.apk）；
 #   失败时下载 build-log 中的 build.log，把内容贴回给主理人以便修复源码。
 # =============================================================================
 
-name: Build Android Debug APK
+name: Build Android Release APK
 
 on:
   push:
@@ -81,19 +85,19 @@ jobs:
           fi
           chmod +x gradlew
 
-      - name: Static consistency tests (v1.3.38)
+      - name: Static consistency tests (v1.3.39)
         shell: bash
-        run: python3 scripts/verify_v1_3_38.py
+        run: python3 scripts/verify_v1_3_39.py
 
-      - name: Build debug APK
+      - name: Build release APK
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew assembleDebug --stacktrace 2>&1 | tee build.log
+          ./gradlew assembleRelease --stacktrace 2>&1 | tee build.log
 
       - name: Run unit tests
         shell: bash
-        run: ./gradlew testDebugUnitTest --stacktrace
+        run: ./gradlew testReleaseUnitTest --stacktrace
 
       # 统计结果写进 artifact 名：公开 API 无需认证就能读到，方便核对「绿色」是否掩盖失败
       - name: Summarize unit tests
@@ -102,7 +106,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import glob, os, xml.etree.ElementTree as ET
-          files = glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml")
+          files = glob.glob("app/build/test-results/testReleaseUnitTest/TEST-*.xml")
           tests = failures = errors = skipped = 0
           for path in files:
               root = ET.parse(path).getroot()
@@ -124,12 +128,12 @@ jobs:
               f.write("TEST_SUMMARY=%s\n" % summary)
           PY
 
-      - name: Upload debug APK
+      - name: Upload release APK
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: bookkeeper-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: bookkeeper-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
       - name: Prepare release asset
@@ -138,7 +142,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-asset
-          cp app/build/outputs/apk/debug/app-debug.apk \
+          # 资产名沿用 bookkeeper-debug.apk：App 内「检查更新」按这个名字找附件，
+          # 改名的唯一后果是老用户收不到更新。包本身已经是 release 构建。
+          cp app/build/outputs/apk/release/app-release.apk \
              "release-asset/bookkeeper-debug.apk"
           echo "== release asset =="
           ls -lh release-asset/
@@ -147,14 +153,65 @@ jobs:
         if: success()
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.3.38-debug
-          name: 少花点儿 v1.3.38 (Debug APK)
+          tag_name: v1.3.39
+          name: 少花点儿 v1.3.39 (Release APK)
           body: |
-            # 少花点儿 v1.3.38
+            # 少花点儿 v1.3.39
 
             下载 `bookkeeper-debug.apk`（Android 8.0+）覆盖安装即可，账单不丢。
 
-            ## 本版：自绘支付页 OCR 兜底 + 底栏跳转彻底修复
+            ## 本版：流畅度专项 —— 从「能记账」到「点哪都不等」
+
+            这一版只做一件事：把整体卡顿拆开逐项修掉，功能与识别判定不改。
+
+            ### 1. 发布包从 debug 换成 release（最大的单项收益）
+            之前几版发出去的都是 `assembleDebug` 产物。debug 构建会关闭 ART 的 AOT/JIT 优化、
+            打开大量运行时检查，Compose 的列表滑动、页面转场、弹层在这个模式下明显更顿——
+            这部分开销是代码层面怎么优化都追不回来的。本版改为 `assembleRelease`
+            （`debuggable = false`），签名仍用同一个固定密钥库，证书与旧包一致，
+            **可以直接覆盖安装，账单与设置都在**。
+            本轮暂未开启 R8 混淆：工程里 XLSX（Apache POI）与 Room/Hilt 的反射面较大，
+            没有真机回归前开启容易换来更难排查的运行时崩溃，等这一版跑稳再单独一版打开。
+
+            ### 2. 首页不再把整本账单读进内存
+            旧实现 `SELECT * FROM bills WHERE book_id = ?` 把该账本**全部历史**读出来，
+            在 UI 层再 `take(30)` 分页；每次写库都要把整本重新映射成领域对象
+            （每行两次 JSON 解析），列表越长，记完一笔回到首页的停顿越明显。
+            本版改成数据库分页：`ORDER BY bill_time DESC LIMIT n`，多取一条判断「还有没有更多」，
+            首页只持有当前可见窗口。
+
+            ### 3. 「本月支出」改由 SQLite 聚合
+            概览卡的自然月收支原本是遍历全部已加载账单求和；现在是一条
+            `SUM(CASE WHEN bill_type ...)` 聚合查询，走 `index_bills_book_time` 索引。
+            口径不变：排除 0 值占位、余额校准与转账。
+
+            ### 4. 常驻通知刷新只订阅「变更戳」
+            此前 Activity 为了刷新一条通知，订阅了整本账单流：每次写库都要多映射一遍全量账单。
+            现在只订阅一条 `COUNT(*)` 变更戳，再加 400ms 去抖——连续记账、批量导入时只刷新最后一屏。
+
+            ### 5. 回到前台不再重复拉起前台服务
+            旧逻辑只要「自动化开关开着」就每次 `onResume` 都 `startForegroundService` 一次，
+            每次都重建 RemoteViews 通知并重查四组金额聚合。现在已在运行且通知可见就直接返回，
+            只有「进程被杀」「通知被系统丢弃」两种情况才重新拉起。
+
+            ### 6. 表单 / 统计 / 我的 的查询并行化
+            - 记账表单一打开原本串行读六路数据（账本/账单/默认账本/账户/标签/分类），
+              现在互不依赖的并行发起，点「+」到表单可用明显更快；
+            - 统计页一次进入原本串行跑「区间聚合 → 原始流水 → 分类名 → 标签名」，
+              现在并行，首屏等待取最长的一组而不是总和；
+            - 「我的」页每次账单变化都重查一次分类表，现在只在换账本时取一次；
+              汇总改成单次遍历，不再产生多份中间列表。
+
+            ### 7. 列表映射快路径
+            绝大多数账单的标签/图片 JSON 就是 `[]`，此前每行都走一次完整的 kotlinx.serialization
+            解析 + 异常兜底。现在空值直接短路，首页、统计、我的三处都受益。
+
+            ### 验证
+            静态检查覆盖版本号、冻结文件 SHA、分页/聚合/变更戳接入点、release 构建配置；
+            单测新增首页分页窗口用例，其余既有用例全部保留。
+            本机无 Java 运行时，编译与单测以 GitHub Actions 为准。
+
+            ## 上一版：自绘支付页 OCR 兜底 + 底栏跳转彻底修复
 
             ### 微信转账 / 收款、抖音订单页恢复识别（这次挖到真因）
             这类页面是自绘 / WebView，无障碍节点树里**读不到任何文字**，`PaymentEvidence.hasEvidence`
@@ -208,7 +265,7 @@ jobs:
             ## 验证
             静态检查覆盖版本号、冻结 SHA、IDLE OCR 兜底接入点、底栏 NavOptions 与 README；
             单元测试覆盖状态机、双证据门禁、通知武装、会话管理、弹窗节流、帧一致性、脱敏与折叠。
-            本地无 Java 运行时，`testDebugUnitTest` / `assembleDebug` 以 CI 为准。
+            本地无 Java 运行时，编译与单测一律以 CI 为准。
 
             ## 隐私
             账单数据只存本机，不上传。检查更新只读取公开 Releases。安装包安装后自动删除。

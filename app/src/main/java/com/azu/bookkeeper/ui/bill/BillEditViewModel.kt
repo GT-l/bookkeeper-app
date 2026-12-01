@@ -33,6 +33,7 @@ import com.azu.bookkeeper.domain.usecase.bill.UpdateBillUseCase
 import com.azu.bookkeeper.domain.usecase.quick.QuickCaptureUseCase
 import com.azu.bookkeeper.ui.navigation.Screen
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -101,20 +102,34 @@ class BillEditViewModel @Inject constructor(
                 return@launch
             }
 
-            val books = bookRepository.observeAll().first()
-            _uiState.update { it.copy(books = books) }
-            val existing = if (billId > 0L) billRepository.getBill(billId).getOrNull() else null
+            // v1.3.39：打开表单要读「账本 / 账单 / 默认账本 / 账户 / 标签 / 分类」六路数据，
+            // 旧实现逐条串行 await，首屏要等全部排队完成。互不依赖的查询并行发起，
+            // 只把「确实有先后依赖」的（分类种类依赖账单类型、账户依赖账本）留成两段。
+            val existingDeferred = async {
+                if (billId > 0L) billRepository.getBill(billId).getOrNull() else null
+            }
+            val booksDeferred = async { bookRepository.observeAll().first() }
+            val defaultBookIdDeferred = async {
+                settings.defaultBookId.first().takeIf { it > 0L }
+                    ?: bookRepository.findDefault().getOrNull()?.bookId
+            }
+
+            val existing = existingDeferred.await()
+            val books = booksDeferred.await()
             val baseBookId = existing?.bookId
                 ?: prefill?.bookId
-                ?: settings.defaultBookId.first()
-                    .takeIf { it > 0L }
-                ?: bookRepository.findDefault().getOrNull()?.bookId
+                ?: defaultBookIdDeferred.await()
                 ?: books.firstOrNull()?.bookId
                 ?: 0L
-            val accounts = accountRepository.observeAll(baseBookId).first()
-            val allTags = tagRepository.observeByBook(baseBookId).first()
             val kind = existing?.billType?.toCategoryKind() ?: CategoryKind.EXPENSE
-            val categories = categoryRepository.observeByBook(baseBookId, kind).first()
+
+            val accountsDeferred = async { accountRepository.observeAll(baseBookId).first() }
+            val tagsDeferred = async { tagRepository.observeByBook(baseBookId).first() }
+            val categoriesDeferred = async { categoryRepository.observeByBook(baseBookId, kind).first() }
+
+            val accounts = accountsDeferred.await()
+            val allTags = tagsDeferred.await()
+            val categories = categoriesDeferred.await()
 
             _uiState.update { state ->
                 val prefilledAmount = prefill?.amountFen?.takeIf { it > 0L }?.let {

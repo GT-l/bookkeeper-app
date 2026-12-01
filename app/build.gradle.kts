@@ -15,8 +15,8 @@ android {
         applicationId = "com.azu.bookkeeper"
         minSdk = 26
         targetSdk = 35
-        versionCode = 45
-        versionName = "1.3.38"
+        versionCode = 46
+        versionName = "1.3.39"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -45,7 +45,20 @@ android {
             signingConfig = signingConfigs.getByName("stableDebug")
         }
         release {
+            /**
+             * v1.3.39：从这一版起发布的是 **release 包**（debuggable = false），不再是 debug 包。
+             *
+             * 背景：debug 构建会关闭 ART 的 AOT/JIT 优化并打开大量运行时检查，Compose 应用的
+             * 滑动与转场在 debug 包上明显更顿——这是「整体卡」的最大单一来源，代码怎么优化都
+             * 追不回来。改用 release 构建，签名仍用同一个固定密钥库（证书与旧 debug 包一致），
+             * 所以可以**直接覆盖安装**，不丢账单。
+             *
+             * 本轮先不开 R8 minify：工程里的 XLSX（Apache POI）与 Room/Hilt 反射面较大，
+             * 没有真机回归前开启混淆容易换来更难排查的运行时崩溃；等这一版跑稳再单独一版打开。
+             */
+            signingConfig = signingConfigs.getByName("stableDebug")
             isMinifyEnabled = false
+            isDebuggable = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

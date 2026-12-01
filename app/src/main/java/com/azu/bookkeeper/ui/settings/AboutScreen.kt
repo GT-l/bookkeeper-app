@@ -90,7 +90,16 @@ fun AboutScreen() {
                             fontWeight = FontWeight.SemiBold
                         )
                         ChangelogRow(
-                            version = "v1.3.38 · 最新",
+                            version = "v1.3.39 · 最新",
+                            items = listOf(
+                                "流畅度专项：发布包改为 release 构建，滑动与转场不再背着 debug 开销",
+                                "首页改为数据库分页，账单再多也只读当前可见的几十条",
+                                "本月收支改由数据库聚合；常驻通知刷新只订阅变更戳并去抖",
+                                "回到前台不再重复拉起前台服务；表单 / 统计 / 我的 的查询全部并行"
+                            )
+                        )
+                        ChangelogRow(
+                            version = "v1.3.38",
                             items = listOf(
                                 "自绘页兜底：微信转账 / 收款、抖音订单页节点读不到字时仍走截图 OCR 识别",
                                 "底栏跳转彻底修复：从任意页点「首页」都能回，不再需要按系统返回键"

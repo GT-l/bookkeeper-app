@@ -95,12 +95,12 @@ jobs:
         shell: bash
         run: ./gradlew testDebugUnitTest --stacktrace 2>&1 | tee test-run.log; exit ${PIPESTATUS[0]}
 
-      - name: Dump test errors to summary (temporary debug)
+      - name: Dump test errors to artifact name (temporary debug)
         if: failure()
         shell: bash
         run: |
-          echo "### TEST COMPILE ERRORS" >> "$GITHUB_STEP_SUMMARY"
-          grep -E '^e: |error:|Unresolved|Conflicting|Compilation error' test-run.log | head -30 >> "$GITHUB_STEP_SUMMARY" || true
+          ERR=$(grep -E '^e: |error:|Unresolved|Conflicting' test-run.log | head -1 | tr -cd '[:alnum:] _.:/-' | cut -c1-120)
+          echo "TESTERR=$ERR" >> "$GITHUB_ENV"
 
       # 统计结果写进 artifact 名：公开 API 无需认证就能读到，方便核对「绿色」是否掩盖失败
       - name: Summarize unit tests
@@ -272,7 +272,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: build-log-${{ env.BUILD_ERROR }}
+          name: build-log-${{ env.BUILD_ERROR }}-${{ env.TESTERR }}
           path: build.log
           if-no-files-found: ignore
 

@@ -1555,6 +1555,9 @@ check("T-PERF-22 README 说明流畅度专项",
       "流畅度专项" in readme and "数据库分页" in readme)
 check("T-PERF-23 Release 说明流畅度专项",
       "流畅度专项" in workflow and "assembleRelease" in workflow)
+check("T-PERF-25 WorkManager 改为按需初始化",
+      "androidx.work.WorkManagerInitializer" in read("app/src/main/AndroidManifest.xml")
+      and 'tools:node="remove"' in read("app/src/main/AndroidManifest.xml"))
 check("T-PERF-24 冻结文件 SHA 未变",
       _freeze_sha == "6f39f8c5d23d9b19b8ff220eab38bfeadb627dc100a1b741ae2b37edff437eb5")
 

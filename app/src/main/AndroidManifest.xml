@@ -205,5 +205,20 @@
                 <action android:name="android.provider.Telephony.SMS_RECEIVED" />
             </intent-filter>
         </receiver>
+        <!-- v1.3.39：WorkManager 走 on-demand 初始化（BookkeeperApp 实现了 Configuration.Provider，
+             首次 getInstance 时才建库）。默认的 androidx.startup initializer 必须在清单里摘掉：
+             ① 官方要求，否则 Lint 的 fatal 检查会让 assembleRelease 直接失败；
+             ② 保留它等于每个进程启动（含 :overlay / :ocr）都白白初始化一次 WorkManager，
+                拖慢冷启动。这里只 remove WorkManager 这一条，其他 startup 初始化器保持原样。 -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
     </application>
 </manifest>

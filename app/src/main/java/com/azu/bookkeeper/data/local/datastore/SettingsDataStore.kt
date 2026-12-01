@@ -39,6 +39,9 @@ class SettingsDataStore @Inject constructor(
         val LAST_UNLOCK_AT = longPreferencesKey("last_unlock_at")
         val AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
         val LAST_BACKUP_AT = longPreferencesKey("last_backup_at")
+        /** C1：首页账单折叠状态（逗号分隔，默认空 = 全部展开）。 */
+        val COLLAPSED_MONTHS = stringPreferencesKey("collapsed_months")
+        val COLLAPSED_DAYS = stringPreferencesKey("collapsed_days")
     }
 
     private val store: DataStore<Preferences> get() = context.settingsDataStore
@@ -96,4 +99,20 @@ class SettingsDataStore @Inject constructor(
     val lastBackupAt: Flow<Long> = store.data.map { it[Keys.LAST_BACKUP_AT] ?: 0L }
 
     suspend fun setLastBackupAt(value: Long) = store.edit { it[Keys.LAST_BACKUP_AT] = value }
+
+    val collapsedMonths: Flow<Set<String>> = store.data.map { prefs ->
+        prefs[Keys.COLLAPSED_MONTHS].orEmpty()
+            .split(',').filter { it.isNotBlank() }.toSet()
+    }
+
+    suspend fun setCollapsedMonths(value: Set<String>) =
+        store.edit { it[Keys.COLLAPSED_MONTHS] = value.joinToString(",") }
+
+    val collapsedDays: Flow<Set<Long>> = store.data.map { prefs ->
+        prefs[Keys.COLLAPSED_DAYS].orEmpty()
+            .split(',').mapNotNull { it.trim().toLongOrNull() }.toSet()
+    }
+
+    suspend fun setCollapsedDays(value: Set<Long>) =
+        store.edit { it[Keys.COLLAPSED_DAYS] = value.joinToString(",") }
 }

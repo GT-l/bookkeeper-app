@@ -35,7 +35,8 @@ class AutomationSettingsViewModel @Inject constructor(
     private val permissionGuide: PermissionGuide,
     private val batteryHelper: BatteryOptimizationHelper,
     private val screenCapture: ScreenCaptureManager,
-    private val encryptedFiles: EncryptedFileDataSource
+    private val encryptedFiles: EncryptedFileDataSource,
+    private val notificationDisplay: com.azu.bookkeeper.data.local.datastore.NotificationDisplaySettings
 ) : ViewModel() {
 
     data class UiState(
@@ -63,7 +64,23 @@ class AutomationSettingsViewModel @Inject constructor(
         val batteryWhitelisted: Boolean = false,
         /** 无障碍被系统关闭 / 解绑时的一次性异常，弹窗展示。 */
         val accessibilityAnomaly: AccessibilityAnomaly? = null,
+        /** v1.3.35 A4：识屏暂停态，与通知栏开关共用 AutomationPause 单一状态源。 */
+        val recognitionPaused: Boolean = false,
+        /** A3：全局快捷入口总览，状态全部来自真实设置/权限，不使用写死值。 */
+        val quickEntries: List<QuickEntryStatus> = emptyList(),
         val message: String? = null
+    )
+
+    /**
+     * A3：快捷入口在设置页的展示项。settingsRoute 为空表示该入口没有独立设置页，
+     * 由 Screen 层据 id 决定跳转目标（系统权限页 / 对应设置页）。
+     */
+    data class QuickEntryStatus(
+        val id: String,
+        val name: String,
+        val statusText: String,
+        val enabled: Boolean,
+        val settingsRoute: String? = null
     )
 
     private val _uiState = MutableStateFlow(UiState())
@@ -120,7 +137,53 @@ class AutomationSettingsViewModel @Inject constructor(
     fun refreshPermissions() {
         // detect 内部有「同一现场只报一次」的去重，不会每次刷新都弹窗/写日志
         val anomaly = AccessibilityHealth.detect(context, permissionGuide)
-        _uiState.update { applyPermissionsState(it).copy(accessibilityAnomaly = anomaly) }
+        // A4：识屏开关与通知栏磁贴共用 AutomationPause 单一源，进页面 / ON_RESUME 都同步一次，
+        // 避免两处入口状态不同步。
+        _uiState.update {
+            applyPermissionsState(it).copy(
+                accessibilityAnomaly = anomaly,
+                recognitionPaused = com.azu.bookkeeper.core.AutomationPause.isPaused(context)
+            )
+        }
+        // A3：入口总览状态全部读真实 DataStore / 权限，不写死
+        viewModelScope.launch {
+            runCatching {
+                val gesture = automation.quickGesture.first()
+                val quickAddVisible = notificationDisplay.settings.first().showQuickAdd
+                val s = _uiState.value
+                _uiState.update {
+                    it.copy(
+                        quickEntries = QuickEntryOverview.build(
+                            QuickEntryOverview.Input(
+                                enabled = s.enabled,
+                                floatingBallEnabled = s.floatingBallEnabled,
+                                overlayGranted = s.overlayGranted,
+                                gestureEnabled = gesture != com.azu.bookkeeper.core.QuickGestureCodes.OFF,
+                                gestureLabel = com.azu.bookkeeper.core.QuickGestureCodes.label(gesture),
+                                notificationQuickAddVisible = quickAddVisible,
+                                notificationGranted = s.notificationGranted,
+                                recognitionPaused = s.recognitionPaused
+                            )
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    /** A4：设置页内嵌识屏开关，写入与通知栏磁贴同一个 AutomationPause 状态源。 */
+    fun setRecognitionPaused(paused: Boolean) {
+        com.azu.bookkeeper.core.AutomationPause.setPaused(context, paused)
+        _uiState.update {
+            it.copy(
+                recognitionPaused = paused,
+                message = if (paused) "识屏已暂停，手动记账不受影响" else "识屏已恢复"
+            )
+        }
+        // 让常驻通知的按钮文案即时同步（读同一份状态）
+        viewModelScope.launch {
+            runCatching { AutoCaptureForegroundService.refreshNow(context) }
+        }
     }
 
     fun dismissAccessibilityAnomaly() = _uiState.update { it.copy(accessibilityAnomaly = null) }

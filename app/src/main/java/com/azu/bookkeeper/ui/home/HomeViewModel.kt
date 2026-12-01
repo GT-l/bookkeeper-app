@@ -33,7 +33,8 @@ class HomeViewModel @Inject constructor(
     private val accountRepository: AccountRepository,
     private val settings: SettingsRepository,
     private val instantBillCreator: InstantBillCreator,
-    private val deleteBillUseCase: DeleteBillUseCase
+    private val deleteBillUseCase: DeleteBillUseCase,
+    private val settingsDataStore: com.azu.bookkeeper.data.local.datastore.SettingsDataStore
 ) : ViewModel() {
 
     data class DayGroup(
@@ -49,6 +50,9 @@ class HomeViewModel @Inject constructor(
         val accounts: List<Account> = emptyList(),
         val bills: List<Bill> = emptyList(),
         val visibleCount: Int = PAGE_SIZE,
+        /** C1：折叠状态只影响 UI 展示，不参与 incomeFen / expenseFen 全局统计。 */
+        val collapsedMonths: Set<String> = emptySet(),
+        val collapsedDays: Set<Long> = emptySet(),
         val message: String? = null
     ) {
         /**
@@ -75,6 +79,17 @@ class HomeViewModel @Inject constructor(
     private var dataJob: Job? = null
 
     init {
+        // C1：折叠状态独立收集，只更新 UI 状态，不触发账单重新查询 / 不碰全局统计
+        viewModelScope.launch {
+            settingsDataStore.collapsedMonths.collect { set ->
+                _uiState.update { it.copy(collapsedMonths = set) }
+            }
+        }
+        viewModelScope.launch {
+            settingsDataStore.collapsedDays.collect { set ->
+                _uiState.update { it.copy(collapsedDays = set) }
+            }
+        }
         viewModelScope.launch {
             bookRepository.observeAll()
                 .catch { e ->
@@ -172,6 +187,24 @@ class HomeViewModel @Inject constructor(
 
     fun loadMore() {
         _uiState.update { it.copy(visibleCount = it.visibleCount + PAGE_SIZE) }
+    }
+
+    /** C1：切换月折叠（yyyy-MM），写入 DataStore，Flow 回推 UI，不重新查库。 */
+    fun toggleMonth(month: String) {
+        viewModelScope.launch {
+            val next = _uiState.value.collapsedMonths.toMutableSet()
+            if (!next.add(month)) next.remove(month)
+            settingsDataStore.setCollapsedMonths(next)
+        }
+    }
+
+    /** C1：切换日折叠（dayStart 毫秒）。 */
+    fun toggleDay(dayStart: Long) {
+        viewModelScope.launch {
+            val next = _uiState.value.collapsedDays.toMutableSet()
+            if (!next.add(dayStart)) next.remove(dayStart)
+            settingsDataStore.setCollapsedDays(next)
+        }
     }
 
     fun consumeMessage() {

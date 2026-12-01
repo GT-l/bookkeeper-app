@@ -258,6 +258,16 @@ fun AutomationSettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            // A4：识屏暂停开关与通知栏磁贴共用 AutomationPause 单一状态源，
+            // 两处入口读写同一份状态，不会再出现「通知恢复但设置页仍显示暂停」。
+            SettingSwitch("暂停识屏（自动源全部停手，手动记账不受影响）", state.recognitionPaused) {
+                viewModel.setRecognitionPaused(it)
+            }
+            Text(
+                "与常驻通知的「暂停 / 恢复识屏」是同一个开关，任意一处切换两处同步。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             SettingSwitch("悬浮球快捷记账（单击记一笔 / 长按识屏 / 双击收起）", state.floatingBallEnabled) {
                 viewModel.setFloatingBallEnabled(it)
             }
@@ -331,6 +341,44 @@ fun AutomationSettingsScreen(
                 "服务状态：${if (state.serviceRunning) "运行中" else "未运行"}",
                 style = MaterialTheme.typography.bodySmall
             )
+
+            // A3：快捷入口总览——只展示真实状态并导航，不重写任何入口的实现
+            Text("快捷入口总览", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
+            state.quickEntries.forEach { entry ->
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    )
+                ) {
+                    Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                        Text(entry.name, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "状态：${entry.statusText}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (entry.enabled) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (entry.note.isNotBlank()) {
+                            Text(
+                                entry.note,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        val route = entry.settingsRoute
+                        if (route != null) {
+                            TextButton(onClick = {
+                                when (route) {
+                                    "notification_settings" -> navController.navigate(Screen.NotificationSettings.route)
+                                    "quick_gesture_settings" -> navController.navigate(Screen.QuickGestureSettings.route)
+                                    "automation_settings" -> viewModel.refreshPermissions()
+                                }
+                            }) { Text("去设置") }
+                        }
+                    }
+                }
+            }
 
             Text("权限与引导", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
             if (state.accessibilityGranted && !state.accessibilityServiceConnected) {

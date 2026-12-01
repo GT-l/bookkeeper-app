@@ -181,9 +181,9 @@ fun HomeScreen(
                 onClick = { navController.navigate(Screen.Statistics.route) }
             )
 
+            // A1：预算已常驻底部 Tab，这里不再重复放一个跳转入口
             ShortcutRow(
                 onAccounts = { navController.navigate(Screen.Accounts.route) },
-                onBudget = { navController.navigate(Screen.Budget.route) },
                 onBooks = { navController.navigate(Screen.Books.route) },
                 onImport = { navController.navigate(Screen.Import.route) }
             )
@@ -200,13 +200,7 @@ fun HomeScreen(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
-                if (state.bills.isNotEmpty()) {
-                    Text(
-                        text = "已显示 ${groups.sumOf { it.bills.size }} 笔",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                // B3：删掉「已显示 N 笔」——列表自己就能看出条数，这行只占首屏高度
             }
 
             state.message?.let { message ->
@@ -227,6 +221,10 @@ fun HomeScreen(
                     onSwipeDelete = { id -> pendingDelete = id },
                     onLoadMore = { viewModel.loadMore() },
                     hasMore = state.visibleCount < state.bills.size,
+                    collapsedMonths = state.collapsedMonths,
+                    collapsedDays = state.collapsedDays,
+                    onToggleMonth = { month -> viewModel.toggleMonth(month) },
+                    onToggleDay = { dayStart -> viewModel.toggleDay(dayStart) },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -248,8 +246,13 @@ fun HomeScreen(
 }
 
 /**
- * 概览卡：支出是主角（渐变底 + 大字），收入/结余退到第二行，最底下一行「今天」。
- * 整卡可点进统计——这是原来最容易被误认为只是展示的一块。
+ * 概览卡（A2 + B1 紧凑单行式，整卡高度 ≤ 88dp）。
+ *
+ * A2：收入 / 结余与统计页 StatsSummaryCards 完全重复，这里不再双列大数字展示，
+ *     只留本月支出（主要数据）+ 今天一行统计；收入 / 结余数据仍由 HomeViewModel 原样传入，
+ *     数据流一个字没动，只是不在首页重复渲染。
+ * B1：删掉 18dp 纵向内边距与 displaySmall 大字，改成左侧 titleLarge 加粗、右侧两行 labelSmall，
+ *     整卡仍可点进统计、仍保留渐变背景。
  */
 @Composable
 private fun OverviewCard(
@@ -259,96 +262,66 @@ private fun OverviewCard(
     todayCount: Int,
     onClick: () -> Unit
 ) {
-    Box(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(26.dp))
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(20.dp))
             .background(
                 Brush.linearGradient(
                     listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
                 )
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 18.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "本月支出",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f),
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = "看统计 ›",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
-                )
-            }
+        // 左侧：本月支出是主角
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "本月支出",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f)
+            )
             Text(
                 text = Money.format(expenseFen),
-                style = MaterialTheme.typography.displaySmall,
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.padding(top = 4.dp)
+                color = MaterialTheme.colorScheme.onPrimary
             )
-            Row(modifier = Modifier.fillMaxWidth().padding(top = 14.dp)) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "收入",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.75f)
-                    )
-                    Text(
-                        text = Money.format(incomeFen),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "结余",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.75f)
-                    )
-                    Text(
-                        text = Money.format(incomeFen - expenseFen),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                }
-            }
+        }
+        // 右侧：两行小字，数据仍来自原有状态（收入/结余只在这里压缩显示，统计页保留完整卡片）
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = "收 ${Money.format(incomeFen)} · 余 ${Money.format(incomeFen - expenseFen)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f)
+            )
             Text(
                 text = if (todayCount > 0) {
-                    "今天 · 支出 ${Money.format(todayExpenseFen)} · $todayCount 笔"
+                    "今天 $todayCount 笔 · 支 ${Money.format(todayExpenseFen)}"
                 } else {
                     "今天还没有记账"
                 },
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.75f),
-                modifier = Modifier.padding(top = 10.dp)
+                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f)
             )
         }
     }
 }
 
-/** 四个快捷入口：图标 + 文字，方块圆角，一眼能认。 */
+/** 三个快捷入口（A1 删预算+B2 降高）：图标 + 文字，方块圆角，一眼能认。 */
 @Composable
 private fun ShortcutRow(
     onAccounts: () -> Unit,
-    onBudget: () -> Unit,
     onBooks: () -> Unit,
     onImport: () -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         ShortcutItem("💳", "资产", onAccounts, Modifier.weight(1f))
-        ShortcutItem("🎯", "预算", onBudget, Modifier.weight(1f))
         ShortcutItem("📚", "账本", onBooks, Modifier.weight(1f))
         ShortcutItem("📥", "导入", onImport, Modifier.weight(1f))
     }
@@ -366,17 +339,17 @@ private fun ShortcutItem(
             .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f))
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
+            .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
             modifier = Modifier
-                .size(30.dp)
+                .size(24.dp)
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
             contentAlignment = Alignment.Center
         ) {
-            Text(text = emoji, fontSize = 14.sp)
+            Text(text = emoji, fontSize = 12.sp)
         }
         Text(
             text = label,

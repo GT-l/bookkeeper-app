@@ -2,6 +2,7 @@ package com.azu.bookkeeper.ui.home
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,18 +46,55 @@ fun BillList(
     onLoadMore: () -> Unit,
     modifier: Modifier = Modifier,
     /** 还有没有更多：false 时连「加载更多」按钮都不显示，避免点了没反应的错觉。 */
-    hasMore: Boolean = true
+    hasMore: Boolean = true,
+    /** C 组：折叠状态与切换回调。默认值为兼容旧调用点。 */
+    collapsedMonths: Set<String> = emptySet(),
+    collapsedDays: Set<Long> = emptySet(),
+    onToggleMonth: (String) -> Unit = {},
+    onToggleDay: (Long) -> Unit = {}
 ) {
     LazyColumn(modifier = modifier.fillMaxWidth()) {
+        var lastMonth = ""
         groups.forEach { group ->
-            item(key = "header_${group.dayStart}") { DayHeader(group) }
-            items(items = group.bills, key = { it.billId }) { bill ->
-                SwipeDismissableBillRow(
-                    bill = bill,
-                    onClick = { onBillClick(bill.billId) },
-                    onLongClick = { onSwipeDelete(bill.billId) },
-                    onSwipeDelete = onSwipeDelete
+            val month = BillCollapse.monthKey(group.dayStart)
+            // 月分组头：同月只渲染一次；key 稳定唯一（month_yyyymm）
+            if (month != lastMonth) {
+                lastMonth = month
+                val (monthIncome, monthExpense) = BillCollapse.monthTotals(groups, month)
+                item(key = BillCollapse.monthItemKey(month)) {
+                    MonthHeader(
+                        month = month,
+                        collapsed = month in collapsedMonths,
+                        incomeFen = monthIncome,
+                        expenseFen = monthExpense,
+                        onClick = { onToggleMonth(month) }
+                    )
+                }
+            }
+            // 月折叠：跳过该月所有日 header 与账单行（不影响全局统计，那部分在 UiState 里算）
+            if (month in collapsedMonths) return@forEach
+            val dayCollapsed = group.dayStart in collapsedDays
+            item(key = BillCollapse.dayItemKey(group.dayStart)) {
+                DayHeader(
+                    group = group,
+                    collapsed = dayCollapsed,
+                    onClick = { onToggleDay(group.dayStart) }
                 )
+            }
+            if (dayCollapsed) {
+                // 折叠日：显示占位行，点击可展开
+                item(key = "day_placeholder_${group.dayStart}") {
+                    CollapsedDayPlaceholder(group) { onToggleDay(group.dayStart) }
+                }
+            } else {
+                items(items = group.bills, key = { it.billId }) { bill ->
+                    SwipeDismissableBillRow(
+                        bill = bill,
+                        onClick = { onBillClick(bill.billId) },
+                        onLongClick = { onSwipeDelete(bill.billId) },
+                        onSwipeDelete = onSwipeDelete
+                    )
+                }
             }
         }
         if (hasMore) {
@@ -136,16 +174,61 @@ private fun SwipeDeleteBackground() {
     }
 }
 
+/** C2：月分组头——显示 2026年12月、折叠箭头、月支出 / 月收入，点击切换月折叠。 */
 @Composable
-private fun DayHeader(group: HomeViewModel.DayGroup) {
+private fun MonthHeader(
+    month: String,
+    collapsed: Boolean,
+    incomeFen: Long,
+    expenseFen: Long,
+    onClick: () -> Unit
+) {
+    val parts = month.split("-")
+    val label = if (parts.size == 2) "${parts[0]}年${parts[1]}月" else month
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f))
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = if (collapsed) "▸ $label" else "▾ $label",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+        CutePill(text = "收 ${Money.format(incomeFen)}", color = IncomeGreen)
+        CutePill(
+            text = "支 ${Money.format(expenseFen)}",
+            color = ExpenseRed,
+            modifier = Modifier.padding(start = 6.dp)
+        )
+    }
+}
+
+/** C3：日 header 可点击折叠；收支 pill 保留。 */
+@Composable
+private fun DayHeader(
+    group: HomeViewModel.DayGroup,
+    collapsed: Boolean,
+    onClick: () -> Unit
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth()) {
             Text(
-                text = DateTimeUtils.formatDateHeader(group.dayStart),
+                text = if (collapsed) {
+                    "▸ ${DateTimeUtils.formatDateHeader(group.dayStart)}"
+                } else {
+                    "▾ ${DateTimeUtils.formatDateHeader(group.dayStart)}"
+                },
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.weight(1f)
@@ -161,6 +244,26 @@ private fun DayHeader(group: HomeViewModel.DayGroup) {
             modifier = Modifier.padding(top = 10.dp),
             color = MaterialTheme.colorScheme.outlineVariant,
             thickness = 1.dp
+        )
+    }
+}
+
+/** C3：折叠日的占位行，显示笔数与支出小计，点击展开。 */
+@Composable
+private fun CollapsedDayPlaceholder(
+    group: HomeViewModel.DayGroup,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 10.dp)
+    ) {
+        Text(
+            text = BillCollapse.collapsedDayPlaceholder(group),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

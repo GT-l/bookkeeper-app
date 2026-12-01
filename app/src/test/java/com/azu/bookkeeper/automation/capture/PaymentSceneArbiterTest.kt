@@ -12,7 +12,6 @@ import com.azu.bookkeeper.automation.capture.PaymentSceneArbiter.EvidenceSnapsho
 import com.azu.bookkeeper.automation.capture.PaymentSceneArbiter.Event
 import com.azu.bookkeeper.automation.capture.PaymentSceneArbiter.SceneMemory
 import com.azu.bookkeeper.automation.capture.PaymentSceneArbiter.SceneState
-import com.azu.bookkeeper.automation.capture.PaymentSceneArbiter.Sensitivity
 import com.azu.bookkeeper.automation.capture.PaymentSceneArbiter.Transition
 
 /** D1 状态机的 JVM 回归单测：全部为纯函数断言，不依赖 Android / Hilt。 */
@@ -38,7 +37,7 @@ class PaymentSceneArbiterTest {
         memory: SceneMemory,
         event: Event,
         nowMs: Long,
-        sensitivity: Sensitivity = Sensitivity.BALANCED
+        sensitivity: PaymentSceneArbiter.Sensitivity = PaymentSceneArbiter.Sensitivity.BALANCED
     ): Transition = PaymentSceneArbiter.reduce(state, memory, event, nowMs, sensitivity)
 
     /** 通过用户触发进入 ARMED，后续用例再喂帧。 */
@@ -184,11 +183,11 @@ class PaymentSceneArbiterTest {
     fun `严格模式页面证据不能从IDLE主动升级`() {
         var t = step(
             SceneState.IDLE, SceneMemory.EMPTY,
-            frame(timestampMs = T0), T0, Sensitivity.STRICT
+            frame(timestampMs = T0), T0, PaymentSceneArbiter.Sensitivity.STRICT
         )
         assertEquals(SceneState.IDLE, t.state)
         // STRICT 仍接受用户主动触发。
-        t = step(SceneState.IDLE, SceneMemory.EMPTY, Event.USER_TRIGGERED, T0, Sensitivity.STRICT)
+        t = step(SceneState.IDLE, SceneMemory.EMPTY, Event.USER_TRIGGERED, T0, PaymentSceneArbiter.Sensitivity.STRICT)
         assertEquals(SceneState.ARMED, t.state)
     }
 
@@ -196,12 +195,12 @@ class PaymentSceneArbiterTest {
     fun `宽松模式仍需包名白名单`() {
         val denied = step(
             SceneState.IDLE, SceneMemory.EMPTY,
-            frame(packageName = GAME), T0, Sensitivity.LOOSE
+            frame(packageName = GAME), T0, PaymentSceneArbiter.Sensitivity.LOOSE
         )
         assertEquals(SceneState.IDLE, denied.state)
         val allowed = step(
             SceneState.IDLE, SceneMemory.EMPTY,
-            frame(), T0, Sensitivity.LOOSE
+            frame(), T0, PaymentSceneArbiter.Sensitivity.LOOSE
         )
         assertEquals(SceneState.CAPTURING, allowed.state)
     }

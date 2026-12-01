@@ -90,11 +90,12 @@ fun AboutScreen() {
                             fontWeight = FontWeight.SemiBold
                         )
                         ChangelogRow(
-                            version = "v1.3.35 · 最新",
+                            version = "v1.3.36 · 最新",
                             items = listOf(
-                                "付款结束与回看订单按金额+交易时间判重，备注不同也算同一笔",
-                                "命中后转校对让用户排查，不静默吞掉可能的真实同额消费",
-                                "继承 v1.3.34 支付现场静默、一键暂停、更新后复查与 APK 清理"
+                                "首页瘦身：删重复预算入口、概览卡压缩到单行，消费记录显示更多",
+                                "消费记录支持按月/按日折叠；记一笔入口在设置页统一总览",
+                                "识屏状态机 IDLE/ARMED/CAPTURING/COOLDOWN，双证据才自动入账",
+                                "日志总开关关闭即零生成，日志文件加密脱敏，导出前校验应用锁"
                             )
                         )
                         ChangelogRow(

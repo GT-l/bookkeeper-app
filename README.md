@@ -2,11 +2,22 @@
 
 **纯本地记账应用。** 手动记 / 自动识屏 / 一键补记三条路都能进账，数据用 SQLCipher 加密后只存在这台手机上；只有你在关于页主动点「检查更新」时才会联网读取 GitHub Releases。
 
-当前版本 **v1.3.35**（versionCode 42，Debug APK，Android 8.0+）
+当前版本 **v1.3.36**（versionCode 43，Debug APK，Android 8.0+）
 
 ---
 
-## 这一版（v1.3.35）改了什么
+## 这一版（v1.3.36）改了什么
+
+按 A～F 六组全面改造：
+
+- **A 重复收敛**：首页快捷入口删掉与底部 Tab 重复的「预算」，只留资产/账本/导入；概览卡不再与统计页重复展示收入结余大数字；设置页新增「快捷入口总览」列全所有记一笔入口及真实启用状态；识屏暂停开关与通知栏磁贴统一为同一状态源。
+- **B 首页紧凑**：概览卡压成单行（≤88dp）、快捷入口图标降为 24dp、删除「已显示 N 笔」，首屏可看到更多消费记录。
+- **C 账单折叠**：消费记录支持按月 / 按日折叠，月头显示月收支小计；折叠状态用 DataStore 持久化，只影响展示，不改数据库查询与全局统计。
+- **D 识屏重构（核心，不武装不识别）**：新增 IDLE/ARMED/CAPTURING/COOLDOWN 状态机——IDLE 只探包名不 OCR；两帧同包同会话且间隔≥800ms 才采集；双证据才自动入账、单证据转人工确认、零证据丢弃；新增支付会话管理、通知武装 90s、OCR 帧一致性校验、弹窗节流、重试闸门与三档灵敏度。
+- **E 日志总开关**：`force` 系列也服从总开关，关闭即零落盘 / 零 logcat 敏感内容并删除已有日志；CrashLog 共用同一开关。
+- **F 日志安全**：日志写入前统一脱敏（金额/手机号/卡号掩码、密码行整行丢弃、商户名保留），AES/GCM + Keystore 加密存储、每次新 IV，导出时才解密并再脱敏一次；备份规则排除日志，导出前校验应用锁。
+
+### 上一版（v1.3.35）已有
 
 - **同一订单跨界面不再重复记账**：付款时（收银台缓存）、付款结束（成功页）、回看订单（账单详情）是同一笔，但三个界面的备注与 billTime 来源不同（识屏时刻 vs 页面支付时间），旧去重键漏判。新增纯函数 `AmountTimeDedup`，按「金额 + 秒级交易时间（相邻 1 秒容差）」查库判重，**不依赖备注**；命中后转校对卡片让用户排查，不静默丢弃——避免把真实的两笔同额消费误合并。
 - 继承 v1.3.34 的四项安全加固（支付现场闭眼 / 一键暂停 / 更新后无障碍复查 / APK 静默清理）。
@@ -70,7 +81,7 @@ Kotlin + Jetpack Compose（Material3 / Navigation）、MVVM + UseCase + Reposito
 
 构建环境：JDK 17、Android SDK Platform 35、Gradle 8.9。
 
-测试记录见 [`docs/testing/`](docs/testing/)（按版本目录）；静态一致性测试可执行 `python3 scripts/verify_v1_3_35.py`。ADB 一键解除受限设置 / 自动恢复见 [`scripts/android_unlock_accessibility.sh`](scripts/android_unlock_accessibility.sh)（`unlock` / `grant` / `restore`）。
+测试记录见 [`docs/testing/`](docs/testing/)（按版本目录）；静态一致性测试可执行 `python3 scripts/verify_v1_3_36.py`。ADB 一键解除受限设置 / 自动恢复见 [`scripts/android_unlock_accessibility.sh`](scripts/android_unlock_accessibility.sh)（`unlock` / `grant` / `restore`）。
 
 ```bash
 ./gradlew assembleDebug        # 构建

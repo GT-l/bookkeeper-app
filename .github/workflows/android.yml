@@ -126,6 +126,10 @@ jobs:
           print("UNIT TEST SUMMARY:", summary)
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
               f.write("TEST_SUMMARY=%s\n" % summary)
+          # v1.3.39：release 变体必须真的跑到了用例。0 条多半是任务名/路径写错，
+          # 不能让「绿色但什么都没测」通过。
+          if tests == 0:
+              raise SystemExit("unit tests did not run: 0 tests reported")
           PY
 
       - name: Upload release APK
@@ -321,5 +325,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: unit-test-reports-${{ env.TEST_SUMMARY }}
-          path: app/build/reports/tests/testDebugUnitTest/
+          path: |
+            app/build/reports/tests/testReleaseUnitTest/
+            app/build/test-results/testReleaseUnitTest/
           if-no-files-found: ignore

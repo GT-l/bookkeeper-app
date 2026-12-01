@@ -26,9 +26,6 @@ data class CaptureStamp(
 
 object OcrFrameConsistency {
 
-    /** 兼容 `OcrFrameConsistency.CaptureStamp(...)` 的调用写法。 */
-    typealias CaptureStamp = com.azu.bookkeeper.automation.capture.CaptureStamp
-
     /** 默认新鲜度上限：超过 5 秒的帧不再作为提交依据。 */
     const val DEFAULT_MAX_AGE_MS = 5_000L
 

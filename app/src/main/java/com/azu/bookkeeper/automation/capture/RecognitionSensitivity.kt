@@ -18,9 +18,6 @@ enum class Sensitivity { STRICT, BALANCED, LOOSE }
 
 object RecognitionSensitivity {
 
-    /** 兼容 `RecognitionSensitivity.Sensitivity.STRICT` 的调用写法。 */
-    typealias Sensitivity = com.azu.bookkeeper.automation.capture.Sensitivity
-
     /** 设置项展示文案。 */
     fun label(s: Sensitivity): String = when (s) {
         Sensitivity.STRICT -> "严格"

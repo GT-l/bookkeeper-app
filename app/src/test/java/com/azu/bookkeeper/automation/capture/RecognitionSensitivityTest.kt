@@ -46,8 +46,8 @@ class RecognitionSensitivityTest {
 
     @Test
     fun `均衡档允许武装且要求两帧`() {
-        assertTrue(RecognitionSensitivity.allowsPageArming(RecognitionSensitivity.Sensitivity.BALANCED))
-        assertTrue(RecognitionSensitivity.requiresTwoFrames(RecognitionSensitivity.Sensitivity.BALANCED))
+        assertTrue(RecognitionSensitivity.allowsPageArming(Sensitivity.BALANCED))
+        assertTrue(RecognitionSensitivity.requiresTwoFrames(Sensitivity.BALANCED))
     }
 
     @Test

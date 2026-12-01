@@ -13,7 +13,7 @@ class OcrFrameConsistencyTest {
         foregroundPackage: String = "com.tencent.mm",
         sessionId: String = "session-1",
         state: String = "CAPTURING"
-    ) = OcrFrameConsistency.CaptureStamp(capturedAtMs, foregroundPackage, sessionId, state)
+    ) = CaptureStamp(capturedAtMs, foregroundPackage, sessionId, state)
 
     @Test
     fun `同包同会话同状态且未过期则一致`() {

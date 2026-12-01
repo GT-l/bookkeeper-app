@@ -80,7 +80,11 @@ class CaptureSessionGuard {
         if (value.isEmpty()) return@synchronized false
         val session = sessions[sessionId] ?: return@synchronized false
         if (session.consumed || session.evidence.contains(value)) return@synchronized false
-        sessions[sessionId] = session.copy(evidence = session.evidence + value)
+        val updated = session.copy(evidence = session.evidence + value)
+        sessions[sessionId] = updated
+        // currentSession 与 sessions 必须同步：否则 current() 读到的还是旧对象，
+        // 表现为证据加了但「当前会话证据数」始终为 0。
+        if (currentSession?.id == sessionId) currentSession = updated
         true
     }
 

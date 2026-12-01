@@ -45,10 +45,6 @@ abstract class AbstractParser : PipelineParser {
      */
     protected fun extractAmountFen(text: String): Long? {
         for (labelRe in AMOUNT_LABEL_RE) {
-            val idx = text.indexOfFirst {
-                text.regionMatches(text.indexOf(it), it.endsWith(":"), text, 0, 0) ||
-                true
-            }
             val labelPattern = Pattern.compile("$labelRe\\s*([0-9]{1,9}(?:\\.[0-9]{1,2})?)")
             val m = labelPattern.matcher(text)
             if (m.find()) {

@@ -66,14 +66,14 @@ object PipelineOrchestrator {
         // ============================================================
         val platform = platformDao.findByPackage(pkg)
         if (platform == null || !platform.enabled) {
-            CaptureLog.silent(context, "Pipeline", "Gate1 REJECT: pkg=$pkg 不在 PlatformRegistry")
+            CaptureLog.i(context, "Pipeline", "Gate1 REJECT: pkg=$pkg 不在 PlatformRegistry")
             return@withContext PipelineResult.Miss
         }
 
         // 全局黑名单——任何页面先过这一层。命中立即 REJECT，不写 unknown_pages
         val blacklistHit = BlacklistRules.check(text)
         if (blacklistHit != null) {
-            CaptureLog.silent(context, "Pipeline", "Gate BLACKLIST REJECT: pkg=$pkg hit=$blacklistHit")
+            CaptureLog.i(context, "Pipeline", "Gate BLACKLIST REJECT: pkg=$pkg hit=$blacklistHit")
             return@withContext PipelineResult.Miss
         }
 
@@ -86,7 +86,7 @@ object PipelineOrchestrator {
         // ============================================================
         val candidates = signatureDao.enabledByPackage(pkg)
         if (candidates.isEmpty()) {
-            CaptureLog.silent(context, "Pipeline", "Gate3 REJECT: pkg=$pkg 无 enabled 签名")
+            CaptureLog.i(context, "Pipeline", "Gate3 REJECT: pkg=$pkg 无 enabled 签名")
             recordUnknown(unknownDao, platform.platformId, pkg, text, "no_enabled_signatures")
             return@withContext PipelineResult.Miss
         }
@@ -94,26 +94,26 @@ object PipelineOrchestrator {
         val matchResult = PageSignatureMatcher.match(text, candidates)
         when (matchResult) {
             is PageSignatureMatcher.MatchResult.Forbidden -> {
-                CaptureLog.silent(context, "Pipeline",
+                CaptureLog.i(context, "Pipeline",
                     "Gate3 FORBIDDEN: pkg=$pkg keyword=${matchResult.keyword}")
                 recordUnknown(unknownDao, platform.platformId, pkg, text,
                     "forbidden_any:${matchResult.keyword}")
                 return@withContext PipelineResult.Miss
             }
             is PageSignatureMatcher.MatchResult.Miss -> {
-                CaptureLog.silent(context, "Pipeline",
+                CaptureLog.i(context, "Pipeline",
                     "Gate3 MISS: pkg=$pkg required_all 未命中")
                 recordUnknown(unknownDao, platform.platformId, pkg, text,
                     "required_all_miss")
                 return@withContext PipelineResult.Miss
             }
             is PageSignatureMatcher.MatchResult.Hit -> {
-                CaptureLog.info(context, "Pipeline",
+                CaptureLog.i(context, "Pipeline",
                     "Gate HIT: ${matchResult.signature.signatureId} conf=${matchResult.confidence} " +
                     "status=${matchResult.statusHit} amount=${matchResult.amountHit} structure=${matchResult.structureHit}")
                 // 签名未验证 → 降级处理：不走自动入账，只保留命中结果给后续人工确认
                 if (!matchResult.signature.verified) {
-                    CaptureLog.info(context, "Pipeline",
+                    CaptureLog.i(context, "Pipeline",
                         "签名 ${matchResult.signature.signatureId} verified=false，观察模式")
                 }
                 return@withContext PipelineResult.Hit(

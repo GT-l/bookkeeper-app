@@ -27,8 +27,22 @@ import com.azu.bookkeeper.core.DateTimeUtils
  */
 object AmountTimeDedup {
 
-    /** 相邻秒容差：成功页识屏时刻与账单详情页面支付时间可能差 1~2 秒。 */
-    const val ADJACENT_SECONDS = 1L
+    /**
+     * 相邻秒容差（v1.3.40 从 1s 扩到 60s）。
+     *
+     * 扩窗原因（消费 App 订单详情页与支付 App 成功页的跨源去重）：
+     * 以前只考虑同一笔在「成功页 → 账单详情页」间的秒级差（两页 billTime 都是页面上的支付时间），
+     * 1s 足够。现在要覆盖「微信/支付宝成功页（billTime=页面支付时间）→ 美团/饿了么/滴滴订单详情页
+     * （billTime=识屏时刻，用户切回消费 App 才触发）」这个长时序，正常间隔 10~60s。
+     *
+     * 为什么 60s 是安全上限：
+     * - 消费 App 订单详情页几乎必然带「下单时间 / 支付时间 / 交易时间」字段
+     *   （ConsAppOrderRecognizer 的订单号硬闸已保证这一点），走 transactionTimeKey 后
+     *   billTime 与支付 App 成功页同为页面上的真实时间，差在 ±秒级；
+     * - 仅在极端情况（页面时间字段被自绘遮挡、OCR 未覆盖）才退化为识屏时刻；
+     * - 60s 内同额同账本的两笔真实消费概率极低（60s 内连付两笔且金额完全相同）。
+     */
+    const val ADJACENT_SECONDS = 60L
 
     /**
      * 金额分 + 秒级交易时间是否指向同一笔。

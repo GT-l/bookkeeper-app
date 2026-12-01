@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -187,9 +188,14 @@ fun AppNavHost(
             if (showBottomBar) {
                 CuteBottomBar(currentRoute = currentRoute) { route ->
                     navController.navigate(route) {
+                        // 先弹回「图起始目的地」（首页）再进目标 tab。
+                        // 旧写法 popUpTo("home") 只弹到首页之上、且首页本身留在栈顶：
+                        // 从首页概览卡跳到统计页后，栈是 [home, statistics]，此时点底栏「首页」
+                        // 的目标 home 已在栈顶 + launchSingleTop，navigate 变成空操作 —— 用户点
+                        // 底栏「首页」没反应，只能按系统返回键。用 findStartDestination().id 弹栈，
+                        // 保证底栏任何 tab 之间都能直达，返回键也不再逐个回退。
+                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
                         launchSingleTop = true
-                        // 切 tab 时不要堆栈：回到该 tab 已有实例，返回键直接退出而不是逐个回退
-                        popUpTo(Screen.Home.route) { saveState = true }
                         restoreState = true
                     }
                 }
@@ -260,7 +266,7 @@ fun AppNavHost(
                 popEnterTransition = tabEnter,
                 popExitTransition = tabExit
             ) { ProfileScreen(navController) }
-            composable(Screen.Settings.route) { SettingsScreen(navController) }
+            composable(Screen.Settings.route) { SettingsScreen() }
             composable(Screen.StorageAudit.route) { StorageAuditScreen() }
             composable(Screen.About.route) { AboutScreen() }
 

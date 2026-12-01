@@ -35,29 +35,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.NavController
 import com.azu.bookkeeper.BuildConfig
 import com.azu.bookkeeper.ui.common.AppTopBar
 import com.azu.bookkeeper.ui.common.CuteOutlinedButton
 import com.azu.bookkeeper.ui.common.CutePrimaryButton
 import com.azu.bookkeeper.ui.common.CuteTextField
 import com.azu.bookkeeper.ui.common.SoftCard
-import com.azu.bookkeeper.ui.navigation.Screen
 
 /**
  * 设置页（从「我的」右上角进入）。
  *
  * 上一版是一屏 OutlinedTextField + 一堆按钮，滚动很长，还混着「统计（T4）」这种开发期占位入口。
  * 这一版的原则：
- * - **只放偏好**：默认账本/账户、显示格式、应用锁、自动备份、存储排查、关于；
- *   功能入口（分类/标签/导入导出/自动化/识屏自检）全部搬到「我的」，两页不再重复；
+ * - **只放偏好**：默认账本/账户、显示格式、应用锁、自动备份；
+ *   功能与数据入口（分类/标签/导入导出/自动化/识屏自检/关于等）
+ *   全部收在「我的」，两页不再重复；
  * - **读为主、改才弹窗**：平时只看到「当前是什么」，点一行才弹出编辑，页面高度直接砍一半；
  * - 去掉所有 `（T4）`/`（T5）` 之类的内部编号和重复入口。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
-    navController: NavController,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -148,31 +146,6 @@ fun SettingsScreen(
                         subtitle = "凌晨自动打包一次，只存在本机",
                         checked = state.autoBackupEnabled,
                         onCheckedChange = { viewModel.setAutoBackup(it) }
-                    )
-                    GroupDivider()
-                    SettingRow(
-                        emoji = "🧹",
-                        title = "存储排查",
-                        value = "检查历史遗留数据",
-                        onClick = { navController.navigate(Screen.StorageAudit.route) }
-                    )
-                    GroupDivider()
-                    SettingRow(
-                        emoji = "☁️",
-                        title = "备份与恢复",
-                        value = "手动备份 / 还原",
-                        onClick = { navController.navigate(Screen.Backup.route) }
-                    )
-                }
-            }
-
-            item {
-                SettingGroup(title = "关于") {
-                    SettingRow(
-                        emoji = "✨",
-                        title = "关于与更新介绍",
-                        value = "v${BuildConfig.VERSION_NAME}",
-                        onClick = { navController.navigate(Screen.About.route) }
                     )
                 }
             }

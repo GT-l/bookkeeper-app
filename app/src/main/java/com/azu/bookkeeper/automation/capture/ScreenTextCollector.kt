@@ -95,11 +95,17 @@ object ScreenTextCollector {
      */
     private fun refineDouyinOrder(text: String): String {
         if (text.isBlank()) return text
-        val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        // v1.3.37：先把「订单号 / 交易单号」这类标签行与下一行的长数字串拼到同一行。
+        // 冻结的 PaymentScreenRecognizer.hasOrderId 用「全文 48 字窗口」判定，跨行也能命中，
+        // 于是抖音订单页被判成 DOUYIN_ORDER；可紧随其后的严格闸门 StrictOrderId.hasOrderId
+        // 按**行**判定 —— OCR 把标签和值拆成两行时它判 false，整页被拦下不提交
+        //（用户反馈「抖音订单界面现在也不识别了」）。归一化后再交给严格闸门。
+        val normalized = OrderIdLineJoiner.join(text)
+        val lines = normalized.lines().map { it.trim() }.filter { it.isNotEmpty() }
         val isOrderPage = lines.any { PaymentScreenRecognizer.isDetailText(it) } ||
             (lines.any { it.contains("实付") } &&
                 DOUYIN_ORDER_CONTEXT.any { ctx -> lines.any { it.contains(ctx) } })
-        if (!isOrderPage) return text
+        if (!isOrderPage) return normalized
 
         val fields = DouyinOrderParser.resolve(lines)
         val hasAmountLabel = lines.any { it.startsWith("金额：") }
@@ -111,11 +117,12 @@ object ScreenTextCollector {
         val appendAmount = fields.hasAmount && !hasAmountLabel
         val appendMerchant = fields.merchant.isNotEmpty() && !hasMerchantLabel
         val appendGoods = fields.goods.isNotEmpty() && !hasGoodsLabel
-        if (!appendAmount && !appendMerchant && !appendGoods) return text
+        // 即便没有可补的结构化行，也要返回归一化后的文本，让严格单号闸门看到拼接后的单号
+        if (!appendAmount && !appendMerchant && !appendGoods) return normalized
 
         return buildString {
-            append(text)
-            if (!text.endsWith('\n')) append('\n')
+            append(normalized)
+            if (!normalized.endsWith('\n')) append('\n')
             if (appendAmount) append("金额：").append(fields.amountRaw).append('\n')
             if (appendMerchant) append("商户：").append(fields.merchant).append('\n')
             // 补进结构化文本后，购买内容标签就能命中，备注由「商户 · 商品」正确组装

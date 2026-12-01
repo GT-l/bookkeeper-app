@@ -81,8 +81,10 @@ fun HomeScreen(
     val currentBook = state.books.firstOrNull { it.bookId == state.bookId }
     // v1.3.9：dayGroups / 合计都已随状态算好，这里只取一次，不再每次重组重算
     val groups = state.dayGroups
-    val totalIncome = state.incomeFen
-    val totalExpense = state.expenseFen
+    // 概览卡显示严格「本月」口径（与「我的」/统计页一致）：不能用可见账单合计，
+    // 列表分页会把上个月金额也滚进可见范围，导致「本月支出」残留上月数字。
+    val totalIncome = state.monthIncomeFen
+    val totalExpense = state.monthExpenseFen
 
     // 今日小结：直接从已加载的分组里取今天那一组，不额外查库
     val todayStart = DateTimeUtils.startOfDay(DateTimeUtils.nowMillis())

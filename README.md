@@ -2,11 +2,19 @@
 
 **纯本地记账应用。** 手动记 / 自动识屏 / 一键补记三条路都能进账，数据用 SQLCipher 加密后只存在这台手机上；只有你在关于页主动点「检查更新」时才会联网读取 GitHub Releases。
 
-当前版本 **v1.3.36**（versionCode 43，Debug APK，Android 8.0+）
+当前版本 **v1.3.37**（versionCode 44，Debug APK，Android 8.0+）
 
 ---
 
-## 这一版（v1.3.36）改了什么
+## 这一版（v1.3.37）改了什么
+
+- **首页金额回归当月**：概览卡的收入 / 支出改用「自然月口径」小计（`sumInMonth`：按 `startOfMonth`~`endOfMonth` 过滤，排除跨月、`amountFen <= 0` 与调整单）。此前取自分页可见账单，跨月混入导致停留在上月。
+- **底栏可随时回首页**：底部 Tab 跳转改用 `popUpTo(navController.graph.findStartDestination().id){ saveState = true }`，从首页进入统计等页后，点「首页」即可回到起始目的地，不再只能靠系统返回键。
+- **「我的」/「设置」去重**：设置页移除与「我的」页重复的「存储排查 / 备份与恢复 / 关于与更新」入口，职责单一。
+- **微信转账 / 收款可识别**：识屏状态机用 `PaymentEvidence.hasEvidence` 判定是否成帧，而旧证据表没有任何微信转账 / 收款完成态词 → 状态机永不武装、整页不识别。补入「转账成功 / 已转账 / 已存入零钱 / 已存入对方零钱 / 对方已收款 / 已收钱 / 已收款 / 收款成功 / 收款到账 / 红包已领取 …」等完成态词，并同步补进 `SUCCESS_WORDS`。
+- **抖音订单页继续可识别**：严格单号闸门 `StrictOrderId` 要求「标签 + 长数字」在同一行，但抖音常把「订单编号 / 交易单号」与数字串分成两行。新增纯函数 `OrderIdLineJoiner`（把单号标签行与相邻长数字串拼成一行），由 `ScreenTextCollector.refineDouyinOrder` 先归一化再交严格闸门，不改冻结词表与主判定。
+
+### 上一版（v1.3.36）已有
 
 按 A～F 六组全面改造：
 
@@ -81,7 +89,7 @@ Kotlin + Jetpack Compose（Material3 / Navigation）、MVVM + UseCase + Reposito
 
 构建环境：JDK 17、Android SDK Platform 35、Gradle 8.9。
 
-测试记录见 [`docs/testing/`](docs/testing/)（按版本目录）；静态一致性测试可执行 `python3 scripts/verify_v1_3_36.py`。ADB 一键解除受限设置 / 自动恢复见 [`scripts/android_unlock_accessibility.sh`](scripts/android_unlock_accessibility.sh)（`unlock` / `grant` / `restore`）。
+测试记录见 [`docs/testing/`](docs/testing/)（按版本目录）；静态一致性测试可执行 `python3 scripts/verify_v1_3_37.py`。ADB 一键解除受限设置 / 自动恢复见 [`scripts/android_unlock_accessibility.sh`](scripts/android_unlock_accessibility.sh)（`unlock` / `grant` / `restore`）。
 
 ```bash
 ./gradlew assembleDebug        # 构建

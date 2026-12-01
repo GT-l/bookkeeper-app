@@ -2,10 +2,12 @@ package com.azu.bookkeeper.ui.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.azu.bookkeeper.core.DateTimeUtils
 import com.azu.bookkeeper.core.Result
 import com.azu.bookkeeper.core.getOrNull
 import com.azu.bookkeeper.domain.model.Account
 import com.azu.bookkeeper.domain.model.Bill
+import com.azu.bookkeeper.domain.model.BillType
 import com.azu.bookkeeper.domain.model.Book
 import com.azu.bookkeeper.domain.repository.AccountRepository
 import com.azu.bookkeeper.domain.repository.BookRepository
@@ -70,6 +72,17 @@ class HomeViewModel @Inject constructor(
         /** 当前可见范围内的收支合计，同样只算一次。 */
         val incomeFen: Long = dayGroups.sumOf { it.incomeFen }
         val expenseFen: Long = dayGroups.sumOf { it.expenseFen }
+
+        /**
+         * 严格「本月」收支合计（自然月）。
+         *
+         * 概览卡的「本月支出」必须用这个，不能用可见账单合计：[bills] 是分页的（PAGE_SIZE=30），
+         * 往下翻会把上个月甚至更早的账滚进可见范围，旧口径于是把上月金额也算成本月支出，
+         * 与「我的」/统计页数字对不上。口径与 ProfileViewModel.applyBills 一致：
+         * 排除 0 值占位、余额校准（ADJUSTMENT）与转账（TRANSFER）。
+         */
+        val monthIncomeFen: Long = bills.sumInMonth(BillType.INCOME)
+        val monthExpenseFen: Long = bills.sumInMonth(BillType.EXPENSE)
     }
 
     private val _uiState = MutableStateFlow(UiState())
@@ -266,4 +279,25 @@ private fun buildDayGroups(
     }
     flush()
     return groups
+}
+
+/**
+ * 当前自然月内、指定类型账单的合计（分）。
+ *
+ * 与 ProfileViewModel.applyBills 口径保持一致：只统计真实收支，排除 0 值占位、
+ * 余额校准（ADJUSTMENT）与转账（TRANSFER，由 [type] 过滤天然排除）。
+ * 单次遍历求和，避免 sort/filter 产生临时集合。
+ */
+private fun List<Bill>.sumInMonth(type: BillType): Long {
+    val now = DateTimeUtils.nowMillis()
+    val start = DateTimeUtils.startOfMonth(now)
+    val end = DateTimeUtils.endOfMonth(now)
+    var sum = 0L
+    for (bill in this) {
+        if (bill.billType != type) continue
+        if (bill.amountFen <= 0L || bill.isAdjustment) continue
+        if (bill.billTime < start || bill.billTime > end) continue
+        sum += bill.amountFen
+    }
+    return sum
 }

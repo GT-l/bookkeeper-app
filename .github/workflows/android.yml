@@ -252,6 +252,11 @@ jobs:
 
             P0：PlatformRegistry + PageSignature 白名单架构、四道闸门 Pipeline、全局黑名单、独立 Parser 注册体系、TransactionValidator、unknown_pages 管理。新增 18 文件、修改 6 文件、Migration 2→3。冻结文件 PaymentScreenRecognizer 完全不动。所有种子签名 verified=false、autoCommit=false，观察模式零风险。
 
+          files: release-asset/bookkeeper-debug.apk
+          overwrite_files: true
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       # 编译失败时把 Kotlin 错误首行写进 artifact 名，公开 API 无需认证即可定位
       - name: Summarize build errors

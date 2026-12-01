@@ -147,7 +147,8 @@ class DuplicateDetectorTest {
     fun `金额不同或时间超窗时金额时间判重不命中`() = runBlocking {
         val c = candidate(type = CaptureType.ACCESSIBILITY_TEXT)
         val differentAmount = Bill(bookId = 1L, amountFen = 99_999L, billTime = 1_700_000_000_000L)
-        val differentTime = Bill(bookId = 1L, amountFen = 12_345L, billTime = 1_700_000_010_000L)
+        // v1.3.40：ADJACENT_SECONDS 从 1s 扩到 60s，这里差值从 10s 改到 120s 才够"超窗"
+        val differentTime = Bill(bookId = 1L, amountFen = 12_345L, billTime = 1_700_000_120_000L)
         coEvery { repository.findByTimeRange(any(), any(), any()) } returns Result.Success(
             listOf(differentAmount, differentTime)
         )

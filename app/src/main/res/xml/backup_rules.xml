@@ -2,6 +2,10 @@
 <!-- 隐私优先：账单数据库与加密文件不参与系统自动备份，仅使用应用内加密备份功能 -->
 <full-backup-content>
     <exclude domain="database" path="." />
+    <!-- F3：日志文件（加密 cl.dat 与历史 capture_log.txt）必须排除系统备份 -->
+    <exclude domain="root" path="files/cl.dat" />
+    <exclude domain="root" path="files/capture_log.txt" />
+    <exclude domain="root" path="files/last_crash.txt" />
     <exclude domain="root" path="files/" />
     <exclude domain="sharedpref" path="." />
     <exclude domain="external" path="." />

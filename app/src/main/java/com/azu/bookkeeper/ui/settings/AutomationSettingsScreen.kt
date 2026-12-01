@@ -268,6 +268,45 @@ fun AutomationSettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            // D5：识屏灵敏度三档
+            var sensitivityMenu by remember { mutableStateOf(false) }
+            val sensitivityLabels = listOf("严格", "均衡", "宽松")
+            val sensitivityDescriptions = listOf(
+                "误触发更少，但可能漏识别",
+                "识别率与误触发之间平衡",
+                "识别更积极，但可能增加无效识别和电量消耗"
+            )
+            val currentSensitivity = state.recognitionSensitivity.coerceIn(0, 2)
+            Text("识屏灵敏度", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp))
+            OutlinedButton(
+                onClick = { sensitivityMenu = true },
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+            ) { Text("当前：${sensitivityLabels[currentSensitivity]}") }
+            DropdownMenu(expanded = sensitivityMenu, onDismissRequest = { sensitivityMenu = false }) {
+                sensitivityLabels.forEachIndexed { index, label ->
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(if (index == currentSensitivity) "✓ $label" else label)
+                                Text(
+                                    sensitivityDescriptions[index],
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        },
+                        onClick = {
+                            viewModel.setRecognitionSensitivity(index)
+                            sensitivityMenu = false
+                        }
+                    )
+                }
+            }
+            Text(
+                sensitivityDescriptions[currentSensitivity],
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             SettingSwitch("悬浮球快捷记账（单击记一笔 / 长按识屏 / 双击收起）", state.floatingBallEnabled) {
                 viewModel.setFloatingBallEnabled(it)
             }

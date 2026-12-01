@@ -18,6 +18,7 @@ import com.azu.bookkeeper.core.BootTrace
 import com.azu.bookkeeper.core.CaptureLog
 import com.azu.bookkeeper.core.CrashLog
 import com.azu.bookkeeper.core.SelfCheckGuard
+import kotlinx.coroutines.flow.first
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -59,6 +60,10 @@ class CaptureLogActivity : Activity() {
         toolbar.addView(button("复制全部") { copyAll() })
         toolbar.addView(button("刷新") { render() })
         toolbar.addView(button("清空") { clearAll() })
+        // E3：识屏日志开关，关闭时二次确认（关闭会删除已有日志）
+        toolbar.addView(button(if (CaptureLog.isEnabled()) "日志：开" else "日志：关") {
+            toggleLogSwitch()
+        })
         toolbar.addView(button("返回") { finish() })
         root.addView(toolbar)
 
@@ -94,6 +99,26 @@ class CaptureLogActivity : Activity() {
         }
     }
 
+    /** E3：与 CaptureLog.isEnabled() 双向同步；关闭需二次确认，取消不改变状态。 */
+    private fun toggleLogSwitch() {
+        if (!CaptureLog.isEnabled()) {
+            CaptureLog.setEnabled(this, true)
+            Toast.makeText(this, "识屏日志已开启", Toast.LENGTH_SHORT).show()
+            recreate()
+            return
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("关闭识屏日志")
+            .setMessage("关闭后将删除已有日志")
+            .setPositiveButton("确认关闭") { _, _ ->
+                CaptureLog.setEnabled(this, false)
+                Toast.makeText(this, "已关闭并删除日志", Toast.LENGTH_SHORT).show()
+                recreate()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
     /** 拼装完整诊断文本；任何一段失败都只影响该段，不影响整页。 */
     private fun buildAll(): String {
         val sb = StringBuilder()
@@ -121,6 +146,22 @@ class CaptureLogActivity : Activity() {
     }
 
     private fun copyAll() {
+        // F4：导出前复用既有应用锁状态（SettingsDataStore 的 appLockEnabled + lastUnlockAt），
+        // 不创建第二套锁；未解锁时拒绝复制，也不解密日志内容。
+        val locked = runCatching {
+            kotlinx.coroutines.runBlocking {
+                val store = com.azu.bookkeeper.data.local.datastore.SettingsDataStore(this@CaptureLogActivity)
+                val enabled = store.appLockEnabled.first()
+                val lastUnlock = store.lastUnlockAt.first()
+                val stillUnlocked = lastUnlock > 0L &&
+                    System.currentTimeMillis() - lastUnlock <= 5L * 60L * 1000L
+                enabled && !stillUnlocked
+            }
+        }.getOrDefault(false)
+        if (locked) {
+            Toast.makeText(this, "应用已锁定，请先解锁后再复制日志", Toast.LENGTH_LONG).show()
+            return
+        }
         runCatching {
             val text = buildAll()
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager

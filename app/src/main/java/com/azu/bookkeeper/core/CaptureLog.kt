@@ -25,12 +25,16 @@ object CaptureLog {
     private const val TAG = "CaptureLog"
     private const val PREFS = "capture_log_prefs"
     private const val KEY_ENABLED = "enabled"
-    private const val FILE_NAME = "capture_log.txt"
+    // F2：加密后文件名混淆，降低被识别为日志文件的概率
+    private const val FILE_NAME = "cl.dat"
+    private const val LEGACY_FILE_NAME = "capture_log.txt"
     private const val MAX_BYTES = 256 * 1024L
     private const val KEEP_LINES_ON_TRIM = 600
 
     private val timeFormat = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.getDefault())
     private val lock = Any()
+    /** F2：明文行缓冲（仅开启期间内存持有，导出后不长期保留），最多 KEEP_LINES_ON_TRIM 行。 */
+    private val lines = ArrayDeque<String>()
 
     @Volatile
     private var enabled = false
@@ -44,11 +48,13 @@ object CaptureLog {
         }.getOrDefault(true)
     }
 
+    /** E1：全局日志总开关（masterEnabled），与 enabled 同一语义。 */
     fun isEnabled(): Boolean = enabled
+    fun masterEnabled(): Boolean = enabled
 
     /**
-     * 开启 / 关闭识屏日志。开启时写一条会话头（机型、系统、可用通道），
-     * 方便开发者判断环境。
+     * 开启 / 关闭识屏日志。开启时写一条会话头（机型、系统、可用通道）。
+     * E1/E2：关闭时立即删除已有日志文件（含 CrashLog），且 force 系列也服从总开关。
      */
     fun setEnabled(context: Context, value: Boolean) {
         enabled = value
@@ -59,7 +65,11 @@ object CaptureLog {
             write(context, "INFO", "SESSION", "识屏日志已开启 device=${Build.MANUFACTURER} ${Build.MODEL} " +
                 "Android=${Build.VERSION.RELEASE}(${Build.VERSION.SDK_INT})")
         } else {
-            write(context, "INFO", "SESSION", "识屏日志已关闭")
+            // 关闭后不再写「已关闭」这行（总开关关闭即零生成），清内存缓冲并删文件
+            synchronized(lock) { lines.clear() }
+            runCatching { file(context).delete() }
+            runCatching { File(context.applicationContext.filesDir, LEGACY_FILE_NAME).delete() }
+            runCatching { File(context.applicationContext.filesDir, "last_crash.txt").delete() }
         }
     }
 
@@ -87,16 +97,34 @@ object CaptureLog {
     fun forceInfo(context: Context, tag: String, message: String) =
         write(context, "INFO", tag, message, force = true)
 
-    /** 导出最近日志（默认 600 行），供用户复制。 */
+    /**
+     * 导出最近日志（默认 600 行），供用户复制。
+     * F1/F2：只在用户主动导出时解密，并再过一遍 Redactor，确保即使历史明文里含敏感信息也不外泄。
+     */
     fun export(context: Context, maxLines: Int = 600): String = runCatching {
-        val file = file(context)
-        if (!file.exists()) return@runCatching "（暂无日志：请先在自动化设置里开启识屏，然后复现一次问题）"
-        file.readLines().takeLast(maxLines).joinToString("\n")
+        val cached = synchronized(lock) { lines.toList() }
+        val decrypted = if (cached.isEmpty()) {
+            val f = file(context)
+            if (!f.exists()) return@runCatching "（暂无日志：请先在自动化设置里开启识屏，然后复现一次问题）"
+            val plain = LogCrypto.decrypt(context, f.readBytes())
+                ?: return@runCatching "（日志解密失败：密钥不可用或文件损坏）"
+            plain.lines()
+        } else cached
+        val result = decrypted.takeLast(maxLines)
+            .map { Redactor.redact(it) }
+            .filter { it.isNotBlank() }
+            .joinToString("\n")
+        result.ifBlank { "（暂无日志内容）" }
     }.getOrElse { "（读取日志失败：${it.javaClass.simpleName}）" }
 
     fun sizeBytes(context: Context): Long = runCatching { file(context).length() }.getOrDefault(0L)
 
-    fun clear(context: Context) = runCatching { file(context).delete() }
+    /** F5：删除加密文件 + 历史明文文件（MODE_PRIVATE 写入，见 persist）。 */
+    fun clear(context: Context) {
+        synchronized(lock) { lines.clear() }
+        runCatching { file(context).delete() }
+        runCatching { File(context.applicationContext.filesDir, LEGACY_FILE_NAME).delete() }
+    }
 
     private fun write(
         context: Context,
@@ -106,15 +134,13 @@ object CaptureLog {
         t: Throwable? = null,
         force: Boolean = false
     ) {
-        // 未开启识屏时只写 logcat，不落盘（避免无谓占用）；
-        // force=true 仅用于无障碍被关闭等关键诊断，不受开关影响。
-        if (!enabled && !force) {
-            runCatching { Log.println(if (level == "ERROR") Log.ERROR else Log.INFO, "BK-$tag", message) }
-            return
-        }
+        // E1：总开关关闭即零生成——不落盘、不写任何 logcat 内容（含 force 系列）。
+        // 旧实现让 force 绕过开关，关闭后仍会出现关键诊断日志；现在 force 只表示
+        // "开启状态下的强制落盘"，不能再绕过总开关。
+        if (!enabled) return
         synchronized(lock) {
             runCatching {
-                val line = buildString {
+                val raw = buildString {
                     append(timeFormat.format(Date()))
                     append(' ').append(level)
                     append('[').append(tag).append("] ")
@@ -124,21 +150,30 @@ object CaptureLog {
                         val firstFrame = it.stackTrace.firstOrNull()
                         if (firstFrame != null) append(" @").append(firstFrame)
                     }
-                    append('\n')
                 }
-                val file = file(context)
-                file.appendText(line)
-                if (file.length() > MAX_BYTES) trim(file)
+                // F1：写入前统一脱敏；密码行 redact 返回空串，整行不写入
+                val line = Redactor.redact(raw)
+                if (line.isBlank()) return@runCatching
+                lines.addLast(line)
+                while (lines.size > KEEP_LINES_ON_TRIM) lines.removeFirst()
+                persist(context)
             }.onFailure { Log.w(TAG, "write failed", it) }
         }
     }
 
-    /** 超限裁剪：保留最后 KEEP_LINES_ON_TRIM 行。 */
-    private fun trim(file: File) {
-        runCatching {
-            val kept = file.readLines().takeLast(KEEP_LINES_ON_TRIM)
-            file.writeText(kept.joinToString("\n", postfix = "\n"))
-        }
+    /**
+     * F2/F5：全量加密覆盖写。明文来自内存缓冲（最多 600 行，天然满足 256KB 上限），
+     * 每次生成新 IV；Keystore 不可用时降级为仅脱敏明文写入混淆文件名，并在注释说明取舍。
+     * MODE_PRIVATE 保证其他应用无法直接读取。
+     */
+    private fun persist(context: Context) {
+        while (lines.isNotEmpty() &&
+            lines.joinToString("\n", postfix = "\n").toByteArray(Charsets.UTF_8).size > MAX_BYTES
+        ) lines.removeFirst()
+        val plain = lines.joinToString("\n", postfix = "\n").toByteArray(Charsets.UTF_8)
+        // Keystore 不可用降级：写仅脱敏明文 + 混淆文件名，不绕过总开关 / Redactor
+        val output = LogCrypto.encrypt(context, plain) ?: plain
+        context.applicationContext.openFileOutput(FILE_NAME, Context.MODE_PRIVATE).use { it.write(output) }
     }
 
     private fun file(context: Context) = File(context.applicationContext.filesDir, FILE_NAME)

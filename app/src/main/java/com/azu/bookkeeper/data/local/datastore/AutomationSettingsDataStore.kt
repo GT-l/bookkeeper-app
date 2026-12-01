@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.azu.bookkeeper.automation.capture.Sensitivity
 import com.azu.bookkeeper.core.Constants
 import com.azu.bookkeeper.core.QuickGestureCache
 import com.azu.bookkeeper.core.ShakeActions
@@ -53,6 +54,8 @@ class AutomationSettingsDataStore @Inject constructor(
         val SHAKE_SENSITIVITY = intPreferencesKey("shake_sensitivity")
         /** v1.3.22 问题二方案 D：解析调试日志，默认关。 */
         val PARSE_TRACE_ENABLED = booleanPreferencesKey("parse_trace_enabled")
+        /** D5：识别灵敏度，取值见 Sensitivity 的 ordinal（0 严格 / 1 均衡 / 2 宽松）。新增 key，不改旧 key 语义。 */
+        val RECOGNITION_SENSITIVITY = intPreferencesKey("recognition_sensitivity")
     }
 
     private val store: DataStore<Preferences> get() = context.automationDataStore
@@ -210,6 +213,16 @@ class AutomationSettingsDataStore @Inject constructor(
 
     suspend fun setParseTraceEnabled(value: Boolean) = store.edit {
         it[Keys.PARSE_TRACE_ENABLED] = value
+    }
+
+    // ---------- D5：识别灵敏度（新增 key，默认均衡） ----------
+
+    /** 默认均衡档；读取旧配置（尚无该 key）时回落到该值。 */
+    val recognitionSensitivity: Flow<Int> =
+        store.data.map { it[Keys.RECOGNITION_SENSITIVITY] ?: Sensitivity.BALANCED.ordinal }
+
+    suspend fun setRecognitionSensitivity(value: Int) = store.edit {
+        it[Keys.RECOGNITION_SENSITIVITY] = value
     }
 
     suspend fun setQuickGesture(value: Int) {

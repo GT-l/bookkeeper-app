@@ -33,12 +33,15 @@ object CrashLog {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             runCatching { persist(app, thread.name, throwable) }
-            Log.e(TAG, "未捕获异常 @${thread.name}", throwable)
+            if (CaptureLog.isEnabled()) Log.e(TAG, "未捕获异常 @${thread.name}", throwable)
             previous?.uncaughtException(thread, throwable)
         }
     }
 
     private fun persist(context: Context, threadName: String, throwable: Throwable) {
+        // E4：崩溃日志与识屏日志共用总开关。关闭时不落盘，也不输出 logcat 栈
+        // （栈可能含账单/隐私内容），只把异常交给系统原有处理器。
+        if (!CaptureLog.isEnabled()) return
         val writer = StringWriter()
         PrintWriter(writer).use { throwable.printStackTrace(it) }
         val text = buildString {

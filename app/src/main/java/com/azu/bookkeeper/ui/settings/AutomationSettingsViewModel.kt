@@ -68,6 +68,8 @@ class AutomationSettingsViewModel @Inject constructor(
         val recognitionPaused: Boolean = false,
         /** A3：全局快捷入口总览，状态全部来自真实设置/权限，不使用写死值。 */
         val quickEntries: List<QuickEntryOverview.Entry> = emptyList(),
+        /** D5：识屏灵敏度档位（0严格 1均衡 2宽松）。 */
+        val recognitionSensitivity: Int = 1,
         val message: String? = null
     )
 
@@ -111,6 +113,12 @@ class AutomationSettingsViewModel @Inject constructor(
         viewModelScope.launch {
             automation.floatingBallEnabled.collect { v ->
                 _uiState.update { it.copy(floatingBallEnabled = v) }
+            }
+        }
+        // D5：灵敏度从 DataStore 收集
+        viewModelScope.launch {
+            automation.recognitionSensitivity.collect { v ->
+                _uiState.update { it.copy(recognitionSensitivity = v.coerceIn(0, 2)) }
             }
         }
         refreshPermissions()
@@ -157,6 +165,13 @@ class AutomationSettingsViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /** D5：识屏灵敏度写入 DataStore，服务侧实时读取。 */
+    fun setRecognitionSensitivity(value: Int) {
+        val clamped = value.coerceIn(0, 2)
+        _uiState.update { it.copy(recognitionSensitivity = clamped) }
+        viewModelScope.launch { automation.setRecognitionSensitivity(clamped) }
     }
 
     /** A4：设置页内嵌识屏开关，写入与通知栏磁贴同一个 AutomationPause 状态源。 */

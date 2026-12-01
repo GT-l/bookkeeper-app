@@ -22,6 +22,8 @@ import com.azu.bookkeeper.automation.capture.BillDirection
 import com.azu.bookkeeper.automation.capture.PaymentScreen
 import com.azu.bookkeeper.automation.capture.PaymentScene
 import com.azu.bookkeeper.automation.capture.PaymentScreenRecognizer
+import com.azu.bookkeeper.automation.capture.PaymentSceneArbiter
+import com.azu.bookkeeper.automation.capture.PaymentEvidence
 import com.azu.bookkeeper.automation.capture.PaymentSceneSilencer
 import com.azu.bookkeeper.automation.capture.FingerprintGesturePolicy
 import com.azu.bookkeeper.automation.capture.ForegroundShadeGuard
@@ -180,6 +182,15 @@ class PaymentAccessibilityService : AccessibilityService() {
             )
             return false
         }
+        // v1.3.35 D2：先用这一帧推进状态机（IDLE 只读文本不识别），
+        // 状态为 ARMED / CAPTURING 时才进入识别链；未武装不触发截图 OCR / 提交。
+        advanceArbiter(rawPkg, snapshot, now)
+        if (!arbiterAllowsRecognition()) {
+            if (noEvidenceFrames % 20 == 0) {
+                logScreenThrottled("D2 未武装跳过识别 pkg=$rawPkg state=${arbiterState.name}")
+            }
+            return snapshot.isNotBlank()
+        }
         // 空快照照样进共用入口，由 UNKNOWN 分支触发截图 OCR 兜底
         processScreenText(
             PaymentScreenRecognizer.normalizePackage(rawPkg),
@@ -199,6 +210,14 @@ class PaymentAccessibilityService : AccessibilityService() {
     /** v1.3.31：轮询自适应状态（由后台任务更新，主线程只读取决定下一次间隔）。 */
     @Volatile private var pollMisses = 0
     @Volatile private var lastPollInPayment = false
+
+    // v1.3.35 D2：识屏状态机。状态与记忆由服务持有，判定逻辑全在纯函数 PaymentSceneArbiter。
+    @Volatile private var arbiterState = PaymentSceneArbiter.SceneState.IDLE
+    @Volatile private var arbiterMemory = PaymentSceneArbiter.SceneMemory.EMPTY
+    @Volatile private var arbiterSessionId = ""
+    @Volatile private var noEvidenceFrames = 0
+    /** 灵敏度档位（D5），从 DataStore 实时读，默认均衡。 */
+    @Volatile private var arbiterSensitivity = PaymentSceneArbiter.Sensitivity.BALANCED
 
     private val gestureEntryPoint by lazy {
         EntryPointAccessors.fromApplication(
@@ -361,6 +380,9 @@ class PaymentAccessibilityService : AccessibilityService() {
             runCatching {
                 withContext(dispatcher) {
                     val text = readScreenText(parser, sourceNode)
+                    // v1.3.35 D2：事件链路也必须过状态机，IDLE 下即使收到内容变化事件也不识别
+                    advanceArbiter(packageName, text, System.currentTimeMillis())
+                    if (!arbiterAllowsRecognition()) return@withContext
                     processScreenText(packageName, className, text)
                 }
             }.onFailure { t ->
@@ -369,6 +391,49 @@ class PaymentAccessibilityService : AccessibilityService() {
             runCatching { sourceNode?.recycle() }
         }
     }
+
+    /**
+     * v1.3.35 D2：用一帧读屏文本推进状态机，返回推进后的状态。
+     * 凭据判定复用 [PaymentEvidence]，不修改冻结对象；状态转移全在纯函数里。
+     */
+    private fun advanceArbiter(packageName: String, text: String, nowMs: Long) {
+        runCatching {
+            val pkg = PaymentScreenRecognizer.normalizePackage(packageName)
+            if (arbiterSessionId.isBlank()) {
+                arbiterSessionId = java.util.UUID.randomUUID().toString()
+            }
+            val hasEvidence = PaymentEvidence.hasEvidence(text)
+            val event = if (hasEvidence) {
+                PaymentSceneArbiter.Event.FRAME(pkg, true, nowMs, arbiterSessionId)
+            } else {
+                noEvidenceFrames += 1
+                PaymentSceneArbiter.Event.NO_EVIDENCE_FRAMES(noEvidenceFrames)
+            }
+            val transition = PaymentSceneArbiter.reduce(
+                arbiterState, arbiterMemory, event, nowMs, arbiterSensitivity
+            )
+            arbiterState = transition.state
+            arbiterMemory = transition.memory
+            if (hasEvidence) {
+                noEvidenceFrames = 0
+                val frame = PaymentSceneArbiter.Frame(pkg, true, nowMs, arbiterSessionId)
+                arbiterMemory = arbiterMemory.copy(
+                    evidence = PaymentSceneArbiter.EvidenceCounter.onFrame(
+                        arbiterMemory.evidence, frame
+                    )
+                )
+            }
+            com.azu.bookkeeper.core.CaptureLog.forceInfo(
+                applicationContext, "SCENE",
+                "arbiter pkg=$pkg evidence=$hasEvidence state=${transition.state.name}"
+            )
+        }
+    }
+
+    /** D2：IDLE 不进识别链；ARMED 只做轻量判定，CAPTURING 才允许 OCR / 全速提交。 */
+    private fun arbiterAllowsRecognition(): Boolean =
+        arbiterState == PaymentSceneArbiter.SceneState.CAPTURING ||
+            arbiterState == PaymentSceneArbiter.SceneState.ARMED
 
     /**
      * v1.3.25：识别与提交逻辑抽成独立入口。
@@ -619,6 +684,18 @@ class PaymentAccessibilityService : AccessibilityService() {
         lastSuccessAt = now
         settledPackages[packageName] =
             com.azu.bookkeeper.automation.dedup.SettledQuiet.Mark(now, money, timeKey)
+        // v1.3.35 D2：提交成功后进入 10s 冷却，禁止旧证据再次触发识别
+        runCatching {
+            val transition = PaymentSceneArbiter.reduce(
+                arbiterState, arbiterMemory, PaymentSceneArbiter.Event.SUBMITTED,
+                now, arbiterSensitivity
+            )
+            arbiterState = transition.state
+            arbiterMemory = transition.memory
+            com.azu.bookkeeper.core.CaptureLog.forceInfo(
+                applicationContext, "SCENE", "arbiter 提交后 →${transition.state.name}"
+            )
+        }
         val dispatcher = runCatching { deps.ioDispatcher() }.getOrNull() ?: return
         com.azu.bookkeeper.core.CaptureLog.forceInfo(
             applicationContext, "SCREEN",

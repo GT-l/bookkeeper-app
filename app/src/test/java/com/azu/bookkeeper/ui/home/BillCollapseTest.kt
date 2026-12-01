@@ -71,9 +71,11 @@ class BillCollapseTest {
 
     @Test
     fun `展开后恢复原始数据`() {
-        val groups = listOf(group(day1), group(day2))
+        // 用跨月的两个日组：折叠 12 月只隐藏该月，1 月仍可见
+        val groups = listOf(group(day1), group(janDay))
         val collapsed = BillCollapse.visibleGroups(groups, setOf(BillCollapse.monthKey(day1)), emptySet())
         assertEquals(1, collapsed.size)
+        assertEquals(janDay, collapsed.first().dayStart)
         val expanded = BillCollapse.visibleGroups(groups, emptySet(), emptySet())
         assertEquals(groups, expanded)
     }

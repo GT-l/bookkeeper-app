@@ -72,6 +72,10 @@ class BootReceiver : BroadcastReceiver() {
                 if (!AutoCaptureForegroundService.start(appContext)) {
                     AutoCaptureForegroundService.handleStartFailure(appContext, automationSettings)
                 }
+                // v1.3.40：开机后前台服务刚起，守护检查还在等 15s 周期；
+                // Android 13+ 实测会在开机重置第三方无障碍授权，这里立刻跑一次 checkNow，
+                // 避免用户开机后一直到下次打开 App 才发现识屏坏了。
+                runCatching { A11yWatchdogService.checkNow(appContext) }
             } catch (t: Throwable) {
                 Timber.w(t, "boot restore automation failed")
             } finally {

@@ -12,8 +12,9 @@ enum class PaymentScreen {
 enum class BillDirection { EXPENSE, INCOME, NEUTRAL }
 
 /**
- * 支付场景（v1.3.6）。市面主链路最终都收敛到微信 / 支付宝 / 抖音 / 银行 App，
- * 这里按「谁 + 什么动作 + 钱进还是出」分类，供日志、方向判定与后续规则细化使用。
+ * 支付场景。v1.3.40 起覆盖消费 App（美团/饿了么/滴滴/高德/携程/肯德基）的订单详情页识别。
+ * 消费 App **自己不做支付**——下单后调起微信/支付宝/云闪付扣款，再回到消费 App 的订单详情页。
+ * 场景命名一律 `XXX_ORDER` / `XXX_RIDE`，供备注前缀、去重窗口、跨源融合使用。
  */
 enum class PaymentScene {
     WECHAT_TRANSFER_OUT, WECHAT_TRANSFER_IN,
@@ -25,6 +26,10 @@ enum class PaymentScene {
     UNIONPAY_PAY, DOUYIN_ORDER, BANK_TRANSFER,
     /** v1.3.8：提现 / 充值 / 零钱通·余额宝划转——钱只在自有账户之间搬家，不计收支。 */
     INTERNAL_TRANSFER,
+    // —— v1.3.40：消费 App 订单详情页场景（全部走支出链路，收入一律 UNKNOWN） ——
+    MEITUAN_ORDER, ELEME_ORDER,
+    DIDI_RIDE, GAODE_RIDE,
+    CTRIP_ORDER, KFC_ORDER,
     UNKNOWN
 }
 
@@ -516,6 +521,19 @@ object PaymentScreenRecognizer {
                 sceneFor(pkg, BillDirection.NEUTRAL, compact), BillDirection.NEUTRAL
             )
         }
+
+        // v1.3.40：消费 App（美团/饿了么/滴滴/高德/携程/肯德基）订单详情页 fallback。
+        // 必须排在**所有消费 App 分支**（微信/支付宝/抖音/银行）之后：
+        // 这些 App 的"支付成功"页会被第 5 步 COMMON_SUCCESS 先命中，不会走到这里；
+        // 走到这里的是消费 App **自己的订单详情页**，COMMON_SUCCESS 里不一定有它们的
+        // 状态词（如「已完成」不在 COMMON_SUCCESS 里，只在 WECHAT_SUCCESS 里）。
+        //
+        // 天然排除付款确认页：ConsAppOrderRecognizer 要求订单号 + 金额 + 状态词三条件，
+        // 「提交订单」按钮页此时还没生成订单号，硬闸自动挡住。
+        if (pkg in ConsAppOrderRecognizer.CONS_APP_PACKAGES) {
+            ConsAppOrderRecognizer.recognize(pkg, t)?.let { return it }
+        }
+
         return Recognition(PaymentScreen.UNKNOWN, "none", 0f)
     }
 
@@ -591,6 +609,21 @@ object PaymentScreenRecognizer {
         else -> PaymentScene.INTERNAL_TRANSFER
     }
 
+    /**
+     * v1.3.40：消费 App（美团/饿了么/滴滴/高德/携程/肯德基）包名 → 场景。
+     * 这些 App 自己不做支付，订单详情页走统一识别器 ConsAppOrderRecognizer，
+     * 这里只负责把包名路由到正确的枚举值，供备注前缀和跨源去重使用。
+     */
+    private fun consScene(pkg: String): PaymentScene = when (pkg) {
+        "com.sankuai.meituan", "com.sankuai.meituan.takeoutnew" -> PaymentScene.MEITUAN_ORDER
+        "me.ele" -> PaymentScene.ELEME_ORDER
+        "com.sdu.didi.psnger" -> PaymentScene.DIDI_RIDE
+        "com.autonavi.minimap" -> PaymentScene.GAODE_RIDE
+        "ctrip.android.view" -> PaymentScene.CTRIP_ORDER
+        "com.yek.android.kfc.activitys" -> PaymentScene.KFC_ORDER
+        else -> PaymentScene.UNKNOWN
+    }
+
     private fun sceneFor(pkg: String, direction: BillDirection, compact: String): PaymentScene = when {
         pkg == WECHAT && RED_PACKET_CONTEXT.any { compact.contains(it) } ->
             if (direction == BillDirection.INCOME) PaymentScene.WECHAT_RED_PACKET_IN
@@ -605,6 +638,10 @@ object PaymentScreenRecognizer {
         pkg == UNIONPAY -> PaymentScene.UNIONPAY_PAY
         pkg == DOUYIN -> PaymentScene.DOUYIN_ORDER
         pkg.isBlank() -> PaymentScene.UNKNOWN
+        pkg == "com.sankuai.meituan" || pkg == "com.sankuai.meituan.takeoutnew" ||
+            pkg == "me.ele" || pkg == "com.sdu.didi.psnger" ||
+            pkg == "com.autonavi.minimap" || pkg == "ctrip.android.view" ||
+            pkg == "com.yek.android.kfc.activitys" -> consScene(pkg)
         else -> PaymentScene.BANK_TRANSFER
     }
 
@@ -651,6 +688,13 @@ object PaymentScreenRecognizer {
         PaymentScene.ALIPAY_TRANSFER_IN -> "支付宝收款"
         PaymentScene.ALIPAY_RED_PACKET_OUT -> "支付宝红包"
         PaymentScene.ALIPAY_RED_PACKET_IN -> "支付宝红包"
+        // v1.3.40：消费 App 场景的备注前缀
+        PaymentScene.MEITUAN_ORDER -> "美团订单"
+        PaymentScene.ELEME_ORDER -> "饿了么订单"
+        PaymentScene.DIDI_RIDE -> "滴滴出行"
+        PaymentScene.GAODE_RIDE -> "高德出行"
+        PaymentScene.CTRIP_ORDER -> "携程订单"
+        PaymentScene.KFC_ORDER -> "肯德基"
         else -> ""
     }
 

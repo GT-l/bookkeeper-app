@@ -34,8 +34,18 @@ object Constants {
     /** 短信源容差去重窗口（秒），DataStore 可配 0~600；仅短信源启用。 */
     const val SMS_DEDUP_TOLERANCE_SEC = 180L
 
-    /** 支付类应用包名白名单，T5 的读屏 / 通知捕获共用。 */
+    /**
+     * 支付类 + 消费类应用包名白名单，T5 的读屏 / 通知捕获共用。
+     *
+     * v1.3.40：新增消费 App（美团、饿了么、滴滴、高德、携程、肯德基）。
+     * 这些 App **自己不做支付**——下单后调起微信/支付宝/云闪付扣款，再回到消费 App 的
+     * 「订单详情页」展示金额、订单号、商户、支付状态一整套信息。识别链路与支付 App 不同：
+     * - 入口不是「支付确认页」而是「订单详情页」，识别锚点是订单号 + 金额 + 已完成状态
+     * - 去重依赖 AmountTimeDedup（金额+秒级时间）与支付 App 成功页自动对齐，避免两边都记
+     * 详见 PaymentScreenRecognizer / ConsAppOrderRecognizer / AmountTimeDedup 注释。
+     */
     val PAYMENT_PACKAGES = listOf(
+        // —— 支付 App ——
         "com.tencent.mm",
         "com.eg.android.AlipayGphone",
         // v1.3.8：云闪付——市面记账 App 的三大主力场景之一，之前完全不在白名单
@@ -45,7 +55,15 @@ object Constants {
         "com.ccb",
         "com.android.bankccc",
         // 抖音免密支付（T6：packageName + 种子规则，不新增 captureType 枚举）
-        "com.ss.android.ugc.aweme"
+        "com.ss.android.ugc.aweme",
+        // —— v1.3.40：消费 App（订单详情页识别链路） ——
+        "com.sankuai.meituan",          // 美团主 App
+        "com.sankuai.meituan.takeoutnew", // 美团外卖（独立 App）
+        "me.ele",                        // 饿了么
+        "com.sdu.didi.psnger",           // 滴滴出行（乘客端）
+        "com.autonavi.minimap",          // 高德地图（内含高德打车）
+        "ctrip.android.view",            // 携程
+        "com.yek.android.kfc.activitys"  // 肯德基
     )
 
     /**

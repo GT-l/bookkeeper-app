@@ -189,6 +189,14 @@ class PaymentAccessibilityService : AccessibilityService() {
             if (noEvidenceFrames % 20 == 0) {
                 logScreenThrottled("D2 未武装跳过识别 pkg=$rawPkg state=${arbiterState.name}")
             }
+            // v1.3.38：IDLE 只挡「直接识别」，不再顺带挡死截图 OCR 兜底。
+            // 自绘 / WebView 的微信转账·收款页、抖音订单页节点里没有文字，永远算不出
+            // 凭据、永远停在 IDLE，而截图 OCR 是它们唯一的识别路径（见 mustFallbackToOcrInIdle）。
+            if (mustFallbackToOcrInIdle(snapshot, cls)) {
+                scheduleScreenshotFallback(
+                    parser, PaymentScreenRecognizer.normalizePackage(rawPkg), cls
+                )
+            }
             return snapshot.isNotBlank()
         }
         // 空快照照样进共用入口，由 UNKNOWN 分支触发截图 OCR 兜底
@@ -382,7 +390,13 @@ class PaymentAccessibilityService : AccessibilityService() {
                     val text = readScreenText(parser, sourceNode)
                     // v1.3.35 D2：事件链路也必须过状态机，IDLE 下即使收到内容变化事件也不识别
                     advanceArbiter(packageName, text, System.currentTimeMillis())
-                    if (!arbiterAllowsRecognition()) return@withContext
+                    if (!arbiterAllowsRecognition()) {
+                        // v1.3.38：IDLE 不再顺带挡死截图 OCR 兜底，见 mustFallbackToOcrInIdle 注释。
+                        if (mustFallbackToOcrInIdle(text, className)) {
+                            scheduleScreenshotFallback(parser, packageName, className)
+                        }
+                        return@withContext
+                    }
                     processScreenText(packageName, className, text)
                 }
             }.onFailure { t ->
@@ -434,6 +448,31 @@ class PaymentAccessibilityService : AccessibilityService() {
     private fun arbiterAllowsRecognition(): Boolean =
         arbiterState == PaymentSceneArbiter.SceneState.CAPTURING ||
             arbiterState == PaymentSceneArbiter.SceneState.ARMED
+
+    /**
+     * v1.3.38：状态机停在 IDLE 时，是否仍要把这一屏交给截图 OCR 兜底。
+     *
+     * 为什么必须留这条路：v1.3.35 D2 把「未武装不识别」提到了识别链最前面，本意是
+     * 别让广告页 / 游戏弹窗的文案变成脏账。但自绘 / WebView 的支付页（微信转账·收款
+     * 结果页、抖音订单页）在无障碍节点树里**读不到任何文字**，于是
+     * [PaymentEvidence.hasEvidence] 永远为 false → 状态机永远停在 IDLE →
+     * 截图 OCR（唯一能救这类页面的兜底）被一起挡死。表现就是用户反馈的
+     * 「本来能识别的转账 / 收款界面又不识别了」「抖音订单界面也不识别了」。
+     * 给凭据词表加词救不了：节点是空的，加什么词都匹配不上。
+     *
+     * 代价可控：调用方已经确认前台是支付白名单包名（微信 / 抖音 / 支付宝 / 银联 / 银行），
+     * 且 [scheduleScreenshotFallback] 内部本来就有 15s 节流、同屏指纹去重、下载期让路，
+     * 以及静默页 / 通知栏 / 微信非交易页三道门禁。所以最坏情况只是「为一张没识别过的
+     * 支付应用画面每 15 秒多截一次图」，不会把非支付页面变成账单候选。
+     */
+    private fun mustFallbackToOcrInIdle(text: String, className: String): Boolean {
+        // ① 节点完全读不到 / 只有零星几个字：典型自绘支付页，除了 OCR 没有别的办法。
+        if (text.isBlank() || ScreenTextCollector.isSparse(text)) return true
+        // ② 文案像交易页（支付 / 转账 / 收款 / 订单…）却没命中凭据：证据画在自绘层里。
+        if (PAGE_HINTS.any { text.contains(it) }) return true
+        // ③ 类名像结果页：与节点链路 UNKNOWN 分支的截图条件同口径。
+        return className.isNotBlank() && PaymentScreenRecognizer.looksLikeResultClass(className)
+    }
 
     /**
      * v1.3.25：识别与提交逻辑抽成独立入口。

@@ -103,9 +103,9 @@ class StatisticsViewModel @Inject constructor(
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
 
     /**
-     * 统计页会被底部 tab 的 saveState/restoreState 复用实例，init 里的 load() 不会重跑。
-     * 所以改为持续监听默认账本：账本一变（含恢复后的首次收集）就重算，
-     * 这样从首页换账本再切回统计，不会看到上一本账的数字。
+     * v1.3.38 起底栏不再 saveState/restoreState，统计页每次进入都会重建实例、init 会重跑；
+     * 但仍持续监听默认账本：账本一变（含首次收集）就重算，
+     * 这样在统计页内换账本时数字会立刻跟着换，不会看到上一本账的数字。
      */
     private var loadJob: Job? = null
 

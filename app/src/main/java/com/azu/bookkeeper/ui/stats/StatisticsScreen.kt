@@ -68,8 +68,8 @@ fun StatisticsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val drill = state.drill
 
-    // 底部 tab 的 saveState/restoreState 会复用 ViewModel，init 不会重跑。
-    // 每次进入统计页主动刷新，保证换账本 / 新增账单后回到这里看到的是新数据。
+    // v1.3.38 起底栏不再保存 / 还原状态，进入统计页即重建实例；这里再主动刷一次，
+    // 保证换账本 / 新增账单后回到这里看到的是新数据。
     LaunchedEffect(Unit) { viewModel.refresh() }
 
     // 截图成功 / 加载失败的提示自动消失，别一直压在页面上

@@ -2,17 +2,21 @@
 
 **纯本地记账应用。** 手动记 / 自动识屏 / 一键补记三条路都能进账，数据用 SQLCipher 加密后只存在这台手机上；只有你在关于页主动点「检查更新」时才会联网读取 GitHub Releases。
 
-当前版本 **v1.3.37**（versionCode 44，Debug APK，Android 8.0+）
+当前版本 **v1.3.38**（versionCode 45，Debug APK，Android 8.0+）
 
 ---
 
-## 这一版（v1.3.37）改了什么
+## 这一版（v1.3.38）改了什么
 
-- **首页金额回归当月**：概览卡的收入 / 支出改用「自然月口径」小计（`sumInMonth`：按 `startOfMonth`~`endOfMonth` 过滤，排除跨月、`amountFen <= 0` 与调整单）。此前取自分页可见账单，跨月混入导致停留在上月。
-- **底栏可随时回首页**：底部 Tab 跳转改用 `popUpTo(navController.graph.findStartDestination().id){ saveState = true }`，从首页进入统计等页后，点「首页」即可回到起始目的地，不再只能靠系统返回键。
-- **「我的」/「设置」去重**：设置页移除与「我的」页重复的「存储排查 / 备份与恢复 / 关于与更新」入口，职责单一。
-- **微信转账 / 收款可识别**：识屏状态机用 `PaymentEvidence.hasEvidence` 判定是否成帧，而旧证据表没有任何微信转账 / 收款完成态词 → 状态机永不武装、整页不识别。补入「转账成功 / 已转账 / 已存入零钱 / 已存入对方零钱 / 对方已收款 / 已收钱 / 已收款 / 收款成功 / 收款到账 / 红包已领取 …」等完成态词，并同步补进 `SUCCESS_WORDS`。
+- **自绘支付页兜底走截图 OCR**：微信转账 / 收款结果页、抖音订单页是自绘 / WebView 页面，无障碍节点树里读不到任何文字，`PaymentEvidence.hasEvidence` 永远为 false → 识屏状态机永远停在 IDLE → 截图 OCR（这类页面唯一的识别路径）被一并挡死。v1.3.37 只往凭据词表加词，对「节点本来就是空的」页面无效。本版新增 `mustFallbackToOcrInIdle`：只要前台是支付白名单包名，且命中「节点全空 / 只有零星字」「文案像交易页（支付 / 转账 / 收款 / 订单…）却没命中凭据」「类名像结果页」之一，IDLE 下仍触发截图 OCR 兜底；代价由既有的 15s 退避、同屏指纹去重、静默页 / 通知栏 / 微信非交易页三道门禁控制，未动任何冻结判定。
+- **底栏跳转彻底修复**：底部 Tab 此前沿用官方示例的 `popUpTo(findStartDestination().id){ saveState = true } + launchSingleTop + restoreState = true`。当「要去的目标」与「popUpTo 的目标」是同一个目的地（首页）时，Navigation 会把刚弹掉的统计页状态记在首页名下，紧接着的 `restoreState` 又把它原样还原 → 画面不动，表现为「点首页没反应」。本版改为 `saveState = false` 且不 `restoreState`：先弹掉首页之上的所有页面，再直达目标 tab。
+
+### 上一版（v1.3.37）已有
+
 - **抖音订单页继续可识别**：严格单号闸门 `StrictOrderId` 要求「标签 + 长数字」在同一行，但抖音常把「订单编号 / 交易单号」与数字串分成两行。新增纯函数 `OrderIdLineJoiner`（把单号标签行与相邻长数字串拼成一行），由 `ScreenTextCollector.refineDouyinOrder` 先归一化再交严格闸门，不改冻结词表与主判定。
+- **微信转账 / 收款凭据已补**：识屏状态机用 `PaymentEvidence.hasEvidence` 判定是否成帧，旧证据表补入「转账成功 / 已转账 / 已存入零钱 / 已存入对方零钱 / 对方已收款 / 已收钱 / 已收款 / 收款成功 / 收款到账 / 红包已领取 …」等完成态词，并同步补进 `SUCCESS_WORDS`。（注：对节点为空的纯自绘页，仅靠词表仍无效，v1.3.38 才用 OCR 兜底补上。）
+- **首页金额回归当月**：概览卡的收入 / 支出改用「自然月口径」小计（`sumInMonth`：按 `startOfMonth`~`endOfMonth` 过滤，排除跨月、`amountFen <= 0` 与调整单）。
+- **「我的」/「设置」去重**：设置页移除与「我的」页重复的「存储排查 / 备份与恢复 / 关于与更新」入口，职责单一。
 
 ### 上一版（v1.3.36）已有
 
@@ -89,7 +93,7 @@ Kotlin + Jetpack Compose（Material3 / Navigation）、MVVM + UseCase + Reposito
 
 构建环境：JDK 17、Android SDK Platform 35、Gradle 8.9。
 
-测试记录见 [`docs/testing/`](docs/testing/)（按版本目录）；静态一致性测试可执行 `python3 scripts/verify_v1_3_37.py`。ADB 一键解除受限设置 / 自动恢复见 [`scripts/android_unlock_accessibility.sh`](scripts/android_unlock_accessibility.sh)（`unlock` / `grant` / `restore`）。
+测试记录见 [`docs/testing/`](docs/testing/)（按版本目录）；静态一致性测试可执行 `python3 scripts/verify_v1_3_38.py`。ADB 一键解除受限设置 / 自动恢复见 [`scripts/android_unlock_accessibility.sh`](scripts/android_unlock_accessibility.sh)（`unlock` / `grant` / `restore`）。
 
 ```bash
 ./gradlew assembleDebug        # 构建

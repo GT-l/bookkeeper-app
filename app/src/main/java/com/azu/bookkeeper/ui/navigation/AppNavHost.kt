@@ -188,15 +188,25 @@ fun AppNavHost(
             if (showBottomBar) {
                 CuteBottomBar(currentRoute = currentRoute) { route ->
                     navController.navigate(route) {
-                        // 先弹回「图起始目的地」（首页）再进目标 tab。
-                        // 旧写法 popUpTo("home") 只弹到首页之上、且首页本身留在栈顶：
-                        // 从首页概览卡跳到统计页后，栈是 [home, statistics]，此时点底栏「首页」
-                        // 的目标 home 已在栈顶 + launchSingleTop，navigate 变成空操作 —— 用户点
-                        // 底栏「首页」没反应，只能按系统返回键。用 findStartDestination().id 弹栈，
-                        // 保证底栏任何 tab 之间都能直达，返回键也不再逐个回退。
-                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                        // v1.3.38：这里**必须** saveState = false 且不 restoreState。
+                        //
+                        // 旧写法（v1.3.37 及之前）是官方示例那套
+                        //   popUpTo(findStartDestination().id) { saveState = true }
+                        //   + launchSingleTop = true + restoreState = true
+                        // 它有一条致命副作用：当「popUpTo 的目标」与「要去的目标」是同一个
+                        // 目的地（首页），且 inclusive = false 时，Navigation 会把**被弹掉的
+                        // 那一摞页面**记在 popUpTo 目标名下
+                        // （NavController.executePopOperations 的 !inclusive 分支：
+                        //   backStackMap[foundDestination.id] = savedState.firstOrNull()?.id）。
+                        // 于是紧接着的 restoreState 又把刚弹掉的页面原样还原回来。
+                        //
+                        // 复现：首页点概览卡 → 统计页（栈 [home, statistics]）→ 点底栏「首页」：
+                        // 先弹掉 statistics（其状态被记到 home 名下）→ restoreStateInternal(home)
+                        // 立刻把 statistics 还原 → 画面不动，看起来就是「点首页没反应」，
+                        // 而且每点一次都还原一次，只能按系统返回键。改成不保存/不还原状态即可根治：
+                        // 弹掉首页之上的所有页面 → 直接进目标 tab（launchSingleTop 保证同 tab 不叠加）。
+                        popUpTo(navController.graph.findStartDestination().id) { saveState = false }
                         launchSingleTop = true
-                        restoreState = true
                     }
                 }
             }

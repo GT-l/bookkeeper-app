@@ -81,9 +81,9 @@ jobs:
           fi
           chmod +x gradlew
 
-      - name: Static consistency tests (v1.3.37)
+      - name: Static consistency tests (v1.3.38)
         shell: bash
-        run: python3 scripts/verify_v1_3_37.py
+        run: python3 scripts/verify_v1_3_38.py
 
       - name: Build debug APK
         shell: bash
@@ -147,58 +147,67 @@ jobs:
         if: success()
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.3.37-debug
-          name: 少花点儿 v1.3.37 (Debug APK)
+          tag_name: v1.3.38-debug
+          name: 少花点儿 v1.3.38 (Debug APK)
           body: |
-            # 少花点儿 v1.3.37
+            # 少花点儿 v1.3.38
 
             下载 `bookkeeper-debug.apk`（Android 8.0+）覆盖安装即可，账单不丢。
 
-            ## 本版：识屏识别回归 + 五处体验修复
+            ## 本版：自绘支付页 OCR 兜底 + 底栏跳转彻底修复
 
-            ### 微信转账 / 收款页面恢复识别
-            微信自绘 / WebView 的转账·收款结果页常常只写「转账成功 / 已收钱 / 已存入零钱」
-            + 金额，既没有「账单详情」也没有「交易单号」。识屏状态机 `PaymentSceneArbiter`
-            的支付凭据表（`PaymentEvidence`）一条都不命中，状态机永远停在 IDLE，整页不识别。
-            本版把这类完成态词补进只读凭据表，状态机可正常武装并进入识别 / 提交链路；
-            未改任何冻结词表。
+            ### 微信转账 / 收款、抖音订单页恢复识别（这次挖到真因）
+            这类页面是自绘 / WebView，无障碍节点树里**读不到任何文字**，`PaymentEvidence.hasEvidence`
+            永远为 false → 识屏状态机 `PaymentSceneArbiter` 永远停在 IDLE → 截图 OCR（这类页
+            唯一的识别路径）被一并挡死。v1.3.37 只往凭据词表加词，对「节点本来就是空的」页面
+            没有任何作用。本版新增 `mustFallbackToOcrInIdle`：前台是支付白名单包名时，只要命中
+            「节点全空 / 只有零星字」「文案像交易页（支付 / 转账 / 收款 / 订单…）却没命中凭据」
+            「类名像结果页」之一，IDLE 下也触发截图 OCR 兜底。代价由既有的 15s 退避
+            （OcrFailureBackoff）、同屏指纹去重（ScreenDigestGuard）、静默页 / 通知栏 / 微信非
+            交易页三道门禁控制，未动任何冻结判定。
 
-            ### 抖音订单页面恢复识别
-            OCR / 无障碍节点常把「订单编号 / 交易单号」标签与单号值拆成相邻两行，
-            而严格单号闸门 `StrictOrderId.hasOrderId` 按**行**判定会判 false，导致订单页
-            被拦下不提交。新增纯函数 `OrderIdLineJoiner`，把标签行与相邻长数字串行归一化到
-            同一行后再交给严格闸门；日期 / 手机号不会因「6 位连续数字」被误拼。
+            ### 底栏「首页」点不动的真因
+            底栏此前沿用官方示例写法 `popUpTo(findStartDestination().id){ saveState = true }
+            + launchSingleTop + restoreState = true`。当「要去的目标」与「popUpTo 的目标」是同一个
+            目的地（首页）时，Navigation 在 `executePopOperations` 的 `!inclusive` 分支把刚弹掉的
+            统计页状态记在首页名下（`backStackMap[foundDestination.id] = savedState.firstOrNull()?.id`），
+            紧接着的 `restoreState` 又把它原样还原 → 画面不动，看起来就是「点首页没反应」。
+            本版改为 `saveState = false` 且不 `restoreState`，彻底根治。
 
-            ### 概览卡跳转后底栏「首页」可用
-            从首页概览卡跳到统计页后，底栏可见但点「首页」没反应，只能用系统返回键。
-            底栏导航改用 `findStartDestination` 弹出到图起始目的地，任意 tab 之间均可直达。
+            ### 同类方案对照（为什么这样改）
+            同类自动记账 App 对「无障碍读不到文字」的页面普遍走「节点优先、截图 OCR 兜底」：
 
-            ### 首页「本月支出」严格按自然月
-            概览卡此前用「当前可见账单合计」，列表分页会把上个月金额也滚进可见范围，
-            本月支出残留上月数字。改用自然月口径（排除调整与转账），与「我的」/统计页一致。
+            - 蜜蜂记账因为「部分应用用图片渲染界面，无障碍服务读不到」而整条改走截图识别；
+            - 开源 afu-ledger 直接用 Canvas 自绘页面复现该场景，规则是「节点被判为丰富时先采信，
+              未命中且 OCR 可用时再兜底一次」；
+            - 另一款开源实现的做法是：无障碍服务声明 canTakeScreenshot，节点树读不到文字时
+              （即真实微信场景）对目标窗口补一张截图，并按「必须像支付页（金额 + 支付措辞）」
+              收紧语义；AutoAccounting 则提供独立的「屏幕识别（OCR 模式）」按规则适配任意 App。
 
-            ### 「我的」与「设置」去重
-            设置页移除与「我的」重复的「存储排查 / 备份与恢复 / 关于与更新介绍」入口，
-            功能与数据入口统一收在「我的」。
+            本版把这条兜底收紧到「前台是支付白名单包名 + 命中节点空 / 交易文案 / 结果页类名」，
+            与业界一致，且不放松任何既有门禁。
 
             ## 中文 CHANGELOG
 
-            P0：微信转账 / 收款识别、抖音订单识别、首页本月口径、底栏跳转、设置去重。
-            上述改动已与上一版实现逐条对照，确认只扩词表 / 只加归一化，未动冻结判定。
-            历史口径回顾：v1.3.36 A～F 六组改造（含 D 组识屏状态机与双证据门禁、单证据转人工
-            校对）、v1.3.35「时间相同金额相同在库里也应该做判定」的金额 + 交易时间判重、
-            v1.3.34 四项安全加固、v1.3.33「微信聊天列表不再因为「支付 / 银行」字眼」自动记一笔，
-            以及 v1.3.31 的卡顿 / 缓存修复，本版全部继承。
+            P0：自绘支付页（微信转账 / 收款、抖音订单）OCR 兜底识别；底栏任意页回首页。
+            改动已与上一版实现逐条对照，确认只加了一条 IDLE 兜底入口并把底栏 NavOptions 的
+            saveState/restoreState 关掉，未动冻结判定与金额口径。
+            历史口径回顾：v1.3.37 微信转账 / 收款词表补齐与 OrderIdLineJoiner 单号分行归一化、
+            首页本月口径、设置去重；v1.3.36 A～F 六组改造（含 D 组识屏状态机与双证据门禁、
+            单证据转人工校对）；v1.3.35「时间相同金额相同在库里也应该做判定」的金额 + 交易时间
+            判重；v1.3.34 四项安全加固；v1.3.33「微信聊天列表不再因为「支付 / 银行」字眼」自动
+            记一笔；v1.3.31 的卡顿 / 缓存修复与下拉通知栏隔离，本版全部继承。
 
             ## 安全边界
             冻结词表 `PaymentScreenRecognizer` 与 ForegroundShadeGuard / WechatNonPaymentPageGuard /
             PaymentSceneSilencer / StrictOrderId / OcrPageMask / OcrFailureBackoff /
-            MoneyKey / AmountTimeDedup 的 SHA 未变；新增判定全为独立纯函数并配 JVM 单测；
+            MoneyKey / AmountTimeDedup 的 SHA 未变；本版新增的 `mustFallbackToOcrInIdle` 只是
+            「IDLE 时是否补一张截图」的开关，识别判定仍全部走既有的 OCR 门禁链；
             宁可漏记不可错记、宁可待确认不可猜测、宁可少识别不可频繁打扰。
 
             ## 验证
-            静态检查覆盖版本号、冻结 SHA、六组接入点与 README；新增 JVM 单测覆盖状态机、
-            双证据门禁、通知武装、会话管理、弹窗节流、帧一致性、脱敏与折叠。
+            静态检查覆盖版本号、冻结 SHA、IDLE OCR 兜底接入点、底栏 NavOptions 与 README；
+            单元测试覆盖状态机、双证据门禁、通知武装、会话管理、弹窗节流、帧一致性、脱敏与折叠。
             本地无 Java 运行时，`testDebugUnitTest` / `assembleDebug` 以 CI 为准。
 
             ## 隐私

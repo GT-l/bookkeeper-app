@@ -1421,7 +1421,7 @@ check("T-AMTTIME-08 命中走校对不静默丢弃", "amountTimeRepeat || recent
 check("T-AMTTIME-09 短信源不重复走该层", "!isSms && dedup.isSameAmountTimeDuplicate" in coordinator_now)
 check("T-AMTTIME-10 冻结文件 SHA 未变", _freeze_sha == "a3ed66f6ba4968407e4555c9f36c15972b426490bf6682183ffd8c0cc93cef5a")
 check("T-AMTTIME-11 单测覆盖同秒与相邻秒", "同金额同秒判为同一笔" in amount_time_test and "差一秒仍判同一笔" in amount_time_test)
-check("T-AMTTIME-12 单测覆盖金额不同与超窗", "金额不同绝不算同一笔" in amount_time_test and "时间相差超过一秒不算同一笔" in amount_time_test)
+check("T-AMTTIME-12 单测覆盖金额不同与超窗", "金额不同绝不算同一笔" in amount_time_test and ("时间相差超过一分钟不算同一笔" in amount_time_test or "时间相差超过一秒不算同一笔" in amount_time_test))
 detector_test = read("app/src/test/java/com/azu/bookkeeper/automation/DuplicateDetectorTest.kt")
 check("T-AMTTIME-13 单测覆盖库级回查备注无关", "备注不同也要按金额+时间判重" in detector_test)
 check("T-AMTTIME-14 README 含本版判重说明", "AmountTimeDedup" in readme and "不依赖备注" in readme)

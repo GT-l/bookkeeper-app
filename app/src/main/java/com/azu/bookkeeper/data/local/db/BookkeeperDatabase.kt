@@ -13,10 +13,13 @@ import com.azu.bookkeeper.data.local.db.dao.BudgetDao
 import com.azu.bookkeeper.data.local.db.dao.CaptureDao
 import com.azu.bookkeeper.data.local.db.dao.CategoryDao
 import com.azu.bookkeeper.data.local.db.dao.ImportDao
+import com.azu.bookkeeper.data.local.db.dao.PageSignatureDao
+import com.azu.bookkeeper.data.local.db.dao.PlatformRegistryDao
 import com.azu.bookkeeper.data.local.db.dao.RefundDao
 import com.azu.bookkeeper.data.local.db.dao.ReimbursementDao
 import com.azu.bookkeeper.data.local.db.dao.RuleDao
 import com.azu.bookkeeper.data.local.db.dao.TagDao
+import com.azu.bookkeeper.data.local.db.dao.UnknownPageDao
 import com.azu.bookkeeper.core.Constants
 import com.azu.bookkeeper.data.local.db.entity.AccountEntity
 import com.azu.bookkeeper.data.local.db.entity.AnnualBudgetEntity
@@ -34,9 +37,12 @@ import com.azu.bookkeeper.data.local.db.entity.ImportTaskEntity
 import com.azu.bookkeeper.data.local.db.entity.InstallmentEntity
 import com.azu.bookkeeper.data.local.db.entity.InstallmentPaymentEntity
 import com.azu.bookkeeper.data.local.db.entity.ImportTemplateEntity
+import com.azu.bookkeeper.data.local.db.entity.PageSignatureEntity
+import com.azu.bookkeeper.data.local.db.entity.PlatformEntity
 import com.azu.bookkeeper.data.local.db.entity.RefundEntity
 import com.azu.bookkeeper.data.local.db.entity.ReimbursementEntity
 import com.azu.bookkeeper.data.local.db.entity.TagEntity
+import com.azu.bookkeeper.data.local.db.entity.UnknownPageEntity
 
 /** Room 唯一数据库入口；SQLCipher 的 openHelperFactory 由 DatabaseModule 注入。 */
 @Database(
@@ -59,7 +65,11 @@ import com.azu.bookkeeper.data.local.db.entity.TagEntity
         DebtRepaymentEntity::class,
         InstallmentEntity::class,
         InstallmentPaymentEntity::class,
-        AnnualBudgetEntity::class
+        AnnualBudgetEntity::class,
+        // v1.4.0：PlatformRegistry 新架构三张表
+        PlatformEntity::class,
+        PageSignatureEntity::class,
+        UnknownPageEntity::class
     ],
     version = Constants.DATABASE_VERSION,
     exportSchema = false
@@ -94,4 +104,11 @@ abstract class BookkeeperDatabase : RoomDatabase() {
     abstract fun installmentDao(): InstallmentDao
 
     abstract fun annualBudgetDao(): AnnualBudgetDao
+
+    // ---------- v1.4.0 PlatformRegistry 新架构 ----------
+    abstract fun platformRegistryDao(): PlatformRegistryDao
+
+    abstract fun pageSignatureDao(): PageSignatureDao
+
+    abstract fun unknownPageDao(): UnknownPageDao
 }

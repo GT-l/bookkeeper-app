@@ -8,6 +8,7 @@ import androidx.security.crypto.MasterKey
 import com.azu.bookkeeper.core.Constants
 import com.azu.bookkeeper.data.local.db.BookkeeperDatabase
 import com.azu.bookkeeper.data.local.db.MIGRATION_1_2
+import com.azu.bookkeeper.data.local.db.MIGRATION_2_3
 import com.azu.bookkeeper.data.local.db.dao.AccountDao
 import com.azu.bookkeeper.data.local.db.dao.AnnualBudgetDao
 import com.azu.bookkeeper.data.local.db.dao.BillDao
@@ -74,7 +75,7 @@ object DatabaseModule {
         BookkeeperDatabase::class.java,
         Constants.DATABASE_NAME
     ).openHelperFactory(factory)
-        .addMigrations(MIGRATION_1_2)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
         .build()
 
     @Provides
@@ -118,4 +119,14 @@ object DatabaseModule {
 
     @Provides
     fun provideAnnualBudgetDao(database: BookkeeperDatabase): AnnualBudgetDao = database.annualBudgetDao()
+
+    // v1.4.0：PlatformRegistry 新架构 3 张表的 DAO
+    @Provides
+    fun providePlatformRegistryDao(database: BookkeeperDatabase): com.azu.bookkeeper.data.local.db.dao.PlatformRegistryDao = database.platformRegistryDao()
+
+    @Provides
+    fun providePageSignatureDao(database: BookkeeperDatabase): com.azu.bookkeeper.data.local.db.dao.PageSignatureDao = database.pageSignatureDao()
+
+    @Provides
+    fun provideUnknownPageDao(database: BookkeeperDatabase): com.azu.bookkeeper.data.local.db.dao.UnknownPageDao = database.unknownPageDao()
 }

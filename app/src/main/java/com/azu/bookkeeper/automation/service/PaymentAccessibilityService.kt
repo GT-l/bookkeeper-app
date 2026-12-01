@@ -36,6 +36,8 @@ import com.azu.bookkeeper.automation.capture.StrictOrderId
 import com.azu.bookkeeper.automation.capture.ScreenTextCollector
 import com.azu.bookkeeper.automation.capture.WechatNonPaymentPageGuard
 import com.azu.bookkeeper.automation.capture.WechatPayFinalPageResolver
+import com.azu.bookkeeper.core.CaptureLog
+import com.azu.bookkeeper.automation.pipeline.PipelineOrchestrator
 import com.azu.bookkeeper.automation.dedup.MoneyKey
 import com.azu.bookkeeper.automation.ocr.OcrIpcClient
 import com.azu.bookkeeper.automation.classify.BusinessTag
@@ -524,6 +526,26 @@ class PaymentAccessibilityService : AccessibilityService() {
             return
         }
         val effectiveClassName = ForegroundShadeGuard.classNameForRecognition(className, text)
+
+        // v1.4.0：新 Pipeline 旁路判定 + unknown_pages 记录。
+        // 四道闸门：Gate1 包名白名单 → Gate3 PageSignature 白名单 + 全局黑名单
+        // → 未命中记录 unknown_pages，不阻塞主链路，不影响冻结的 PaymentScreenRecognizer。
+        runCatching {
+            val platformDao = deps.platformRegistryDao()
+            val signatureDao = deps.pageSignatureDao()
+            val unknownDao = deps.unknownPageDao()
+            val dispatcher = runCatching { deps.ioDispatcher() }.getOrDefault(kotlinx.coroutines.Dispatchers.IO)
+            kotlinx.coroutines.GlobalScope.launch(dispatcher) {
+                PipelineOrchestrator.evaluate(
+                    applicationContext,
+                    packageName, text,
+                    platformDao, signatureDao, unknownDao
+                )
+            }
+        }.onFailure {
+            CaptureLog.w(applicationContext, "Pipeline", "旁路评估异常: ${it.message}")
+        }
+
         val recognition = PaymentScreenRecognizer.classify(packageName, effectiveClassName, text)
         val sparse = ScreenTextCollector.isSparse(text)
         // v1.3.23 · 受 [问题一-全场景触发] 约束：结构性判定提到分支之前。
@@ -1363,4 +1385,9 @@ interface AccessibilityDepsEntryPoint {
     fun channels(): CaptureChannels
     fun ocrIpc(): OcrIpcClient
     @IoDispatcher fun ioDispatcher(): CoroutineDispatcher
+
+    // v1.4.0：PlatformRegistry 新架构 DAO
+    fun platformRegistryDao(): com.azu.bookkeeper.data.local.db.dao.PlatformRegistryDao
+    fun pageSignatureDao(): com.azu.bookkeeper.data.local.db.dao.PageSignatureDao
+    fun unknownPageDao(): com.azu.bookkeeper.data.local.db.dao.UnknownPageDao
 }

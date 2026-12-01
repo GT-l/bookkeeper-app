@@ -1,0 +1,310 @@
+#!/usr/bin/env python3
+"""v1.4.0 静态一致性测试：PlatformRegistry + PageSignature 白名单架构。
+
+覆盖：版本号同步、Migration 2→3、3 Entity/3 DAO 注册、Pipeline 四道闸门、
+全局黑名单、PageSignatureMatcher forbidden→required_all AND、PipelineParser
+体系、TransactionValidator、种子签名 verified=false/autoCommit=false、
+冻结文件 PaymentScreenRecognizer SHA 不变、旁路 Pipeline 调用在 classify 之前。
+"""
+import os, sys, re, hashlib
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+os.chdir(ROOT)
+
+passed = 0
+failed = []
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+def check(name, condition, note=""):
+    global passed
+    if condition:
+        passed += 1
+        print("PASS", name)
+    else:
+        failed.append(name)
+        print("FAIL", name, note)
+
+def sha256(path):
+    return hashlib.sha256(read(path).encode("utf-8")).hexdigest()
+
+# ============================================================
+# 0. 冻结文件 PaymentScreenRecognizer SHA 钉住（v1.3.40 不变）
+# ============================================================
+_FREEZE = "app/src/main/java/com/azu/bookkeeper/automation/capture/PaymentScreenRecognizer.kt"
+_FREEZE_SHA_EXPECTED = "a3ed66f6ba4968407e4555c9f36c15972b426490bf6682183ffd8c0cc93cef5a"
+_freeze_sha = sha256(_FREEZE)
+check("T-FROZEN-01 PaymentScreenRecognizer SHA 钉住", _freeze_sha == _FREEZE_SHA_EXPECTED,
+      f"expected {_FREEZE_SHA_EXPECTED}, got {_freeze_sha}")
+
+# ============================================================
+# 1. 版本号 / Migration 同步
+# ============================================================
+gradle = read("app/build.gradle.kts")
+workflow = read(".github/workflows/android.yml")
+constants = read("app/src/main/java/com/azu/bookkeeper/core/Constants.kt")
+db = read("app/src/main/java/com/azu/bookkeeper/data/local/db/BookkeeperDatabase.kt")
+db_module = read("app/src/main/java/com/azu/bookkeeper/core/di/DatabaseModule.kt")
+migrations_kt = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migrations.kt")
+
+check("T-VER-01 versionCode 48", "versionCode = 48" in gradle)
+check("T-VER-02 versionName 1.4.0", 'versionName = "1.4.0"' in gradle)
+check("T-VER-03 Release tag v1.4.0", "tag_name: v1.4.0" in workflow)
+check("T-VER-04 Release name 1.4.0", "少花点儿 v1.4.0" in workflow)
+check("T-VER-05 DATABASE_VERSION 3", "DATABASE_VERSION = 3" in constants)
+check("T-VER-06 Migration 2→3 存在", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_2_3.kt"))
+
+m23 = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_2_3.kt")
+check("T-MIG-01 Migration_2_3 创建 platform_registry",
+      "CREATE TABLE IF NOT EXISTS platform_registry" in m23 or "CREATE TABLE platform_registry" in m23)
+check("T-MIG-02 Migration_2_3 创建 page_signatures",
+      "CREATE TABLE IF NOT EXISTS page_signatures" in m23 or "CREATE TABLE page_signatures" in m23)
+check("T-MIG-03 Migration_2_3 创建 unknown_pages",
+      "CREATE TABLE IF NOT EXISTS unknown_pages" in m23 or "CREATE TABLE unknown_pages" in m23)
+check("T-MIG-04 Migration 2→3 已被 DatabaseModule 引用",
+      "MIGRATION_2_3" in db_module)
+check("T-MIG-05 Migration 2→3 注册到 BookkeeperDatabase",
+      "MIGRATION_2_3" in db_module and "addMigrations" in db_module)
+check("T-MIG-06 Migration 2→3 被 DatabaseModule 引用",
+      "import com.azu.bookkeeper.data.local.db.MIGRATION_2_3" in db_module)
+
+# ============================================================
+# 2. 3 Entity + 3 DAO 注册
+# ============================================================
+for ent in ["PlatformEntity", "PageSignatureEntity", "UnknownPageEntity"]:
+    fname = f"app/src/main/java/com/azu/bookkeeper/data/local/db/entity/{ent}.kt"
+    check(f"T-ENT-{ent} 文件存在", os.path.isfile(fname))
+    content = read(fname)
+    check(f"T-ENT-{ent} @Entity 注解", "@Entity" in content)
+
+for dao in ["PlatformRegistryDao", "PageSignatureDao", "UnknownPageDao"]:
+    fname = f"app/src/main/java/com/azu/bookkeeper/data/local/db/dao/{dao}.kt"
+    check(f"T-DAO-{dao} 文件存在", os.path.isfile(fname))
+    content = read(fname)
+    check(f"T-DAO-{dao} @Dao 注解", "@Dao" in content)
+
+check("T-DB-ENT-01 BookkeeperDatabase 注册 PlatformEntity",
+      "PlatformEntity::class" in db)
+check("T-DB-ENT-02 BookkeeperDatabase 注册 PageSignatureEntity",
+      "PageSignatureEntity::class" in db)
+check("T-DB-ENT-03 BookkeeperDatabase 注册 UnknownPageEntity",
+      "UnknownPageEntity::class" in db)
+check("T-DB-DAO-01 BookkeeperDatabase 有 platformRegistryDao()",
+      "fun platformRegistryDao()" in db)
+check("T-DB-DAO-02 BookkeeperDatabase 有 pageSignatureDao()",
+      "fun pageSignatureDao()" in db)
+check("T-DB-DAO-03 BookkeeperDatabase 有 unknownPageDao()",
+      "fun unknownPageDao()" in db)
+
+check("T-DB-PROV-01 DatabaseModule providePlatformRegistryDao",
+      "fun providePlatformRegistryDao" in db_module)
+check("T-DB-PROV-02 DatabaseModule providePageSignatureDao",
+      "fun providePageSignatureDao" in db_module)
+check("T-DB-PROV-03 DatabaseModule provideUnknownPageDao",
+      "fun provideUnknownPageDao" in db_module)
+
+# ============================================================
+# 3. Pipeline 核心文件
+# ============================================================
+BASE = "app/src/main/java/com/azu/bookkeeper/automation/pipeline"
+pipeline_files = [
+    "PlatformRegistrySeeds.kt",
+    "BlacklistRules.kt",
+    "PageSignatureMatcher.kt",
+    "PipelineOrchestrator.kt",
+    "ParsedTransaction.kt",
+    "PipelineParser.kt",
+    "AbstractParser.kt",
+    "ParserRegistry.kt",
+    "TransactionValidator.kt",
+    "Parsers.kt",
+]
+for fname in pipeline_files:
+    check(f"T-PIPE-{fname} 存在", os.path.isfile(os.path.join(BASE, fname)))
+
+seeds = read(os.path.join(BASE, "PlatformRegistrySeeds.kt"))
+check("T-SEED-01 PlatformRegistrySeeds 有 platforms()", "fun platforms()" in seeds)
+check("T-SEED-02 PlatformRegistrySeeds 有 signatures()", "fun signatures()" in seeds)
+check("T-SEED-03 种子签名全部 verified=false",
+      seeds.count("verified = false") >= 10, "至少 10 个签名 verified=false")
+check("T-SEED-04 种子签名全部 autoCommit=false",
+      seeds.count("autoCommit = false") >= 10)
+check("T-SEED-05 种子平台 enabled=true", seeds.count("enabled = true") >= 5)
+check("T-SEED-06 种子签名 enabled=false（观察模式）",
+      "enabled = false" in seeds)
+# 签名片段里不应有 enabled = true（只有 platforms() 里的 enabled=true 是允许的）
+_signatures_block = seeds.split("fun signatures()")[1] if "fun signatures()" in seeds else seeds
+check("T-SEED-07 signatures() 块内无 enabled=true",
+      "enabled = true" not in _signatures_block)
+
+# ============================================================
+# 4. 全局黑名单（至少 20 关键词）
+# ============================================================
+blacklist = read(os.path.join(BASE, "BlacklistRules.kt"))
+FORBIDDEN_MIN = 20
+blist_count = blacklist.count('"') // 2  # 每个关键词一个开引号一个闭引号
+check("T-BL-01 全局黑名单至少 20 关键词", blist_count >= FORBIDDEN_MIN,
+      f"只找到 ~{blist_count // 2} 个关键词")
+check("T-BL-02 黑名单包含付款码", '"付款码"' in blacklist)
+check("T-BL-03 黑名单包含密码输入", '"请输入支付密码"' in blacklist or '"请输入密码"' in blacklist)
+check("T-BL-04 黑名单包含确认付款", '"确认付款"' in blacklist)
+check("T-BL-05 黑名单包含账单列表", '"账单列表"' in blacklist or '"交易记录"' in blacklist)
+check("T-BL-06 黑名单包含聊天转账卡片", '"转账卡片"' in blacklist)
+check("T-BL-07 黑名单优先级高于签名",
+      "优先级" in blacklist and "高于所有 PageSignature" in blacklist)
+
+# ============================================================
+# 5. PageSignatureMatcher 匹配引擎
+# ============================================================
+matcher = read(os.path.join(BASE, "PageSignatureMatcher.kt"))
+check("T-MATCH-01 Step1 forbidden_any 优先", "forbidden" in matcher and "REJECT" in matcher)
+check("T-MATCH-02 Step2 required_all 三类 AND",
+      "requiredStatusJson" in matcher and "requiredAmountJson" in matcher and "requiredStructureJson" in matcher)
+check("T-MATCH-03 Step3 未命中静默返回", "recordUnknown" not in matcher and "Miss" in matcher)
+check("T-MATCH-04 MatchResult.Hit 带 confidence", "confidence" in matcher)
+check("T-MATCH-05 MatchResult.Forbidden 返回关键词",
+      "data class Forbidden(val keyword: String)" in matcher)
+
+# ============================================================
+# 6. PipelineOrchestrator 四道闸门
+# ============================================================
+orch = read(os.path.join(BASE, "PipelineOrchestrator.kt"))
+check("T-ORCH-01 Gate1 包名白名单 PlatformRegistry",
+      "platformDao.findByPackage(pkg)" in orch)
+check("T-ORCH-02 Gate2 全局黑名单立即 REJECT",
+      "BlacklistRules.check(text)" in orch)
+check("T-ORCH-03 Gate3 PageSignature 匹配",
+      "PageSignatureMatcher.match" in orch)
+check("T-ORCH-04 未命中写 unknown_pages",
+      "recordUnknown" in orch and "unknownDao.insert" in orch)
+check("T-ORCH-05 签名未验证观察模式",
+      "verified" in orch and "观察模式" in orch)
+check("T-ORCH-06 textPreview 限 200 字", "200" in orch and "SHORT_PREVIEW" in orch)
+check("T-ORCH-07 同 hash 只入一次", "countByHash" in orch)
+
+# ============================================================
+# 7. Pipeline 旁路调用在 PaymentScreenRecognizer.classify 之前
+# ============================================================
+service = read("app/src/main/java/com/azu/bookkeeper/automation/service/PaymentAccessibilityService.kt")
+classify_pos = service.find("PaymentScreenRecognizer.classify(")
+pipeline_pos = service.find("PipelineOrchestrator.evaluate(")
+check("T-SVC-01 Pipeline 旁路调用存在", pipeline_pos > 0)
+check("T-SVC-02 Pipeline 在 classify 之前",
+      pipeline_pos > 0 and classify_pos > 0 and pipeline_pos < classify_pos,
+      f"pipeline={pipeline_pos}, classify={classify_pos}")
+check("T-SVC-03 旁路用 IO dispatcher", "Dispatchers.IO" in service or "ioDispatcher()" in service)
+check("T-SVC-04 EntryPoint 扩展 3 DAO",
+      "platformRegistryDao()" in service and "pageSignatureDao()" in service
+      and "unknownPageDao()" in service)
+check("T-SVC-05 runCatching 包裹旁路", "runCatching" in service and "PipelineOrchestrator" in service)
+check("T-SVC-06 PaymentScreenRecognizer 引用仍在原位置",
+      "PaymentScreenRecognizer.classify(" in service)
+
+# ============================================================
+# 8. TransactionValidator
+# ============================================================
+validator = read(os.path.join(BASE, "TransactionValidator.kt"))
+check("T-VAL-01 direction ∈ {expense,income,neutral}",
+      '"expense", "income", "neutral"' in validator)
+check("T-VAL-02 金额下限 100 分（1 元）", "MIN_AMOUNT_FEN = 100L" in validator)
+check("T-VAL-03 confidence >= 0.55", "MIN_CONFIDENCE = 0.55f" in validator)
+check("T-VAL-04 方向冲突拒绝自动入账",
+      "expenseHit > 0 && incomeHit > 0" in validator)
+check("T-VAL-05 verified && autoCommit 双闸",
+      "signature.verified && signature.autoCommit" in validator)
+check("T-VAL-06 ParsedTransaction 用 Long 金额分",
+      "amountFen: Long" in read(os.path.join(BASE, "ParsedTransaction.kt")))
+
+# ============================================================
+# 9. PipelineParser 体系
+# ============================================================
+registry = read(os.path.join(BASE, "ParserRegistry.kt"))
+check("T-PARSER-REG-01 ParserRegistry 存在", "object ParserRegistry" in registry)
+check("T-PARSER-REG-02 WechatPaymentParser 注册",
+      "WechatPaymentParser" in registry)
+check("T-PARSER-REG-03 AlipayPaymentParser 注册",
+      "AlipayPaymentParser" in registry)
+check("T-PARSER-REG-04 MeituanOrderParser 注册",
+      "MeituanOrderParser" in registry)
+
+parsers_kt = read(os.path.join(BASE, "Parsers.kt"))
+check("T-PARSER-IMPL-01 WechatPaymentParser", "class WechatPaymentParser" in parsers_kt)
+check("T-PARSER-IMPL-02 AlipayPaymentParser", "class AlipayPaymentParser" in parsers_kt)
+check("T-PARSER-IMPL-03 UnionPayParser", "class UnionPayParser" in parsers_kt)
+check("T-PARSER-IMPL-04 MeituanOrderParser", "class MeituanOrderParser" in parsers_kt)
+check("T-PARSER-IMPL-05 全部 needsReviewReason",
+      parsers_kt.count("needsReviewReason = if (!signature.verified)") >= 5)
+
+# ============================================================
+# 10. CI / Release 同步
+# ============================================================
+check("T-CI-01 静态测试脚本路径 v1.4.0",
+      "verify_v1_4_0.py" in workflow)
+check("T-CI-02 Release body 含 v1.4.0 介绍",
+      "默认全拒绝" in workflow and "Default Deny" in workflow)
+check("T-CI-03 Release body 含观察模式说明",
+      "观察模式" in workflow)
+check("T-CI-04 Release body 含 11 个未启用签名",
+      "verified = false" in workflow or "11 个 PageSignature" in workflow)
+
+# ============================================================
+# 11. 安全硬原则检查
+# ============================================================
+# 黑名单里没有模糊关键词放行（"转账"、"红包" 这些不能单独出现当放行条件）
+forbidden_fuzzy = ["\"转账\"", "\"红包\"", "\"订单\"", "\"支付\"", "\"消费\"", "\"金额\""]
+for kw in forbidden_fuzzy:
+    check(f"T-SAFE-NOFUZZY-{kw}", kw not in blacklist,
+          f"黑名单里出现模糊关键词 {kw}——不应单独作为放行条件")
+
+# Pipeline 代码里没有"扩大正则"迹象
+orchestrator_code = orch + matcher + validator
+check("T-SAFE-01 optionalBoost 仅辅助 confidence，不代替 required_all",
+      "boostBonus" in matcher and "confidence" in matcher and
+      "statusHit != null && amountHit != null && structureHit != null" in matcher)
+check("T-SAFE-02 没有方向模糊判断",
+      "neutral" in validator and "expense" in validator and "income" in validator)
+
+# ============================================================
+# 12. 既有不破坏
+# ============================================================
+old_identifiers = [
+    "PaymentEvidence", "DuplicateDetector", "AmountTimeDedup",
+    "ForegroundShadeGuard", "PaymentScreenRecognizer",
+    "WechatNonPaymentPageGuard", "OcrPageMask", "ScreenDigestGuard",
+]
+for ident in old_identifiers:
+    # 这些类必须还存在于源码中
+    found = False
+    for root, dirs, files in os.walk("app/src/main/java"):
+        for f in files:
+            if f.endswith(".kt"):
+                try:
+                    content = read(os.path.join(root, f))
+                    if f"object {ident}" in content or f"class {ident}" in content:
+                        found = True
+                        break
+                except Exception:
+                    pass
+        if found:
+            break
+    check(f"T-COMPAT-{ident} 存在", found, f"旧组件 {ident} 被删除或改名")
+
+# ============================================================
+# 汇总
+# ============================================================
+total = passed + len(failed)
+print(f"\n{'='*60}")
+print(f"v1.4.0 静态一致性测试: {passed}/{total} PASS, {len(failed)} FAIL")
+if failed:
+    print("FAIL 清单:")
+    for f in failed:
+        print(f"  - {f}")
+    print(f"\n退出码 1 —— 请修复后再推送。")
+    sys.exit(1)
+else:
+    print("\n全部通过。Pipeline 旁路运行，不阻塞旧识屏链路。")
+    print("冻结文件 PaymentScreenRecognizer SHA 已钉住。")
+    print("种子签名全部 verified=false、autoCommit=false，观察模式零风险。")

@@ -5,7 +5,12 @@ object Constants {
 
     // ---------- 数据库 ----------
     const val DATABASE_NAME = "bookkeeper.db"
-    const val DATABASE_VERSION = 2
+    /**
+     * v1.4.0 从 2 → 3：Migration_2_3 新建 platform_registry / page_signatures / unknown_pages
+     * 三张表（PlatformRegistry + PageSignature + UnknownPage 新架构）。
+     * 只加表，不改既有表结构，用户已有账单完全不受影响。
+     */
+    const val DATABASE_VERSION = 3
     const val DATABASE_KEY_PREF = "bk_db_key_prefs"
     const val DATABASE_KEY_ENTRY = "passphrase"
 

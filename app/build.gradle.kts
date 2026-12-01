@@ -15,8 +15,8 @@ android {
         applicationId = "com.azu.bookkeeper"
         minSdk = 26
         targetSdk = 35
-        versionCode = 46
-        versionName = "1.3.39"
+        versionCode = 47
+        versionName = "1.3.40"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

@@ -8,7 +8,6 @@ import com.azu.bookkeeper.data.local.db.entity.RecognitionFeedbackEntity
 import com.azu.bookkeeper.domain.usecase.bill.DeleteBillUseCase
 import io.mockk.coEvery
 import io.mockk.coVerify
-import io.mockk.capture
 import io.mockk.mockk
 import io.mockk.slot
 import kotlinx.coroutines.runBlocking

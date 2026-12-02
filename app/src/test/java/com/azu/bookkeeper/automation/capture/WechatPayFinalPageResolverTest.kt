@@ -94,4 +94,27 @@ class WechatPayFinalPageResolverTest {
         assertFalse(WechatPayFinalPageResolver.isFinalPayPage("支付成功\n¥21.60\n已退款"))
         assertFalse(WechatPayFinalPageResolver.isFinalPayPage("¥21.60\n收款方 喜茶"))
     }
+
+    @Test
+    fun `退款到账页方向必须是NEUTRAL不能被当成收入`() {
+        // 回归：冻结词表把「已到账 / 已存入零钱」当收入词，退款到账页因此记成新收入
+        val refund = listOf("退款成功", "退款金额 ¥100.00", "已到账", "已存入零钱").joinToString("\n")
+        assertEquals(
+            com.azu.bookkeeper.domain.model.BillDirection.NEUTRAL,
+            WechatPayFinalPageResolver.direction(refund)
+        )
+        assertEquals(
+            com.azu.bookkeeper.domain.model.BillDirection.NEUTRAL,
+            WechatPayFinalPageResolver.direction("已原路退回 ¥50.00")
+        )
+    }
+
+    @Test
+    fun `真实收款页方向仍然是收入`() {
+        val collect = listOf("收款成功", "¥100.00", "已到账", "收款方 张三").joinToString("\n")
+        assertEquals(
+            com.azu.bookkeeper.domain.model.BillDirection.INCOME,
+            WechatPayFinalPageResolver.direction(collect)
+        )
+    }
 }

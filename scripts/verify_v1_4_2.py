@@ -341,6 +341,18 @@ for name, path in [
 ]:
     check(f"{name} {os.path.basename(path)} 存在", os.path.isfile(path))
 
+
+# v1.4.2+ 退款误判修复（本轮不升版本，断言先落在当前脚本供后续发版继承）
+check("T-FB-21 退款门禁纯函数存在", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/automation/capture/RefundPageGuard.kt"))
+guard = read("app/src/main/java/com/azu/bookkeeper/automation/capture/RefundPageGuard.kt")
+check("T-FB-22 退款门禁在入账汇流点生效",
+      "RefundPageGuard.shouldSkipAutoRecord" in read(
+          "app/src/main/java/com/azu/bookkeeper/automation/capture/CaptureCoordinator.kt"))
+check("T-FB-23 冻结词表未被改动", _freeze_sha == _FREEZE_SHA_EXPECTED)
+check("T-FB-24 退款门禁有单测", os.path.isfile(
+    "app/src/test/java/com/azu/bookkeeper/automation/capture/RefundPageGuardTest.kt"))
+
 # ============================================================
 # 汇总
 # ============================================================

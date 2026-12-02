@@ -3,6 +3,7 @@ package com.azu.bookkeeper.ui.quick
 import android.content.Context
 import android.widget.Toast
 import com.azu.bookkeeper.automation.capture.PaymentScreenRecognizer
+import com.azu.bookkeeper.automation.capture.RefundPageGuard
 import com.azu.bookkeeper.automation.capture.ScreenTextCollector
 import com.azu.bookkeeper.automation.ocr.FieldExtractor
 import com.azu.bookkeeper.automation.ocr.OcrIpcClient
@@ -165,6 +166,12 @@ class LightweightCapture @Inject constructor(
                     return
                 }
                 val remark = composeRemark(merchant, goods)
+                // v1.4.2+：退款到账页含「已到账」，会被判收入；退款是冲正不是新交易，
+                // 摇一摇入口单独挡住（该链路不经过 CaptureCoordinator）。
+                if (RefundPageGuard.shouldSkipAutoRecord(rawText)) {
+                    fail(CaptureFailReason.NOT_SINGLE_BILL, "识别到退款页面，请用退款管理登记", rawText)
+                    return
+                }
                 // v1.3.19：按页面文本判收入/支出（收款、到账类页面不再被记成支出）
                 val billType = if (PaymentScreenRecognizer.looksLikeIncome(rawText)) {
                     com.azu.bookkeeper.domain.model.BillType.INCOME

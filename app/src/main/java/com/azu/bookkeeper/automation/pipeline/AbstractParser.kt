@@ -154,9 +154,11 @@ abstract class AbstractParser : PipelineParser {
             "支付成功", "消费成功", "扣款成功", "资金转出",
             "支出", "实付款"
         )
+        // v1.4.2+：移除「退款到账」——退款是原支出冲正，不是新收入（冻结词表同样有此问题，
+        // 但该文件 SHA 钉住不能改；本处是观察模式旁路，口径先纠正，避免误导后续审核）。
         val incomeWords = listOf(
             "向我转账", "收到转账", "收到红包", "已领取",
-            "已存入零钱", "收款成功", "已到账", "退款到账",
+            "已存入零钱", "收款成功", "已到账",
             "入账成功", "资金转入", "收入"
         )
         val expenseHit = expenseWords.firstOrNull { text.contains(it) }

@@ -50,6 +50,9 @@ object WechatPayFinalPageResolver {
 
     /** 受 [问题一-全场景触发] 约束：收支方向，与摇一摇链路的口径一致。 */
     fun direction(text: String): BillDirection {
+        // 退款到账页也含「已到账 / 已存入零钱」，会被 INCOME_HINTS 命中。
+        // 退款是冲正不是新交易，给出 NEUTRAL 让调用方跳过，交回用户登记。
+        if (RefundPageGuard.isRefundPage(text)) return BillDirection.NEUTRAL
         if (EXPENSE_STRONG.any { text.contains(it) }) return BillDirection.EXPENSE
         if (INCOME_HINTS.any { text.contains(it) }) return BillDirection.INCOME
         return BillDirection.EXPENSE

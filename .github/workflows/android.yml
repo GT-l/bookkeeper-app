@@ -153,8 +153,10 @@ jobs:
           echo "== release asset =="
           ls -lh release-asset/
 
+      # 本轮只修退款误判，不升版本、不发版；避免覆盖 v1.4.2 的 Release。
+      # 下一轮确认版本时恢复为 if: success()。
       - name: Create GitHub Release with APK
-        if: success()
+        if: false
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.4.2

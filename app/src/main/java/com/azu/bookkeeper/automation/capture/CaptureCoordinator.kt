@@ -176,6 +176,15 @@ class CaptureCoordinator @Inject constructor(
         if (screenTimeMillis != null) {
             fields = fields.copy(billTime = screenTimeMillis)
         }
+        // 退款不是新交易：冻结词表把「已到账 / 已存入零钱」当收入词，退款到账页会命中，
+        // 在方向转 BillType 的唯一汇流点挡住，转人工引导去「资金往来 → 退款管理」登记。
+        if (RefundPageGuard.shouldSkipAutoRecord(event.rawText)) {
+            captureDao.markStatus(event.eventId, CaptureEventStatus.DISCARDED.code)
+            verifier.notifyRefundSkipped()
+            Timber.d("refund page skipped, not a new income eventId=%d", event.eventId)
+            return@withContext
+        }
+
         // 方向：收款类转账/红包记收入，其余记支出
         val billType = if (event.direction == BillDirection.INCOME.name) {
             BillType.INCOME

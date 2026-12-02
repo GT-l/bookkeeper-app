@@ -201,6 +201,21 @@ class VerificationController @Inject constructor(
         return FeedbackAdaptionPolicy.evaluate(stats, now)
     }
 
+    /**
+     * 退款页被门禁拦下：明确告诉用户为什么没有自动记，以及去哪登记。
+     * 不静默丢弃——否则用户只会觉得「识屏又失效了」。
+     */
+    fun notifyRefundSkipped() {
+        runCatching {
+            overlay.showInfo(
+                title = "这笔是退款，先不自动记账",
+                detail = "退款是原支出的冲正，记成新收入会让账目对不上",
+                note = "请到「我的 → 资金往来 → 退款管理」登记",
+                autoDismissMs = 4_500L
+            )
+        }
+    }
+
     /** 确定重复已跳过：轻卡片提示；同一笔 8 秒内只提醒一次，避免事件潮连续弹。 */
     fun notifyDuplicated(amountFen: Long, remark: String) {
         val key = "$amountFen|${remark.normalizeRemark()}"

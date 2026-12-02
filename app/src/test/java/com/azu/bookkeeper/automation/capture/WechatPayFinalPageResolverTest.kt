@@ -100,11 +100,11 @@ class WechatPayFinalPageResolverTest {
         // 回归：冻结词表把「已到账 / 已存入零钱」当收入词，退款到账页因此记成新收入
         val refund = listOf("退款成功", "退款金额 ¥100.00", "已到账", "已存入零钱").joinToString("\n")
         assertEquals(
-            com.azu.bookkeeper.domain.model.BillDirection.NEUTRAL,
+            BillDirection.NEUTRAL,
             WechatPayFinalPageResolver.direction(refund)
         )
         assertEquals(
-            com.azu.bookkeeper.domain.model.BillDirection.NEUTRAL,
+            BillDirection.NEUTRAL,
             WechatPayFinalPageResolver.direction("已原路退回 ¥50.00")
         )
     }
@@ -113,7 +113,7 @@ class WechatPayFinalPageResolverTest {
     fun `真实收款页方向仍然是收入`() {
         val collect = listOf("收款成功", "¥100.00", "已到账", "收款方 张三").joinToString("\n")
         assertEquals(
-            com.azu.bookkeeper.domain.model.BillDirection.INCOME,
+            BillDirection.INCOME,
             WechatPayFinalPageResolver.direction(collect)
         )
     }

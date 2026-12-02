@@ -5,6 +5,7 @@ import android.accessibilityservice.FingerprintGestureController
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -13,6 +14,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import androidx.core.app.NotificationCompat
 import com.azu.bookkeeper.R
 import com.azu.bookkeeper.automation.capture.AccessibilityCaptureParser
@@ -1338,8 +1340,9 @@ class PaymentAccessibilityService : AccessibilityService() {
          *
          * 全程 runCatching：读不到只返回 null，绝不影响服务存活。
          */
-        fun readScreenSnapshot(): ScreenTextSnapshot? = runCatching {
+        fun readScreenSnapshot(visibleOnly: Boolean = false): ScreenTextSnapshot? = runCatching {
             val service = instance ?: return@runCatching null
+            if (visibleOnly) return@runCatching readVisibleSnapshot(service)
             val root = service.rootInActiveWindow ?: return@runCatching null
             val pkg = runCatching { root.packageName?.toString().orEmpty() }.getOrDefault("")
             val parts = mutableListOf(ScreenTextCollector.collect(root))
@@ -1359,6 +1362,50 @@ class PaymentAccessibilityService : AccessibilityService() {
             val count = text.lines().count { it.isNotBlank() }
             ScreenTextSnapshot(pkg, text, count)
         }.getOrNull()
+
+        /**
+         * v1.4.6：通知栏识屏专用——只读目标应用的活动窗口，且只采用户可见节点。
+         *
+         * 与 [readScreenSnapshot] 的差异：
+         * - 不合并 `getWindows()` 的多个 root，避免把通知栏 / 输入法 / 浮层 / 背后窗口读进来；
+         * - 只选 `TYPE_APPLICATION` 且非 SystemUI / 非本应用的窗口，优先 active / focused；
+         * - 节点采集走 [ScreenTextCollector.collectVisible]，按节点可见性与窗口可视区裁剪。
+         *
+         * 摇一摇 / 自动识屏仍走 [readScreenSnapshot]，行为不变。
+         */
+        private fun readVisibleSnapshot(service: PaymentAccessibilityService): ScreenTextSnapshot? {
+            val windows = runCatching { service.getWindows() }.getOrNull().orEmpty()
+            val candidates = mutableListOf<Pair<AccessibilityWindowInfo, AccessibilityNodeInfo>>()
+            for (w in windows) {
+                val type = runCatching { w.type }.getOrDefault(-1)
+                if (type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                val node = runCatching { w.root }.getOrNull() ?: continue
+                val pkg = windowPackage(node)
+                if (pkg.isBlank()) continue
+                if (ForegroundShadeGuard.isSystemUiPackage(pkg)) continue
+                if (pkg == service.packageName) continue
+                candidates.add(w to node)
+            }
+            val picked = candidates.firstOrNull { (w, _) ->
+                runCatching { w.isActive || w.isFocused }.getOrDefault(false)
+            } ?: candidates.firstOrNull() ?: return null
+            val (window, root) = picked
+            val pkg = windowPackage(root)
+            val bounds = Rect()
+            val hasBounds = runCatching {
+                window.getBoundsInScreen(bounds)
+                !bounds.isEmpty
+            }.getOrDefault(false)
+            val text = ScreenTextCollector.refine(
+                pkg,
+                ScreenTextCollector.collectVisible(root, bounds.takeIf { hasBounds })
+            )
+            if (text.isBlank()) return null
+            return ScreenTextSnapshot(pkg, text, text.lines().count { it.isNotBlank() })
+        }
+
+        private fun windowPackage(node: AccessibilityNodeInfo): String =
+            runCatching { node.packageName?.toString().orEmpty() }.getOrDefault("")
 
         /** 是否具备无障碍截屏能力（API 30+ 且 CAPABILITY_CAN_TAKE_SCREENSHOT）。 */
         fun canCaptureScreen(): Boolean {

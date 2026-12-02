@@ -158,37 +158,41 @@ jobs:
         if: success()
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.5
-          name: 少花点儿 v1.4.5 (Release APK)
+          tag_name: v1.4.6
+          name: 少花点儿 v1.4.6 (Release APK)
           body: |
-            # 少花点儿 v1.4.5
+            # 少花点儿 v1.4.6
 
             下载 `bookkeeper-debug.apk`（Android 8.0+）覆盖安装即可，账单不丢。
 
             ## 修改了什么
 
-            - **修复通知栏「识屏记账」把通知栏本身当成界面**：点击后不再拉起会抢焦点的 Activity，而是交给已在运行的前台服务；先等通知栏收起、真实页面回到前台并完成重绘，再开始读屏 / 截图。若 3 秒后仍停留在通知栏，只提示「请先收起通知栏」，绝不误记。
-            - 保留 v1.4.4 的能力：确认弹窗「记错了」、通知栏一键识屏、摇一摇 / 兜底确认页纠错，全部继续复用 `recognition_feedback`。
+            - **通知栏「识屏记账」不再拼手速**：点击后等待面板收起的时间从 3 秒延长到 12 秒；面板还在时提示「请上滑收起通知栏，收起后会自动识别」，用户上滑后自动继续识屏，不用再点一次。
+            - **不再无依据放行**：读不到活动窗口或无障碍服务未连接时，不再等 500ms 就直接识屏，而是继续等面板收起或明确失败，绝不把通知栏当成页面。
+            - **只识别当前可视内容**：通知栏识屏只读目标应用的活动窗口，排除 SystemUI、输入法和本应用浮层；跳过不可见节点，坐标与窗口可视区无交集的节点不采、也不再向下遍历。
+            - 保留 v1.4.4 的确认弹窗「记错了」与 `recognition_feedback` 闭环。
 
             ## 新增了什么
 
-            - `QuickScreenCaptureRunner`：通知栏识屏的等待与执行器，用 active window 的包名判断 `com.android.systemui` 是否已让出前台。
-            - 通知按钮改为 `PendingIntent.getForegroundService`，复用常驻前台服务执行识屏，不再新开 Activity。
+            - `ScreenTextCollector.collectVisible`：节点级 `isVisibleToUser` 与窗口坐标裁剪。
+            - `PaymentAccessibilityService.readVisibleSnapshot`：窗口级过滤，只选 `TYPE_APPLICATION` 且非 SystemUI / 非本应用的窗口。
+            - `QuickScreenCaptureRunner` 的 12 秒等待与上滑提示。
 
             ## 删除了什么
 
-            - 删除透明落地页 `QuickScreenCaptureActivity`（它会导致 Activity 抢焦点、读到通知栏）。本版没有删除任何用户功能。
+            - 删除「读不到活动窗口 / 无无障碍就等 500ms 放行」的分支。本版没有删除任何用户功能。
 
             ## 优化了什么
 
-            - 通知栏收起后才识屏，避免把通知栏文案 / 按钮识别成金额或商户。
-            - 无无障碍服务时给固定缓冲（截图兜底）；有读屏时按 100ms 轮询，最多等 3 秒。
-            - 识屏成功后仍可直接在卡片上「记错了」，删除与负反馈逻辑不变。
+            - 面板收起后 250ms 重绘缓冲再识屏，减少读到收起动画中间帧。
+            - 等待期间每 200ms 检测一次，收起即继续，不用重复点击。
+            - 摇一摇、自动识屏等正常路径的采集口径完全不变，只对通知栏入口启用可见性过滤。
 
             ## 判定规则依据
 
-            - 「通知栏是否还在前台」以无障碍 active window 是否属于 SystemUI 为准；超时仍未收起则放弃本次识屏，宁可漏记不可错记。
-            - 纠错仍沿用 v1.4.2 的页面指纹 + 滑动窗口 + 分层处置，不新增第二套记录。
+            - 面板是否还在：活动窗口包名 + 窗口列表中是否有 active / focused 的 SystemUI 窗口；读不到就继续等，宁可漏记不可错记。
+            - 可视内容：`isVisibleToUser` 为 false 的节点整棵跳过；节点 bounds 与目标窗口 bounds 无交集则跳过且不再向下遍历。
+            - 目标窗口：仅 `TYPE_APPLICATION`，优先 active / focused，排除 SystemUI、输入法、本应用浮层。
 
             ## 安全边界
 

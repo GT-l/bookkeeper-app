@@ -119,7 +119,15 @@ class LightweightCapture @Inject constructor(
     /** 媒体投影是否已有会话（用于区分「没授权」和「授权了但截失败」）。 */
     fun projectionSessionActive(): Boolean = channels.projectionReady()
 
-    fun captureIntoForm(scope: CoroutineScope, onResult: (CaptureOutcome) -> Unit) {
+    /**
+     * @param visibleOnly v1.4.6：通知栏识屏传 true，只读目标应用活动窗口的可见节点；
+     *                    摇一摇等其它入口保持默认 false，采集口径不变。
+     */
+    fun captureIntoForm(
+        scope: CoroutineScope,
+        visibleOnly: Boolean = false,
+        onResult: (CaptureOutcome) -> Unit
+    ) {
         scope.launch {
             // v1.3.22 问题二方案 D：读取可选解析调试开关（默认关）
             val parseTraceEnabled = runCatching {
@@ -233,7 +241,7 @@ class LightweightCapture @Inject constructor(
                     runCatching { progress.showStage(CaptureProgressNotifier.Stage.RECOGNIZE) }
                     com.azu.bookkeeper.core.CaptureLog.i(context, "CAPTURE", "阶段=节点读屏")
                     val snapshot = withContext(ioDispatcher) {
-                        PaymentAccessibilityService.readScreenSnapshot()
+                        PaymentAccessibilityService.readScreenSnapshot(visibleOnly)
                     }
                     if (snapshot != null && snapshot.text.isNotBlank()) {
                         rawText = snapshot.text

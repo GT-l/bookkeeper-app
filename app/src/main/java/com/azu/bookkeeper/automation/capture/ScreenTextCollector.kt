@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.automation.capture
 
+import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
@@ -29,6 +30,54 @@ object ScreenTextCollector {
         walk(root, lines, 0)
         merge(lines)
     }.getOrDefault("")
+
+    /**
+     * v1.4.6：只采集「用户当前能看到」的节点，供通知栏识屏使用。
+     *
+     * 与 [collect] 的区别：
+     * 1. `isVisibleToUser == false` 的节点连同子树直接跳过（滚动容器外、折叠区域）；
+     * 2. `getBoundsInScreen` 与 [windowBounds] 无交集的节点不采、也不再向下遍历；
+     *    没有坐标的叶子节点直接丢掉，容器则继续向下寻找有坐标的子节点。
+     *
+     * 摇一摇 / 自动识屏仍走 [collect]，行为完全不变。
+     */
+    fun collectVisible(root: AccessibilityNodeInfo?, windowBounds: Rect?): String = runCatching {
+        if (root == null) return ""
+        val lines = LinkedHashSet<String>()
+        walkVisible(root, lines, 0, windowBounds)
+        merge(lines)
+    }.getOrDefault("")
+
+    private fun walkVisible(
+        node: AccessibilityNodeInfo,
+        out: LinkedHashSet<String>,
+        depth: Int,
+        windowBounds: Rect?
+    ) {
+        if (depth > MAX_DEPTH || out.size >= MAX_LINES) return
+        val visible = runCatching { node.isVisibleToUser }.getOrDefault(true)
+        if (!visible) return
+        val bounds = Rect()
+        val hasBounds = runCatching {
+            node.getBoundsInScreen(bounds)
+            !bounds.isEmpty
+        }.getOrDefault(false)
+        if (hasBounds) {
+            if (windowBounds != null && !Rect.intersects(bounds, windowBounds)) return
+        } else if (runCatching { node.childCount }.getOrDefault(0) <= 0) {
+            // 没有坐标的叶子节点无法证明可见，直接丢掉；容器继续向下找有坐标的子节点
+            return
+        }
+        val primary = runCatching { node.text?.toString()?.trim().orEmpty() }.getOrDefault("")
+        val secondary = runCatching { node.contentDescription?.toString()?.trim().orEmpty() }.getOrDefault("")
+        if (primary.isNotEmpty()) out.add(primary)
+        if (secondary.isNotEmpty() && secondary != primary) out.add(secondary)
+        val children = runCatching { node.childCount }.getOrDefault(0)
+        for (i in 0 until children) {
+            val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+            walkVisible(child, out, depth + 1, windowBounds)
+        }
+    }
 
     private fun walk(node: AccessibilityNodeInfo, out: LinkedHashSet<String>, depth: Int) {
         if (depth > MAX_DEPTH || out.size >= MAX_LINES) return

@@ -22,6 +22,9 @@ object Constants {
      *
      * v1.4.5 同样不涉及数据库结构：只把通知栏一键识屏从透明 Activity 改到
      * 常驻前台服务，先等通知栏收起再识屏。
+     *
+     * v1.4.6 同样不涉及数据库结构：只调整通知栏识屏的等待策略，并为这条路径
+     * 增加窗口级 / 节点级可见性过滤。
      */
     const val DATABASE_VERSION = 5
     const val DATABASE_KEY_PREF = "bk_db_key_prefs"

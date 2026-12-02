@@ -49,10 +49,10 @@ db = read("app/src/main/java/com/azu/bookkeeper/data/local/db/BookkeeperDatabase
 db_module = read("app/src/main/java/com/azu/bookkeeper/core/di/DatabaseModule.kt")
 migrations_kt = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migrations.kt")
 
-check("T-VER-01 versionCode 53", "versionCode = 53" in gradle)
-check("T-VER-02 versionName 1.4.5", 'versionName = "1.4.5"' in gradle)
-check("T-VER-03 Release tag v1.4.5", "tag_name: v1.4.5" in workflow)
-check("T-VER-04 Release name 1.4.5", "少花点儿 v1.4.5" in workflow)
+check("T-VER-01 versionCode 54", "versionCode = 54" in gradle)
+check("T-VER-02 versionName 1.4.6", 'versionName = "1.4.6"' in gradle)
+check("T-VER-03 Release tag v1.4.6", "tag_name: v1.4.6" in workflow)
+check("T-VER-04 Release name 1.4.6", "少花点儿 v1.4.6" in workflow)
 check("T-VER-05 DATABASE_VERSION 5", "DATABASE_VERSION = 5" in constants)
 check("T-VER-06 Migration 2→3 存在", os.path.isfile(
     "app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_2_3.kt"))
@@ -425,12 +425,24 @@ runner_path = "app/src/main/java/com/azu/bookkeeper/ui/quick/QuickScreenCaptureR
 check("T-NOTIF-03 识屏执行器存在", os.path.isfile(runner_path))
 runner = read(runner_path)
 check("T-NOTIF-04 先等通知栏收起", "awaitNotificationShadeDismissed" in runner
-      and "systemui" in runner)
+      and "ForegroundShadeGuard" in runner)
 check("T-NOTIF-05 收起后才识屏", "captureIntoForm" in runner
       and "rootInActiveWindow" in runner)
 check("T-NOTIF-06 不再用 Activity 抢焦点",
       not os.path.isfile("app/src/main/java/com/azu/bookkeeper/ui/quick/QuickScreenCaptureActivity.kt")
       and "QuickScreenCaptureActivity" not in service)
+check("T-NOTIF-07 等待 10-15 秒", "SHADE_TIMEOUT_MS = 12_000L" in runner)
+check("T-NOTIF-08 面板仍在时提示上滑", "请上滑收起通知栏，收起后会自动识别" in runner)
+check("T-NOTIF-09 无依据放行分支已删除", "NO_A11Y_SETTLE_MS" not in runner
+      and "delay(NO_A11Y_SETTLE_MS)" not in runner)
+check("T-NOTIF-10 通知路径启用可见性过滤",
+      "visibleOnly = true" in runner
+      and "readScreenSnapshot(visibleOnly)" in light
+      and "collectVisible" in read("app/src/main/java/com/azu/bookkeeper/automation/capture/ScreenTextCollector.kt"))
+check("T-NOTIF-11 窗口级过滤只选应用窗口",
+      "readVisibleSnapshot" in read("app/src/main/java/com/azu/bookkeeper/automation/service/PaymentAccessibilityService.kt")
+      and "TYPE_APPLICATION" in read("app/src/main/java/com/azu/bookkeeper/automation/service/PaymentAccessibilityService.kt")
+      and "isVisibleToUser" in read("app/src/main/java/com/azu/bookkeeper/automation/capture/ScreenTextCollector.kt"))
 
 # ============================================================
 # 汇总

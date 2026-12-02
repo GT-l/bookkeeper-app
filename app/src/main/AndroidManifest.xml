@@ -119,13 +119,6 @@
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
-        <!-- v1.4.3：通知栏「识屏记账」按钮，透明页触发一次主动识屏 -->
-        <activity
-            android:name=".ui.quick.QuickScreenCaptureActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-
         <!-- T4：导出文件 / 失败明细 CSV / 备份包经 FileProvider 临时授权分享 -->
         <provider
             android:name="androidx.core.content.FileProvider"

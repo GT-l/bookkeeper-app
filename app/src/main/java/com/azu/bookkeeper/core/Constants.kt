@@ -19,6 +19,9 @@ object Constants {
      *
      * v1.4.4 不涉及数据库结构：确认弹窗的负反馈复用 recognition_feedback，
      * 通知栏一键识屏复用现有账单 / 识屏表。
+     *
+     * v1.4.5 同样不涉及数据库结构：只把通知栏一键识屏从透明 Activity 改到
+     * 常驻前台服务，先等通知栏收起再识屏。
      */
     const val DATABASE_VERSION = 5
     const val DATABASE_KEY_PREF = "bk_db_key_prefs"

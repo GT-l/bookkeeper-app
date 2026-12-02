@@ -34,6 +34,7 @@ import com.azu.bookkeeper.domain.repository.SettingsRepository
 import com.azu.bookkeeper.ui.navigation.AppEntryRouter
 import com.azu.bookkeeper.ui.quick.QuickBallToggleActivity
 import com.azu.bookkeeper.ui.quick.QuickCaptureLauncher
+import com.azu.bookkeeper.ui.quick.QuickScreenCaptureRunner
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.AndroidEntryPoint
@@ -172,6 +173,12 @@ class AutoCaptureForegroundService : Service() {
             }
             // 常驻通知刷新为用户选中的样式与内容，失败保持默认文案，不影响服务
             refreshSummary()
+            // v1.4.5：通知栏「识屏记账」由前台服务执行（不拉 Activity 抢焦点），
+            // runner 内部先等通知栏收起，再读真正回到前台的页面。
+            if (intent?.action == ACTION_CAPTURE_NOW) {
+                runCatching { deps.quickScreenCaptureRunner().start(scope) }
+                    .onFailure { Timber.w(it, "quick screen capture start failed") }
+            }
             START_STICKY
         } catch (_: Exception) {
             // 失败状态必须同步落盘后再 stopSelf，否则 onDestroy 取消 scope 会丢掉失败计数。
@@ -227,6 +234,9 @@ class AutoCaptureForegroundService : Service() {
     companion object {
         const val ACTION_START = "com.azu.bookkeeper.action.AUTO_CAPTURE_START"
         const val ACTION_STOP = "com.azu.bookkeeper.action.AUTO_CAPTURE_STOP"
+
+        /** v1.4.5：通知栏「识屏记账」，复用已在运行的前台服务执行一次主动识屏。 */
+        const val ACTION_CAPTURE_NOW = "com.azu.bookkeeper.action.AUTO_CAPTURE_CAPTURE_NOW"
 
         /** 识屏前把服务以 mediaProjection 类型拉起（Android 14+ createVirtualDisplay 的前置条件）。 */
         const val ACTION_START_PROJECTION = "com.azu.bookkeeper.action.AUTO_CAPTURE_START_PROJECTION"
@@ -408,14 +418,25 @@ class AutoCaptureForegroundService : Service() {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 flags
             )
-            // v1.4.3：一键主动识屏记账，点完直接读当前页面，不用先打开 App
-            val captureNowIntent = android.app.PendingIntent.getActivity(
-                context,
-                Constants.FOREGROUND_SERVICE_ID + 4,
-                Intent(context, com.azu.bookkeeper.ui.quick.QuickScreenCaptureActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                flags
-            )
+            // v1.4.5：一键主动识屏记账。必须走已在运行的前台服务，不能拉 Activity：
+            // Activity 会立刻抢走 active window，通知栏还没收起时识屏读到的就是通知栏。
+            val captureNowIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                android.app.PendingIntent.getForegroundService(
+                    context,
+                    Constants.FOREGROUND_SERVICE_ID + 4,
+                    Intent(context, AutoCaptureForegroundService::class.java)
+                        .setAction(ACTION_CAPTURE_NOW),
+                    flags
+                )
+            } else {
+                android.app.PendingIntent.getService(
+                    context,
+                    Constants.FOREGROUND_SERVICE_ID + 4,
+                    Intent(context, AutoCaptureForegroundService::class.java)
+                        .setAction(ACTION_CAPTURE_NOW),
+                    flags
+                )
+            }
             views.setOnClickPendingIntent(R.id.nf_root, contentIntent)
             views.setViewVisibility(
                 R.id.nf_quick_add,
@@ -551,6 +572,7 @@ class AutoCaptureForegroundService : Service() {
 @InstallIn(SingletonComponent::class)
 interface CaptureServiceEntryPoint {
     fun automationSettings(): AutomationSettingsDataStore
+    fun quickScreenCaptureRunner(): QuickScreenCaptureRunner
 }
 
 /** 常驻通知需要的惰性依赖入口（不在服务 onCreate 阶段做字段注入重依赖）。 */

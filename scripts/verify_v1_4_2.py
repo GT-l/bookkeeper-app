@@ -49,10 +49,10 @@ db = read("app/src/main/java/com/azu/bookkeeper/data/local/db/BookkeeperDatabase
 db_module = read("app/src/main/java/com/azu/bookkeeper/core/di/DatabaseModule.kt")
 migrations_kt = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migrations.kt")
 
-check("T-VER-01 versionCode 52", "versionCode = 52" in gradle)
-check("T-VER-02 versionName 1.4.4", 'versionName = "1.4.4"' in gradle)
-check("T-VER-03 Release tag v1.4.4", "tag_name: v1.4.4" in workflow)
-check("T-VER-04 Release name 1.4.4", "少花点儿 v1.4.4" in workflow)
+check("T-VER-01 versionCode 53", "versionCode = 53" in gradle)
+check("T-VER-02 versionName 1.4.5", 'versionName = "1.4.5"' in gradle)
+check("T-VER-03 Release tag v1.4.5", "tag_name: v1.4.5" in workflow)
+check("T-VER-04 Release name 1.4.5", "少花点儿 v1.4.5" in workflow)
 check("T-VER-05 DATABASE_VERSION 5", "DATABASE_VERSION = 5" in constants)
 check("T-VER-06 Migration 2→3 存在", os.path.isfile(
     "app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_2_3.kt"))
@@ -246,10 +246,9 @@ check("T-PARSER-IMPL-05 全部 needsReviewReason",
 check("T-CI-01 静态测试脚本路径 v1.4.2",
       "verify_v1_4_2.py" in workflow)
 check("T-CI-02 Release body 含确认弹窗纠错",
-      "确认「要不要记这一笔」时也能说「记错了」" in workflow
-      and "recognition_feedback" in workflow)
-check("T-CI-03 Release body 含通知栏识屏记账",
-      "识屏记账" in workflow and "QuickScreenCaptureActivity" in workflow)
+      "确认弹窗「记错了」" in workflow and "recognition_feedback" in workflow)
+check("T-CI-03 Release body 含通知栏识屏修复",
+      "识屏记账" in workflow and "QuickScreenCaptureRunner" in workflow)
 check("T-CI-04 Release body 含无结构变更说明",
       "数据库版本仍为 5" in workflow or "不改数据库结构" in workflow)
 
@@ -420,14 +419,18 @@ check("T-MIS-07 识屏结果带来源包名", "packageName" in light and "pagePa
 notif_layout = read("app/src/main/res/layout/notification_quick_content.xml")
 check("T-NOTIF-01 通知含识屏记账按钮", "nf_capture_now" in notif_layout)
 service = read("app/src/main/java/com/azu/bookkeeper/automation/service/AutoCaptureForegroundService.kt")
-check("T-NOTIF-02 通知按钮已接线", "nf_capture_now" in service
-      and "QuickScreenCaptureActivity" in service)
-check("T-NOTIF-03 识屏落地页存在", os.path.isfile(
-    "app/src/main/java/com/azu/bookkeeper/ui/quick/QuickScreenCaptureActivity.kt"))
-manifest = read("app/src/main/AndroidManifest.xml")
-check("T-NOTIF-04 落地页已注册", "QuickScreenCaptureActivity" in manifest)
-check("T-NOTIF-05 一键识屏复用 LightweightCapture",
-      "captureIntoForm" in read("app/src/main/java/com/azu/bookkeeper/ui/quick/QuickScreenCaptureActivity.kt"))
+check("T-NOTIF-02 通知按钮走前台服务", "nf_capture_now" in service
+      and "ACTION_CAPTURE_NOW" in service and "getForegroundService" in service)
+runner_path = "app/src/main/java/com/azu/bookkeeper/ui/quick/QuickScreenCaptureRunner.kt"
+check("T-NOTIF-03 识屏执行器存在", os.path.isfile(runner_path))
+runner = read(runner_path)
+check("T-NOTIF-04 先等通知栏收起", "awaitNotificationShadeDismissed" in runner
+      and "systemui" in runner)
+check("T-NOTIF-05 收起后才识屏", "captureIntoForm" in runner
+      and "rootInActiveWindow" in runner)
+check("T-NOTIF-06 不再用 Activity 抢焦点",
+      not os.path.isfile("app/src/main/java/com/azu/bookkeeper/ui/quick/QuickScreenCaptureActivity.kt")
+      and "QuickScreenCaptureActivity" not in service)
 
 # ============================================================
 # 汇总

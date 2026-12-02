@@ -15,6 +15,7 @@ import com.azu.bookkeeper.data.local.db.dao.CategoryDao
 import com.azu.bookkeeper.data.local.db.dao.ImportDao
 import com.azu.bookkeeper.data.local.db.dao.PageSignatureDao
 import com.azu.bookkeeper.data.local.db.dao.PlatformRegistryDao
+import com.azu.bookkeeper.data.local.db.dao.RecognitionFeedbackDao
 import com.azu.bookkeeper.data.local.db.dao.RefundDao
 import com.azu.bookkeeper.data.local.db.dao.ReimbursementDao
 import com.azu.bookkeeper.data.local.db.dao.RuleDao
@@ -39,6 +40,7 @@ import com.azu.bookkeeper.data.local.db.entity.InstallmentPaymentEntity
 import com.azu.bookkeeper.data.local.db.entity.ImportTemplateEntity
 import com.azu.bookkeeper.data.local.db.entity.PageSignatureEntity
 import com.azu.bookkeeper.data.local.db.entity.PlatformEntity
+import com.azu.bookkeeper.data.local.db.entity.RecognitionFeedbackEntity
 import com.azu.bookkeeper.data.local.db.entity.RefundEntity
 import com.azu.bookkeeper.data.local.db.entity.ReimbursementEntity
 import com.azu.bookkeeper.data.local.db.entity.TagEntity
@@ -69,7 +71,9 @@ import com.azu.bookkeeper.data.local.db.entity.UnknownPageEntity
         // v1.4.0：PlatformRegistry 新架构三张表
         PlatformEntity::class,
         PageSignatureEntity::class,
-        UnknownPageEntity::class
+        UnknownPageEntity::class,
+        // v1.4.2：误报反馈持久化
+        RecognitionFeedbackEntity::class
     ],
     version = Constants.DATABASE_VERSION,
     exportSchema = false
@@ -111,4 +115,7 @@ abstract class BookkeeperDatabase : RoomDatabase() {
     abstract fun pageSignatureDao(): PageSignatureDao
 
     abstract fun unknownPageDao(): UnknownPageDao
+
+    // ---------- v1.4.2 误报反馈 ----------
+    abstract fun recognitionFeedbackDao(): RecognitionFeedbackDao
 }

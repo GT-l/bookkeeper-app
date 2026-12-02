@@ -82,12 +82,27 @@ class OverlayVerifyView @Inject constructor(
             note = "点一下就记好啦"
         )
 
-    /** 自动入账成功：轻提示，不询问、不需要点击，3 秒消失。 */
-    fun showSuccess(amountFen: Long, remark: String): Boolean = showInfo(
+    /**
+     * 自动入账成功：轻提示。
+     *
+     * v1.4.2：新增「记错了」按钮。用户不必进 App 翻账本删单——点一下就删除这笔账单，
+     * 并把「哪个页面记错了」回灌为负反馈样本，供自适应判定收敛该页面的识别策略。
+     * 不传 [onMisrecord] 时保持旧行为（纯提示、无按钮、3 秒消失）。
+     */
+    fun showSuccess(
+        amountFen: Long,
+        remark: String,
+        onMisrecord: (() -> Unit)? = null
+    ): Boolean = showConfirm(
         title = "记下啦 ${Money.format(amountFen)}",
         detail = remark.ifBlank { "账单已存入账本" },
-        note = "今天也有认真记账哦～",
-        autoDismissMs = SUCCESS_VISIBLE_MS
+        note = if (onMisrecord != null) "记错了就点下面，直接删掉～" else "今天也有认真记账哦～",
+        confirmLabel = "",   // 不设主按钮，避免把「记错了」做成醒目的绿色主操作
+        editLabel = if (onMisrecord != null) "记错了" else null,
+        onConfirm = {},
+        onEdit = { onMisrecord?.invoke() },
+        onDiscard = {},
+        autoDismissMs = if (onMisrecord != null) CORRECTION_VISIBLE_MS else SUCCESS_VISIBLE_MS
     )
 
     /** 纯提示（已跳过重复、已忽略等）：3 秒消失。 */
@@ -221,7 +236,8 @@ class OverlayVerifyView @Inject constructor(
                         letterSpacing = 0.02f
                     })
                 }
-                if (confirmLabel.isNotBlank()) {
+                // v1.4.2：允许只有次要按钮（「记错了」）没有主按钮的成功提示卡
+                if (confirmLabel.isNotBlank() || editLabel?.isNotBlank() == true) {
                     val actions = LinearLayout(host).apply {
                         orientation = LinearLayout.HORIZONTAL
                         setPadding(0, dp(16), 0, 0)
@@ -252,7 +268,9 @@ class OverlayVerifyView @Inject constructor(
                                 runCatching(block)
                             }
                         }
-                    actions.addView(pill(confirmLabel, true, onConfirm))
+                    if (confirmLabel.isNotBlank()) {
+                        actions.addView(pill(confirmLabel, true, onConfirm))
+                    }
                     editLabel?.takeIf { it.isNotBlank() }?.let { actions.addView(pill(it, false, onEdit)) }
                     actions.addView(pill("忽略", false, onDiscard))
                     card.addView(actions)
@@ -331,6 +349,8 @@ class OverlayVerifyView @Inject constructor(
 
     private companion object {
         const val SUCCESS_VISIBLE_MS = 3_200L
+        /** 带「记错了」按钮的卡片多留几秒，用户才来得及点（v1.4.2）。 */
+        const val CORRECTION_VISIBLE_MS = 8_000L
         const val INFO_VISIBLE_MS = 3_200L
         const val CONFIRM_VISIBLE_MS = 12_000L
     }

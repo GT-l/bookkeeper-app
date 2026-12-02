@@ -9,6 +9,7 @@ import com.azu.bookkeeper.core.Constants
 import com.azu.bookkeeper.data.local.db.BookkeeperDatabase
 import com.azu.bookkeeper.data.local.db.MIGRATION_1_2
 import com.azu.bookkeeper.data.local.db.MIGRATION_2_3
+import com.azu.bookkeeper.data.local.db.MIGRATION_3_4
 import com.azu.bookkeeper.data.local.db.dao.AccountDao
 import com.azu.bookkeeper.data.local.db.dao.AnnualBudgetDao
 import com.azu.bookkeeper.data.local.db.dao.BillDao
@@ -75,7 +76,7 @@ object DatabaseModule {
         BookkeeperDatabase::class.java,
         Constants.DATABASE_NAME
     ).openHelperFactory(factory)
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
         .build()
 
     @Provides
@@ -129,4 +130,8 @@ object DatabaseModule {
 
     @Provides
     fun provideUnknownPageDao(database: BookkeeperDatabase): com.azu.bookkeeper.data.local.db.dao.UnknownPageDao = database.unknownPageDao()
+
+    // v1.4.2：误报反馈持久化
+    @Provides
+    fun provideRecognitionFeedbackDao(database: BookkeeperDatabase): com.azu.bookkeeper.data.local.db.dao.RecognitionFeedbackDao = database.recognitionFeedbackDao()
 }

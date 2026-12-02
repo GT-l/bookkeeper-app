@@ -6,6 +6,8 @@ import com.azu.bookkeeper.automation.dedup.DuplicateDetector
 import com.azu.bookkeeper.automation.dedup.DuplicateRules
 import com.azu.bookkeeper.automation.dedup.PruneCaptureEventsUseCase
 import com.azu.bookkeeper.automation.dedup.SamePageGuard
+import com.azu.bookkeeper.automation.feedback.FeedbackAdaptionPolicy
+import com.azu.bookkeeper.automation.feedback.PageFingerprint
 import com.azu.bookkeeper.automation.ocr.ConfidenceCalculator
 import com.azu.bookkeeper.automation.ocr.ExtractedFields
 import com.azu.bookkeeper.automation.ocr.FieldExtractor
@@ -329,6 +331,20 @@ class CaptureCoordinator @Inject constructor(
             return@withContext
         }
 
+        // v1.4.2：用户纠错回灌的自适应闸门。
+        // 该页面误报已达阈值时不再自动入账，转人工校对；宁可漏记不可错记。
+        // 判定只读反馈明细，不改数据库、不改冻结词表；NONE 时行为与旧版完全一致。
+        val pageAction = verifier.pageAction(candidate)
+        if (pageAction != FeedbackAdaptionPolicy.Action.NONE) {
+            captureDao.markStatus(event.eventId, CaptureEventStatus.LOW_CONFIDENCE.code)
+            verifier.requestVerify(candidate)
+            Timber.d(
+                "adaptive gate eventId=%d action=%s hash=%s",
+                event.eventId, pageAction, PageFingerprint.of(candidate.packageName, candidate.rawText)
+            )
+            return@withContext
+        }
+
         val bill = buildBill(candidate, bookId)
         when (val result = billRepository.addWithBalanceTx(
             bill = bill,
@@ -339,7 +355,8 @@ class CaptureCoordinator @Inject constructor(
                 // 终态清理：自动入账成功后截图缓存不再需要，删除加密文件并丢弃内存候选中的路径
                 deleteCaptureFile(candidate.imagePath, "auto_bill_created")
                 // v1.3.1：高分自动入账后给一次轻打扰成功反馈（3 秒自消），不再「什么都不说」
-                verifier.notifyRecorded(candidate.amountFen ?: 0L, displayRemark)
+                // v1.4.2：把候选与 billId 一起交给提示卡，用户点「记错了」时可直接删单并回灌反馈
+                verifier.notifyRecorded(candidate, result.data)
                 Timber.d("auto bill created id=%d score=%.2f", result.data, score)
             }
             is Result.Error -> {

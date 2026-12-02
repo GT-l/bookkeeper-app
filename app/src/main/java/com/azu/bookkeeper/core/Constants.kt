@@ -9,8 +9,12 @@ object Constants {
      * v1.4.0 从 2 → 3：Migration_2_3 新建 platform_registry / page_signatures / unknown_pages
      * 三张表（PlatformRegistry + PageSignature + UnknownPage 新架构）。
      * 只加表，不改既有表结构，用户已有账单完全不受影响。
+     *
+     * v1.4.2 从 3 → 4：Migration_3_4 新建 recognition_feedback 表，持久化误报反馈（按
+     * page_hash / signature_id / event_time 建索引，刻意不存 textPreview：隐私 + 体积）。
+     * 同样只加表，不改既有表结构。
      */
-    const val DATABASE_VERSION = 3
+    const val DATABASE_VERSION = 4
     const val DATABASE_KEY_PREF = "bk_db_key_prefs"
     const val DATABASE_KEY_ENTRY = "passphrase"
 

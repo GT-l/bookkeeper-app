@@ -90,7 +90,16 @@ fun AboutScreen() {
                             fontWeight = FontWeight.SemiBold
                         )
                         ChangelogRow(
-                            version = "v1.4.1 · 最新",
+                            version = "v1.4.2 · 最新",
+                            items = listOf(
+                                "识别错了当场删：成功提示卡新增「记错了」，删账单并回灌负反馈",
+                                "自适应判定：滑动窗口 + 分层处置 + 7天恢复，误报多的页面转人工确认",
+                                "页面指纹归一化：同页不同金额/单号也能累计统计",
+                                "新增反馈表与 44 个单测，不存页面原文"
+                            )
+                        )
+                        ChangelogRow(
+                            version = "v1.4.1",
                             items = listOf(
                                 "修复首页「本月支出」跨月不刷新：回到前台自动切到当前自然月",
                                 "修复微信转账 / 收款结果页被旧门禁词表整轮跳过",

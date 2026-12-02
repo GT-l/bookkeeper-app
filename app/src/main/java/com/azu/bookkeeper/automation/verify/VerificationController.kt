@@ -2,11 +2,14 @@ package com.azu.bookkeeper.automation.verify
 
 import com.azu.bookkeeper.automation.capture.PaymentScene
 import com.azu.bookkeeper.automation.dedup.DuplicateDetector
+import com.azu.bookkeeper.automation.feedback.FeedbackAdaptionPolicy
+import com.azu.bookkeeper.automation.feedback.PageFingerprint
 import com.azu.bookkeeper.core.Result
 import com.azu.bookkeeper.core.Money
 import com.azu.bookkeeper.core.normalizeRemark
 import com.azu.bookkeeper.data.local.datastore.AutomationSettingsDataStore
 import com.azu.bookkeeper.data.local.db.dao.CaptureDao
+import com.azu.bookkeeper.data.local.db.dao.RecognitionFeedbackDao
 import com.azu.bookkeeper.data.local.file.EncryptedFileDataSource
 import com.azu.bookkeeper.data.mapper.toCandidate
 import com.azu.bookkeeper.domain.model.Bill
@@ -18,6 +21,8 @@ import com.azu.bookkeeper.domain.model.QuickCaptureRequest
 import com.azu.bookkeeper.domain.model.QuickEntry
 import com.azu.bookkeeper.domain.model.VerifyStatus
 import com.azu.bookkeeper.domain.repository.BillRepository
+import com.azu.bookkeeper.domain.usecase.feedback.MisrecordRequest
+import com.azu.bookkeeper.domain.usecase.feedback.ReportMisrecordUseCase
 import com.azu.bookkeeper.domain.repository.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,7 +61,9 @@ class VerificationController @Inject constructor(
     private val notifier: VerificationNotifier,
     private val overlay: OverlayVerifyView,
     private val dedup: DuplicateDetector,
-    private val encryptedFiles: EncryptedFileDataSource
+    private val encryptedFiles: EncryptedFileDataSource,
+    private val reportMisrecord: ReportMisrecordUseCase,
+    private val feedbackDao: RecognitionFeedbackDao
 ) {
 
     private val _requests = MutableSharedFlow<CaptureCandidate>(extraBufferCapacity = 16)
@@ -125,9 +132,73 @@ class VerificationController @Inject constructor(
         }
     }
 
-    /** 高置信度自动入账成功：底部轻卡片「记账成功」，不询问、3 秒自动消失。 */
-    fun notifyRecorded(amountFen: Long, remark: String) {
-        runCatching { overlay.showSuccess(amountFen, remark) }
+    /**
+     * 高置信度自动入账成功：底部轻卡片提示，并给用户一个当场纠错的入口。
+     *
+     * v1.4.2：过去用户发现记错只能打开 App 翻账本删除，识屏因此常被整个关掉。
+     * 现在卡片上直接给「记错了」——点一下删账单 + 回灌负反馈，不用离开当前支付页。
+     */
+    fun notifyRecorded(candidate: CaptureCandidate, billId: Long) {
+        val amountFen = candidate.amountFen ?: 0L
+        val remark = candidate.merchant
+        val onMisrecord: (() -> Unit)? = if (billId > 0L) {
+            { misrecord(candidate, billId) }
+        } else {
+            null
+        }
+        runCatching { overlay.showSuccess(amountFen, remark, onMisrecord) }
+    }
+
+    /** 用户点「记错了」：删除刚入账的账单，并把页面身份作为负反馈落库。 */
+    private fun misrecord(candidate: CaptureCandidate, billId: Long) {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            val result = reportMisrecord(
+                MisrecordRequest(
+                    billId = billId,
+                    packageName = candidate.packageName,
+                    rawText = candidate.rawText,
+                    sourcePage = SOURCE_OVERLAY_SUCCESS,
+                    eventTime = System.currentTimeMillis()
+                )
+            )
+            when (result) {
+                is Result.Success -> overlay.showInfo(
+                    title = "已删掉这笔，也记下了",
+                    detail = "这个页面再识别时会更谨慎，不用去账本里翻了",
+                    note = "反馈会逐步收敛识别规则",
+                    autoDismissMs = 4_000L
+                )
+                is Result.Error -> overlay.showInfo(
+                    title = "删除没成功",
+                    detail = result.error.userMessage.ifBlank { "请稍后再试" }
+                )
+                else -> Unit
+            }
+        }
+    }
+
+    /**
+     * v1.4.2：查询该页面在当前反馈下的处置动作。
+     *
+     * 只读反馈明细，不修改任何状态；判定算法收敛在纯函数 [FeedbackAdaptionPolicy] 中。
+     * SUPPRESS / REQUIRE_CONFIRM 都意味着「不再自动入账」，由调用方转人工校对。
+     */
+    suspend fun pageAction(candidate: CaptureCandidate): FeedbackAdaptionPolicy.Action {
+        val hash = PageFingerprint.of(candidate.packageName, candidate.rawText)
+        val now = System.currentTimeMillis()
+        val records = runCatching {
+            feedbackDao.listByHash(hash).map { entity ->
+                FeedbackAdaptionPolicy.FeedbackRecord(
+                    pageHash = entity.pageHash,
+                    wrong = entity.feedbackType == "wrong",
+                    timeMs = entity.eventTime
+                )
+            }
+        }.getOrDefault(emptyList())
+        val stats = FeedbackAdaptionPolicy.fold(records, now)[hash]
+            ?.let { FeedbackAdaptionPolicy.expire(it, now) }
+            ?: FeedbackAdaptionPolicy.PageStats()
+        return FeedbackAdaptionPolicy.evaluate(stats, now)
     }
 
     /** 确定重复已跳过：轻卡片提示；同一笔 8 秒内只提醒一次，避免事件潮连续弹。 */
@@ -332,5 +403,6 @@ class VerificationController @Inject constructor(
     private companion object {
         const val MAX_RAW_TEXT_LENGTH = 2000
         const val DUPLICATE_NOTICE_COOLDOWN_MS = 8_000L
+        const val SOURCE_OVERLAY_SUCCESS = "overlay_success"
     }
 }

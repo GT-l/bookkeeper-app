@@ -2,7 +2,7 @@
 
 **纯本地记账应用。** 手动记 / 自动识屏 / 一键补记三条路都能进账，数据用 SQLCipher 加密后只存在这台手机上；只有你在关于页主动点「检查更新」时才会联网读取 GitHub Releases。
 
-当前版本 **v1.4.3**（versionCode 51，Release 包，Android 8.0+）
+当前版本 **v1.4.4**（versionCode 52，Release 包，Android 8.0+）
 
 > 发布包为 release 构建（`debuggable = false`），签名与旧包一致，可直接覆盖安装，账单不丢。
 

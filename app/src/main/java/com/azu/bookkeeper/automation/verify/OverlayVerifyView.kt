@@ -71,13 +71,21 @@ class OverlayVerifyView @Inject constructor(
     }
 
     /** 校对链原有入口：低置信度候选的底部确认卡片。 */
-    fun show(candidate: CaptureCandidate, onConfirm: () -> Unit, onDiscard: () -> Unit): Boolean =
+    fun show(
+        candidate: CaptureCandidate,
+        onConfirm: () -> Unit,
+        onDiscard: () -> Unit,
+        onMisrecord: (() -> Unit)? = null
+    ): Boolean =
         showConfirm(
             title = "要记下这一笔吗？",
             detail = "${candidate.amountFen?.let { Money.format(it) }.orEmpty()} ${candidate.merchant}".trim(),
             confirmLabel = "记一笔",
             editLabel = null,
+            // v1.4.3：还没入账也能标「记错了」，只回灌负反馈、不删单
+            misrecordLabel = if (onMisrecord != null) "记错了" else null,
             onConfirm = onConfirm,
+            onMisrecord = { onMisrecord?.invoke() },
             onDiscard = onDiscard,
             note = "点一下就记好啦"
         )
@@ -128,8 +136,11 @@ class OverlayVerifyView @Inject constructor(
         detail: String,
         confirmLabel: String = "记账",
         editLabel: String? = "修改",
+        /** v1.4.3：确认卡片上的「记错了」次要按钮；为空则不渲染。 */
+        misrecordLabel: String? = null,
         onConfirm: () -> Unit,
         onEdit: () -> Unit = {},
+        onMisrecord: () -> Unit = {},
         onDiscard: () -> Unit = {},
         note: String = "",
         autoDismissMs: Long = CONFIRM_VISIBLE_MS
@@ -237,7 +248,10 @@ class OverlayVerifyView @Inject constructor(
                     })
                 }
                 // v1.4.2：允许只有次要按钮（「记错了」）没有主按钮的成功提示卡
-                if (confirmLabel.isNotBlank() || editLabel?.isNotBlank() == true) {
+                // v1.4.3：确认卡在「修改」之外再支持一个「记错了」次要按钮
+                if (confirmLabel.isNotBlank() || editLabel?.isNotBlank() == true ||
+                    misrecordLabel?.isNotBlank() == true
+                ) {
                     val actions = LinearLayout(host).apply {
                         orientation = LinearLayout.HORIZONTAL
                         setPadding(0, dp(16), 0, 0)
@@ -272,6 +286,9 @@ class OverlayVerifyView @Inject constructor(
                         actions.addView(pill(confirmLabel, true, onConfirm))
                     }
                     editLabel?.takeIf { it.isNotBlank() }?.let { actions.addView(pill(it, false, onEdit)) }
+                    misrecordLabel?.takeIf { it.isNotBlank() }?.let {
+                        actions.addView(pill(it, false, onMisrecord))
+                    }
                     actions.addView(pill("忽略", false, onDiscard))
                     card.addView(actions)
                 }

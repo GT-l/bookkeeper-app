@@ -94,6 +94,21 @@ class ReportMisrecordUseCaseTest {
     }
 
     @Test
+    fun `确认弹窗未入账时只写反馈不删账单`() = runBlocking {
+        val result = useCase(
+            request(billId = 0L, sourcePage = "verify_confirm").copy(deleteRecordedBill = false)
+        )
+
+        assertTrue(result is Result.Success)
+        coVerify(exactly = 0) { deleteBill(any()) }
+        val feedback = capturedFeedback()
+        assertEquals(0L, feedback.billId)
+        assertEquals("verify_confirm", feedback.sourcePage)
+        assertEquals(PageFingerprint.of("com.tencent.mm", "微信支付 12.00 元"), feedback.pageHash)
+        assertEquals("wrong", feedback.feedbackType)
+    }
+
+    @Test
     fun `指纹取PageFingerprint归一化值而非原文`() = runBlocking {
         val raw = "  微信支付  12.00元  "
 

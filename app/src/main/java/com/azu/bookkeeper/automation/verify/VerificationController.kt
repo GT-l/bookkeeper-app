@@ -4,6 +4,7 @@ import com.azu.bookkeeper.automation.capture.PaymentScene
 import com.azu.bookkeeper.automation.dedup.DuplicateDetector
 import com.azu.bookkeeper.automation.feedback.FeedbackAdaptionPolicy
 import com.azu.bookkeeper.automation.feedback.PageFingerprint
+import com.azu.bookkeeper.BuildConfig
 import com.azu.bookkeeper.core.Result
 import com.azu.bookkeeper.core.Money
 import com.azu.bookkeeper.core.normalizeRemark
@@ -125,7 +126,10 @@ class VerificationController @Inject constructor(
                 merchant = if (duplicate) "可能是重复记账 · ${candidate.merchant}" else candidate.merchant
             ),
             onConfirm = { submitFromOverlay(candidate) },
-            onDiscard = { discardFromOverlay(candidate.eventId) }
+            onDiscard = { discardFromOverlay(candidate.eventId) },
+            // v1.4.3：还没入账的确认弹窗也允许「记错了」——只登记负反馈，不删账单。
+            // 重复提醒本身不是识别错误，不提供该入口。
+            onMisrecord = if (duplicate) null else ({ misrecordFromConfirm(candidate) })
         )
         if (!overlayShown) {
             notifier.showTransientVerify(candidate.amountFen, candidate.merchant, duplicate)
@@ -147,6 +151,50 @@ class VerificationController @Inject constructor(
             null
         }
         runCatching { overlay.showSuccess(amountFen, remark, onMisrecord) }
+    }
+
+    /**
+     * v1.4.3：确认弹窗点「记错了」。
+     *
+     * 此时账单还没入账，所以走 [ReportMisrecordUseCase] 的「只写反馈、不删账单」分支；
+     * 页面指纹与自动入账时完全一致（同一 packageName + rawText），
+     * 因此这条负反馈会进入 v1.4.2 的滑动窗口，参与下次的处置权重。
+     * 无论反馈是否成功，用户已经明确「不记」，事件都必须进入 DISCARDED 终态。
+     */
+    suspend fun reportMisrecordFromConfirm(candidate: CaptureCandidate): Result<Unit> {
+        val result = reportMisrecord(
+            MisrecordRequest(
+                billId = 0L,
+                packageName = candidate.packageName,
+                rawText = candidate.rawText,
+                sourcePage = SOURCE_VERIFY_CONFIRM,
+                eventTime = System.currentTimeMillis(),
+                appVersion = BuildConfig.VERSION_NAME,
+                deleteRecordedBill = false
+            )
+        )
+        discardEvent(candidate.eventId, "verify_confirm_misrecord")
+        return result
+    }
+
+    /** 悬浮窗确认弹窗的「记错了」：登记负反馈 + 丢弃事件，并给一张轻提示。 */
+    private fun misrecordFromConfirm(candidate: CaptureCandidate) {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            val result = reportMisrecordFromConfirm(candidate)
+            when (result) {
+                is Result.Success -> overlay.showInfo(
+                    title = "这次不记，也记下了",
+                    detail = "这个页面会变得更谨慎，下次识别更准",
+                    note = "已在本地学习，不会上传",
+                    autoDismissMs = 4_000L
+                )
+                is Result.Error -> overlay.showInfo(
+                    title = "这次不记了",
+                    detail = result.error.userMessage.ifBlank { "反馈暂未记下，稍后会自动重试" }
+                )
+                else -> Unit
+            }
+        }
     }
 
     /** 用户点「记错了」：删除刚入账的账单，并把页面身份作为负反馈落库。 */
@@ -283,15 +331,20 @@ class VerificationController @Inject constructor(
     }
 
     private fun discardFromOverlay(eventId: Long) {
-        pendingQuickEventIds.remove(eventId)
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            captureDao.markStatus(eventId, CaptureEventStatus.DISCARDED.code)
-            // DISCARDED 终态：校对已被用户放弃，截图缓存随之清理
-            deleteCaptureImage(
-                imagePath = captureDao.findByEventId(eventId)?.imagePath.orEmpty(),
-                reason = "overlay_discarded"
-            )
+            discardEvent(eventId, "overlay_discarded")
         }
+    }
+
+    /** 把待校对事件置 DISCARDED 终态并清理截图缓存（确认弹窗「忽略 / 记错了」共用）。 */
+    private suspend fun discardEvent(eventId: Long, reason: String) {
+        pendingQuickEventIds.remove(eventId)
+        captureDao.markStatus(eventId, CaptureEventStatus.DISCARDED.code)
+        // DISCARDED 终态：校对已被用户放弃，截图缓存随之清理
+        deleteCaptureImage(
+            imagePath = captureDao.findByEventId(eventId)?.imagePath.orEmpty(),
+            reason = reason
+        )
     }
 
     /**
@@ -421,5 +474,6 @@ class VerificationController @Inject constructor(
         const val MAX_RAW_TEXT_LENGTH = 2000
         const val DUPLICATE_NOTICE_COOLDOWN_MS = 8_000L
         const val SOURCE_OVERLAY_SUCCESS = "overlay_success"
+        const val SOURCE_VERIFY_CONFIRM = "verify_confirm"
     }
 }

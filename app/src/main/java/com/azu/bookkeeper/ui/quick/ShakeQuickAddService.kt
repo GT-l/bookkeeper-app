@@ -17,6 +17,7 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.azu.bookkeeper.MainActivity
+import com.azu.bookkeeper.BuildConfig
 import com.azu.bookkeeper.R
 import com.azu.bookkeeper.automation.verify.OverlayVerifyView
 import com.azu.bookkeeper.core.Constants
@@ -25,7 +26,10 @@ import com.azu.bookkeeper.core.CaptureFailReason
 import com.azu.bookkeeper.core.CaptureReport
 import com.azu.bookkeeper.core.DiagnosticStep
 import com.azu.bookkeeper.core.Money
+import com.azu.bookkeeper.core.Result
 import com.azu.bookkeeper.core.getOrNull
+import com.azu.bookkeeper.domain.usecase.feedback.MisrecordRequest
+import com.azu.bookkeeper.domain.usecase.feedback.ReportMisrecordUseCase
 import com.azu.bookkeeper.core.NotifyGuard
 import com.azu.bookkeeper.core.QuickGestureCache
 import com.azu.bookkeeper.core.ShakeActions
@@ -352,14 +356,23 @@ class ShakeQuickAddService : Service() {
                         rawText = outcome.rawText,
                         captureType = outcome.captureType,
                         // v1.3.19：收款/到账类页面按收入入账，不再一律记成支出
-                        billType = outcome.billType
+                        billType = outcome.billType,
+                        // v1.4.4：落来源包名，首页删单时也能对齐同一页面
+                        sourcePackage = outcome.packageName
                     )
                 }.getOrNull()?.getOrNull()
             }
             if (billId != null) {
                 // v1.3.1：成功反馈统一走屏幕底部轻卡片（3 秒自消），
                 // 不再 Toast + 常驻通知栏两段打扰。
-                runCatching { entryPoint.overlayVerify().showSuccess(amount, outcome.remark) }
+                // v1.4.3：和主识屏链路一样给「记错了」——删除这笔 + 回灌负反馈。
+                runCatching {
+                    entryPoint.overlayVerify().showSuccess(
+                        amount,
+                        outcome.remark,
+                        onMisrecord = { reportRecordedMisrecord(outcome, billId) }
+                    )
+                }
                 com.azu.bookkeeper.core.CaptureLog.i(
                     applicationContext, "CAPTURE",
                     "自动记账成功 billId=$billId amount=$amount conf=${outcome.confidence}" +
@@ -383,8 +396,11 @@ class ShakeQuickAddService : Service() {
                 detail = "${Money.format(amount)} ${outcome.merchant}".trim(),
                 confirmLabel = "记账",
                 editLabel = "修改",
+                // v1.4.3：还没入账也能标「记错了」，只回灌负反馈
+                misrecordLabel = "记错了",
                 onConfirm = { autoRecord(outcome, capture, amount) },
                 onEdit = { openCaptureForm(capture, amount, outcome.remark, "请确认金额") },
+                onMisrecord = { reportUnrecordedMisrecord(outcome) },
                 onDiscard = {
                     com.azu.bookkeeper.core.CaptureLog.i(
                         applicationContext, "CAPTURE", "用户忽略识屏结果 amount=$amount"
@@ -393,6 +409,65 @@ class ShakeQuickAddService : Service() {
             )
         }.getOrDefault(false)
         if (!shown) showConfirmFallbackNotification(amount, outcome, "")
+    }
+
+    /**
+     * v1.4.3：确认卡点「记错了」——这笔还没入账，只把页面负反馈写进
+     * v1.4.2 的 recognition_feedback 闭环，不产生账单。
+     */
+    private fun reportUnrecordedMisrecord(outcome: CaptureOutcome) {
+        scope.launch {
+            val result = runCatching {
+                entryPoint.reportMisrecord()(
+                    MisrecordRequest(
+                        billId = 0L,
+                        packageName = outcome.packageName,
+                        rawText = outcome.rawText,
+                        sourcePage = "shake_confirm",
+                        appVersion = BuildConfig.VERSION_NAME,
+                        deleteRecordedBill = false
+                    )
+                )
+            }.getOrNull()
+            runCatching {
+                entryPoint.overlayVerify().showInfo(
+                    title = "这次不记，也记下了",
+                    detail = if (result is Result.Success) {
+                        "这个页面会变得更谨慎，下次识别更准"
+                    } else {
+                        "反馈暂未记下，稍后会自动重试"
+                    },
+                    note = "已在本地学习，不会上传",
+                    autoDismissMs = 4_000L
+                )
+            }
+        }
+    }
+
+    /** v1.4.3：自动记账成功卡点「记错了」——删除这笔账单并写负反馈。 */
+    private fun reportRecordedMisrecord(outcome: CaptureOutcome, billId: Long) {
+        scope.launch {
+            val result = runCatching {
+                entryPoint.reportMisrecord()(
+                    MisrecordRequest(
+                        billId = billId,
+                        packageName = outcome.packageName,
+                        rawText = outcome.rawText,
+                        sourcePage = "shake_success",
+                        appVersion = BuildConfig.VERSION_NAME
+                    )
+                )
+            }.getOrNull()
+            val failedMessage = (result as? Result.Error)?.error?.userMessage
+                ?.ifBlank { "请稍后再试" }
+            runCatching {
+                entryPoint.overlayVerify().showInfo(
+                    title = if (result is Result.Success) "已删掉这笔，也记下了" else "删除没成功",
+                    detail = failedMessage ?: "这个页面会变得更谨慎，下次识别更准",
+                    autoDismissMs = 4_000L
+                )
+            }
+        }
     }
 
     /** 无悬浮窗权限的兜底：只发普通通知，**点击才**打开确认页，绝不自动把 App 拉到前台。 */
@@ -404,7 +479,8 @@ class ShakeQuickAddService : Service() {
         runCatching {
             val intent = QuickConfirmActivity.intent(
                 this, amount, outcome.merchant, outcome.confidence,
-                goods = outcome.goods, duplicate = duplicate
+                goods = outcome.goods, duplicate = duplicate,
+                rawText = outcome.rawText, packageName = outcome.packageName
             )
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or
                 (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
@@ -747,4 +823,5 @@ interface ShakeActionEntryPoint {
     fun captureProgress(): CaptureProgressNotifier
     fun autoRecord(): com.azu.bookkeeper.domain.usecase.bill.AutoRecordUseCase
     fun overlayVerify(): OverlayVerifyView
+    fun reportMisrecord(): ReportMisrecordUseCase
 }

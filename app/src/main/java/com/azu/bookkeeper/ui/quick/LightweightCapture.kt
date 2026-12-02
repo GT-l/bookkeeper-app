@@ -46,6 +46,8 @@ data class CaptureOutcome(
     val confidence: Float = 0f,
     val captureType: CaptureType = CaptureType.NONE,
     val rawText: String = "",
+    /** v1.4.3：节点读屏时的来源包名，供「记错了」对齐页面指纹；截屏兜底时可能为空。 */
+    val packageName: String = "",
     val goods: String = "",
     /**
      * v1.3.19：收入还是支出。
@@ -125,6 +127,8 @@ class LightweightCapture @Inject constructor(
             }.getOrDefault(false)
             val steps = mutableListOf<DiagnosticStep>()
             val startedAt = System.currentTimeMillis()
+            // 节点读屏拿到的来源包名，供「记错了」的页面指纹使用（v1.4.3）
+            var pagePackage = ""
 
             fun record(reason: CaptureFailReason?, rawText: String) {
                 runCatching {
@@ -212,6 +216,7 @@ class LightweightCapture @Inject constructor(
                             confidence = confidence,
                             captureType = captureType,
                             rawText = rawText,
+                            packageName = pagePackage,
                             goods = goods,
                             billType = billType,
                             goodsWarning = goodsWarning
@@ -232,6 +237,7 @@ class LightweightCapture @Inject constructor(
                     }
                     if (snapshot != null && snapshot.text.isNotBlank()) {
                         rawText = snapshot.text
+                        pagePackage = snapshot.packageName
                         steps += DiagnosticStep(
                             "读屏节点", true,
                             "${snapshot.nodeCount} 个文本节点 / ${snapshot.text.length} 字 / ${snapshot.packageName}"

@@ -19,6 +19,8 @@
     <string name="shortcut_quick_add_short">记一笔</string>
     <string name="shortcut_quick_add_long">快速记一笔</string>
     <string name="quick_add">记一笔</string>
+    <!-- v1.4.3：通知栏一键识屏记账 -->
+    <string name="recognition_capture">识屏记账</string>
 
     <!-- 自动化能力说明（增量架构 §8 固定文案，禁止暗示「无感检测已实现」） -->
     <string name="automation_capability_title">能做什么</string>

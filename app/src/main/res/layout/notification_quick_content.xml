@@ -73,6 +73,17 @@
             android:textSize="13sp"
             android:textStyle="bold" />
 
+        <!-- v1.4.3：一键识屏记账，无需先打开 App -->
+        <TextView
+            android:id="@+id/nf_capture_now"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingEnd="16dp"
+            android:text="@string/recognition_capture"
+            android:textColor="#C74372"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
         <TextView
             android:id="@+id/nf_ball_toggle"
             android:layout_width="wrap_content"

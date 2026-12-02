@@ -55,7 +55,9 @@ class AutoRecordUseCase @Inject constructor(
         rawText: String = "",
         captureType: CaptureType = CaptureType.ACCESSIBILITY_TEXT,
         // v1.3.19：以前写死 EXPENSE，摇一摇识别到的「微信收款」也被记成支出
-        billType: BillType = BillType.EXPENSE
+        billType: BillType = BillType.EXPENSE,
+        // v1.4.4：识屏来源包名，首页 / 成功卡「记错了」都用它对齐页面指纹
+        sourcePackage: String = ""
     ): Result<Long> {
         if (amountFen <= 0L) {
             return Result.Error(
@@ -83,6 +85,7 @@ class AutoRecordUseCase @Inject constructor(
             captureType = captureType,
             ocrConfidence = confidence,
             ocrRawText = rawText.take(500),
+            sourcePackage = sourcePackage,
             verifyStatus = VerifyStatus.AUTO_PASSED
         )
         return addBill(bill)

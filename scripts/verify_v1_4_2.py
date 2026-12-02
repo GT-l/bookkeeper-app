@@ -49,10 +49,10 @@ db = read("app/src/main/java/com/azu/bookkeeper/data/local/db/BookkeeperDatabase
 db_module = read("app/src/main/java/com/azu/bookkeeper/core/di/DatabaseModule.kt")
 migrations_kt = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migrations.kt")
 
-check("T-VER-01 versionCode 51", "versionCode = 51" in gradle)
-check("T-VER-02 versionName 1.4.3", 'versionName = "1.4.3"' in gradle)
-check("T-VER-03 Release tag v1.4.3", "tag_name: v1.4.3" in workflow)
-check("T-VER-04 Release name 1.4.3", "少花点儿 v1.4.3" in workflow)
+check("T-VER-01 versionCode 52", "versionCode = 52" in gradle)
+check("T-VER-02 versionName 1.4.4", 'versionName = "1.4.4"' in gradle)
+check("T-VER-03 Release tag v1.4.4", "tag_name: v1.4.4" in workflow)
+check("T-VER-04 Release name 1.4.4", "少花点儿 v1.4.4" in workflow)
 check("T-VER-05 DATABASE_VERSION 5", "DATABASE_VERSION = 5" in constants)
 check("T-VER-06 Migration 2→3 存在", os.path.isfile(
     "app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_2_3.kt"))
@@ -245,12 +245,13 @@ check("T-PARSER-IMPL-05 全部 needsReviewReason",
 # ============================================================
 check("T-CI-01 静态测试脚本路径 v1.4.2",
       "verify_v1_4_2.py" in workflow)
-check("T-CI-02 Release body 含无障碍误报修复",
-      "不再误弹" in workflow and "10 分钟没有无障碍事件" in workflow)
-check("T-CI-03 Release body 含首页「又记错了！」",
-      "又记错了" in workflow and "recognition_feedback" in workflow)
-check("T-CI-04 Release body 含 Migration 4→5",
-      "Migration 4→5" in workflow or "source_package" in workflow)
+check("T-CI-02 Release body 含确认弹窗纠错",
+      "确认「要不要记这一笔」时也能说「记错了」" in workflow
+      and "recognition_feedback" in workflow)
+check("T-CI-03 Release body 含通知栏识屏记账",
+      "识屏记账" in workflow and "QuickScreenCaptureActivity" in workflow)
+check("T-CI-04 Release body 含无结构变更说明",
+      "数据库版本仍为 5" in workflow or "不改数据库结构" in workflow)
 
 # ============================================================
 # 11. 安全硬原则检查
@@ -391,6 +392,42 @@ check("T-HOME-08 Migration 4→5 只加列",
 check("T-HOME-09 Migration 4→5 已注册", "MIGRATION_4_5" in db_module)
 check("T-HOME-10 自动入账落来源包名", "sourcePackage = candidate.packageName" in coord)
 check("T-HOME-11 校对入账落来源包名", "sourcePackage = candidate.packageName" in controller)
+
+# ============================================================
+# 15. v1.4.3 增量：确认弹窗「记错了」+ 通知栏一键识屏
+# ============================================================
+feedback_usecase = read("app/src/main/java/com/azu/bookkeeper/domain/usecase/feedback/ReportMisrecordUseCase.kt")
+check("T-MIS-01 未入账纠错只写反馈", "deleteRecordedBill" in feedback_usecase
+      and "request.billId > 0L" in feedback_usecase)
+overlay_view = read("app/src/main/java/com/azu/bookkeeper/automation/verify/OverlayVerifyView.kt")
+check("T-MIS-02 确认卡支持记错了", "misrecordLabel" in overlay_view
+      and "onMisrecord" in overlay_view)
+verify_ctrl = read("app/src/main/java/com/azu/bookkeeper/automation/verify/VerificationController.kt")
+check("T-MIS-03 悬浮确认走同一负反馈", "reportMisrecordFromConfirm" in verify_ctrl
+      and "deleteRecordedBill = false" in verify_ctrl)
+verify_dialog = read("app/src/main/java/com/azu/bookkeeper/automation/verify/VerificationDialog.kt")
+check("T-MIS-04 前台确认弹窗含记错了", "记错了" in verify_dialog
+      and "onMisrecord" in verify_dialog)
+shake = read("app/src/main/java/com/azu/bookkeeper/ui/quick/ShakeQuickAddService.kt")
+check("T-MIS-05 摇一摇确认/成功卡含记错了", "misrecordLabel" in shake
+      and "reportRecordedMisrecord" in shake and "reportUnrecordedMisrecord" in shake)
+quick_confirm = read("app/src/main/java/com/azu/bookkeeper/ui/quick/QuickConfirmActivity.kt")
+check("T-MIS-06 兜底确认页含记错了", "记错了" in quick_confirm
+      and "reportMisrecord" in quick_confirm)
+light = read("app/src/main/java/com/azu/bookkeeper/ui/quick/LightweightCapture.kt")
+check("T-MIS-07 识屏结果带来源包名", "packageName" in light and "pagePackage" in light)
+
+notif_layout = read("app/src/main/res/layout/notification_quick_content.xml")
+check("T-NOTIF-01 通知含识屏记账按钮", "nf_capture_now" in notif_layout)
+service = read("app/src/main/java/com/azu/bookkeeper/automation/service/AutoCaptureForegroundService.kt")
+check("T-NOTIF-02 通知按钮已接线", "nf_capture_now" in service
+      and "QuickScreenCaptureActivity" in service)
+check("T-NOTIF-03 识屏落地页存在", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/ui/quick/QuickScreenCaptureActivity.kt"))
+manifest = read("app/src/main/AndroidManifest.xml")
+check("T-NOTIF-04 落地页已注册", "QuickScreenCaptureActivity" in manifest)
+check("T-NOTIF-05 一键识屏复用 LightweightCapture",
+      "captureIntoForm" in read("app/src/main/java/com/azu/bookkeeper/ui/quick/QuickScreenCaptureActivity.kt"))
 
 # ============================================================
 # 汇总

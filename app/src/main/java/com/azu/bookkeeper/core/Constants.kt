@@ -16,6 +16,9 @@ object Constants {
      *
      * v1.4.3 从 4 → 5：Migration_4_5 给 bills 增加 source_package 列（默认空串），
      * 让首页「又记错了！」能对齐识屏入账时的页面指纹；不重建表、不动既有列。
+     *
+     * v1.4.4 不涉及数据库结构：确认弹窗的负反馈复用 recognition_feedback，
+     * 通知栏一键识屏复用现有账单 / 识屏表。
      */
     const val DATABASE_VERSION = 5
     const val DATABASE_KEY_PREF = "bk_db_key_prefs"

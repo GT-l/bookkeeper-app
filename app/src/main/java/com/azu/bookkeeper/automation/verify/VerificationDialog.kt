@@ -1,6 +1,8 @@
 package com.azu.bookkeeper.automation.verify
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
@@ -67,6 +69,14 @@ class VerificationDialogViewModel @Inject constructor(
         }
     }
 
+    /** v1.4.3：确认弹窗点「记错了」——未入账，只登记负反馈并丢弃该事件。 */
+    fun misrecord(candidate: CaptureCandidate) {
+        _current.value = null
+        viewModelScope.launch {
+            controller.reportMisrecordFromConfirm(candidate)
+        }
+    }
+
     /** 用户点「一键补记」：带预填字段和事件 ID 进入表单；此处不写库。 */
     fun quickCapture(candidate: CaptureCandidate) {
         controller.requestQuickCapture(candidate)
@@ -103,6 +113,7 @@ fun VerificationDialogHost(viewModel: VerificationDialogViewModel = hiltViewMode
                 )
             },
             onDiscard = { viewModel.discard(c.eventId) },
+            onMisrecord = { viewModel.misrecord(c) },
             onQuickCapture = { viewModel.quickCapture(c) }
         )
     }
@@ -113,6 +124,7 @@ private fun VerificationDialogContent(
     candidate: CaptureCandidate,
     onConfirm: (Long, String) -> Unit,
     onDiscard: () -> Unit,
+    onMisrecord: () -> Unit,
     onQuickCapture: () -> Unit
 ) {
     var amountText by remember(candidate.eventId) {
@@ -162,6 +174,12 @@ private fun VerificationDialogContent(
                 if (fen != null && fen > 0L) onConfirm(fen, merchantText.trim())
             }) { Text("确认入账") }
         },
-        dismissButton = { TextButton(onClick = onDiscard) { Text("忽略") } }
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                // v1.4.3：还没入账也能标「记错了」，复用同一套负反馈
+                TextButton(onClick = onMisrecord) { Text("记错了") }
+                TextButton(onClick = onDiscard) { Text("忽略") }
+            }
+        }
     )
 }

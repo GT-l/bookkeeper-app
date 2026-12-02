@@ -408,12 +408,22 @@ class AutoCaptureForegroundService : Service() {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 flags
             )
+            // v1.4.3：一键主动识屏记账，点完直接读当前页面，不用先打开 App
+            val captureNowIntent = android.app.PendingIntent.getActivity(
+                context,
+                Constants.FOREGROUND_SERVICE_ID + 4,
+                Intent(context, com.azu.bookkeeper.ui.quick.QuickScreenCaptureActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                flags
+            )
             views.setOnClickPendingIntent(R.id.nf_root, contentIntent)
             views.setViewVisibility(
                 R.id.nf_quick_add,
                 if (prefs.showQuickAdd) View.VISIBLE else View.GONE
             )
             views.setOnClickPendingIntent(R.id.nf_quick_add, quickIntent)
+            views.setViewVisibility(R.id.nf_capture_now, View.VISIBLE)
+            views.setOnClickPendingIntent(R.id.nf_capture_now, captureNowIntent)
             views.setViewVisibility(
                 R.id.nf_ball_toggle,
                 if (prefs.showBallToggle) View.VISIBLE else View.GONE
@@ -444,6 +454,13 @@ class AutoCaptureForegroundService : Service() {
                         R.drawable.ic_quick_add,
                         context.getString(R.string.quick_add),
                         quickIntent
+                    ).build()
+                )
+                .addAction(
+                    NotificationCompat.Action.Builder(
+                        R.drawable.ic_quick_add,
+                        context.getString(R.string.recognition_capture),
+                        captureNowIntent
                     ).build()
                 )
                 .build()

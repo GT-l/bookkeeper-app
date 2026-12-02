@@ -35,6 +35,8 @@ import com.azu.bookkeeper.core.getOrNull
 import com.azu.bookkeeper.domain.model.QuickCaptureRequest
 import com.azu.bookkeeper.domain.model.QuickEntry
 import com.azu.bookkeeper.domain.usecase.bill.AutoRecordUseCase
+import com.azu.bookkeeper.domain.usecase.feedback.MisrecordRequest
+import com.azu.bookkeeper.domain.usecase.feedback.ReportMisrecordUseCase
 import com.azu.bookkeeper.ui.common.CuteOutlinedButton
 import com.azu.bookkeeper.ui.common.CutePrimaryButton
 import com.azu.bookkeeper.ui.theme.BookkeeperTheme
@@ -74,6 +76,8 @@ class QuickConfirmActivity : ComponentActivity() {
         val goods = intent.getStringExtra(EXTRA_GOODS).orEmpty()
         val confidence = intent.getFloatExtra(EXTRA_CONFIDENCE, 0f)
         val duplicate = intent.getStringExtra(EXTRA_DUPLICATE).orEmpty()
+        val rawText = intent.getStringExtra(EXTRA_RAW_TEXT).orEmpty()
+        val packageName = intent.getStringExtra(EXTRA_PACKAGE_NAME).orEmpty()
         if (amountFen <= 0L) {
             finish()
             return
@@ -90,6 +94,7 @@ class QuickConfirmActivity : ComponentActivity() {
                     duplicate = duplicate,
                     onConfirm = { confirm(amountFen, merchant, goods, confidence) },
                     onEdit = { openForm(amountFen, merchant, goods) },
+                    onMisrecord = { misrecord(rawText, packageName) },
                     onDismiss = { finish() }
                 )
             }
@@ -133,6 +138,47 @@ class QuickConfirmActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * v1.4.3：点「记错了」——这笔还没入账，只登记页面负反馈，不产生账单。
+     * 和首页删除 / 成功卡片共用 v1.4.2 的 [ReportMisrecordUseCase] 与 recognition_feedback。
+     */
+    private fun misrecord(rawText: String, packageName: String) {
+        val reporter = runCatching {
+            EntryPointAccessors.fromApplication(
+                application, QuickConfirmEntryPoint::class.java
+            ).reportMisrecord()
+        }.getOrNull()
+        if (reporter == null) {
+            Toast.makeText(this, "这次不记了", Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
+        lifecycleScope.launch {
+            val ok = runCatching {
+                reporter(
+                    MisrecordRequest(
+                        billId = 0L,
+                        packageName = packageName,
+                        rawText = rawText,
+                        sourcePage = "quick_confirm",
+                        appVersion = com.azu.bookkeeper.BuildConfig.VERSION_NAME,
+                        deleteRecordedBill = false
+                    )
+                )
+            }.getOrNull()
+            Toast.makeText(
+                this@QuickConfirmActivity,
+                if (ok is com.azu.bookkeeper.core.Result.Success) {
+                    "这次不记了，已记下这次识别错误"
+                } else {
+                    "这次不记了"
+                },
+                Toast.LENGTH_SHORT
+            ).show()
+            finish()
+        }
+    }
+
     private fun openForm(amountFen: Long, merchant: String, goods: String) {
         val remark = com.azu.bookkeeper.core.composeRemark(merchant, goods)
         runCatching {
@@ -163,6 +209,8 @@ class QuickConfirmActivity : ComponentActivity() {
         private const val EXTRA_GOODS = "extra_goods"
         private const val EXTRA_CONFIDENCE = "extra_confidence"
         private const val EXTRA_DUPLICATE = "extra_duplicate"
+        private const val EXTRA_RAW_TEXT = "extra_raw_text"
+        private const val EXTRA_PACKAGE_NAME = "extra_package_name"
 
         fun intent(
             context: Context,
@@ -170,7 +218,9 @@ class QuickConfirmActivity : ComponentActivity() {
             merchant: String,
             confidence: Float,
             goods: String = "",
-            duplicate: String = ""
+            duplicate: String = "",
+            rawText: String = "",
+            packageName: String = ""
         ): Intent = Intent(context, QuickConfirmActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             putExtra(EXTRA_AMOUNT, amountFen)
@@ -178,6 +228,8 @@ class QuickConfirmActivity : ComponentActivity() {
             putExtra(EXTRA_GOODS, goods)
             putExtra(EXTRA_CONFIDENCE, confidence)
             putExtra(EXTRA_DUPLICATE, duplicate)
+            putExtra(EXTRA_RAW_TEXT, rawText)
+            putExtra(EXTRA_PACKAGE_NAME, packageName)
         }
     }
 }
@@ -187,6 +239,7 @@ class QuickConfirmActivity : ComponentActivity() {
 @InstallIn(SingletonComponent::class)
 interface QuickConfirmEntryPoint {
     fun autoRecord(): AutoRecordUseCase
+    fun reportMisrecord(): ReportMisrecordUseCase
 }
 
 @Composable
@@ -197,6 +250,7 @@ private fun ConfirmCard(
     duplicate: String,
     onConfirm: () -> Unit,
     onEdit: () -> Unit,
+    onMisrecord: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val noRipple = remember { MutableInteractionSource() }
@@ -305,6 +359,10 @@ private fun ConfirmCard(
                             )
                         }
                     } else {
+                        CuteOutlinedButton(
+                            onClick = onMisrecord,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("记错了", maxLines = 1, softWrap = false) }
                         CuteOutlinedButton(
                             onClick = onEdit,
                             modifier = Modifier.weight(1f)

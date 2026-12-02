@@ -103,7 +103,7 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          ERR=$(grep -E '^e: file:///' test-run.log | head -1 | sed 's#e: file:///home/runner/work/bookkeeper-app/bookkeeper-app/##' | tr -cd '[:alnum:] _.:/-' | cut -c1-140)
+          ERR=$(grep -E '^e: file:///' test-run.log | head -1 | sed 's#e: file:///home/runner/work/bookkeeper-app/bookkeeper-app/##' | tr -cd '[:alnum:] _.-' | cut -c1-140)
           echo "TESTERR=$ERR" >> "$GITHUB_ENV"
 
       # 统计结果写进 artifact 名：公开 API 无需认证就能读到，方便核对「绿色」是否掩盖失败

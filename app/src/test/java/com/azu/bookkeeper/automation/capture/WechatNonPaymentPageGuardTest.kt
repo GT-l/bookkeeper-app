@@ -103,4 +103,34 @@ class WechatNonPaymentPageGuardTest {
         assertFalse(skip(""))
         assertFalse(skip("支付成功\n¥21.60", "com.ss.android.ugc.aweme"))
     }
+
+    @Test
+    fun `转账结果页带零钱结构词仍必须放行`() {
+        // v1.4.1：旧词表只有「支付成功」系，转账页写的是「转账成功」+「零钱」，
+        // evidence=false 后被判成 profile 页整轮跳过 —— 真机「转账页不识别」。
+        val text = listOf(
+            "转账成功", "转账金额", "¥200.00", "转账详情", "收款方 张三",
+            "零钱", "我", "服务", "支付"
+        ).joinToString("\n")
+        assertTrue(WechatNonPaymentPageGuard.hasPaymentEvidence(text))
+        assertFalse(skip(text))
+    }
+
+    @Test
+    fun `收款结果页带钱包结构词仍必须放行`() {
+        val text = listOf(
+            "收款成功", "已存入零钱", "¥88.00", "收款方 李四",
+            "零钱", "钱包", "服务", "我"
+        ).joinToString("\n")
+        assertTrue(WechatNonPaymentPageGuard.hasPaymentEvidence(text))
+        assertFalse(skip(text))
+    }
+
+    @Test
+    fun `聊天预览高频词不进入凭据词表避免老bug回归`() {
+        // 「对方已收款」是聊天消息预览常用语，不能升级成页面凭据，
+        // 否则会话列表又会被误判成支付现场。
+        val preview = "对方已收款\n14:20\n微信支付\n搜索\n昨天"
+        assertFalse(WechatNonPaymentPageGuard.hasPaymentEvidence(preview))
+    }
 }

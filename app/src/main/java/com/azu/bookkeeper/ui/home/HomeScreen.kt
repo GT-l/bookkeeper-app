@@ -67,6 +67,19 @@ fun HomeScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
+    // v1.4.1：App 常驻跨过自然月零点后，回到前台必须把「本月支出」切到新月份。
+    // 只靠进入账本时算一次的时间窗会一直显示上月数字（用户实测反馈）。
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshMonthIfNeeded()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     // 删除失败等提示 3 秒自动消失；原来只能等下一次增删操作才被清掉
     LaunchedEffect(state.message) {
         if (state.message != null) {

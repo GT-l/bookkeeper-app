@@ -149,12 +149,28 @@ class HomeViewModel @Inject constructor(
      * 三路必须并行收集（Flow.collect 永不返回）：旧实现曾把账单流串在账户流之后，
      * 导致数据库变更推送全部丢失（「记完账首页不更新」）。
      */
+    /**
+     * v1.4.1：概览月份不再是「进入账本时算一次」的常量。
+     *
+     * 旧实现把 monthStart/monthEnd 捕获进闭包，App 常驻跨过自然月零点后，
+     * Flow 仍按上月区间聚合 → 首页「本月支出」一直显示上月数字，只有杀进程或切账本才更新。
+     * 现在月份是 StateFlow，回到前台由 [refreshMonthIfNeeded] 刷新，flatMapLatest 自动换绑查询。
+     */
+    private val currentMonthStart = MutableStateFlow(
+        DateTimeUtils.startOfMonth(DateTimeUtils.nowMillis())
+    )
+
+    /** 从后台回到前台时调用：跨月后把概览聚合区间切到当前自然月。 */
+    fun refreshMonthIfNeeded() {
+        val start = DateTimeUtils.startOfMonth(DateTimeUtils.nowMillis())
+        if (currentMonthStart.value != start) {
+            currentMonthStart.value = start
+            _uiState.update { it.copy(monthIncomeFen = 0L, monthExpenseFen = 0L) }
+        }
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun observeBook(bookId: Long) {
-        val now = DateTimeUtils.nowMillis()
-        // 概览口径固定为「进入本账本时的自然月」，与旧版 sumInMonth 的取数范围一致
-        val monthStart = DateTimeUtils.startOfMonth(now)
-        val monthEnd = DateTimeUtils.endOfMonth(now)
         dataJob = viewModelScope.launch {
             launch {
                 accountRepository.observeAll(bookId)
@@ -168,7 +184,13 @@ class HomeViewModel @Inject constructor(
             }
             launch {
                 // v1.3.39：本月收支由 SQLite 聚合，不再把整本账单读进内存求和
-                billRepository.observeMonthTotals(bookId, monthStart, monthEnd)
+                // v1.4.1：月份随时间窗切换，跨月后自动重新订阅新月份
+                currentMonthStart
+                    .flatMapLatest { start ->
+                        billRepository.observeMonthTotals(
+                            bookId, start, DateTimeUtils.endOfMonth(start)
+                        )
+                    }
                     .catch { e ->
                         Timber.w(e, "observe month totals failed")
                         emit(MonthTotals())

@@ -39,6 +39,7 @@ import com.azu.bookkeeper.ui.account.AccountEditScreen
 import com.azu.bookkeeper.ui.account.AccountListScreen
 import com.azu.bookkeeper.ui.backup.BackupScreen
 import com.azu.bookkeeper.ui.finance.BatchAddScreen
+import com.azu.bookkeeper.ui.finance.FinanceHubScreen
 import com.azu.bookkeeper.ui.finance.DebtsScreen
 import com.azu.bookkeeper.ui.finance.InstallmentsScreen
 import com.azu.bookkeeper.ui.finance.RefundsScreen
@@ -295,6 +296,7 @@ fun AppNavHost(
             composable(Screen.QuickGestureSettings.route) { QuickGestureSettingsScreen() }
             composable(Screen.CaptureDiagnostics.route) { CaptureDiagnosticsScreen() }
 
+            composable(Screen.FinanceHub.route) { FinanceHubScreen() }
             composable(Screen.Refunds.route) { RefundsScreen() }
             composable(Screen.Reimbursements.route) { ReimbursementsScreen() }
             composable(Screen.Debts.route) { DebtsScreen() }

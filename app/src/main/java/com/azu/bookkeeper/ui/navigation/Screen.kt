@@ -37,6 +37,8 @@ sealed class Screen(val route: String) {
     /** 关于与更新介绍。 */
     data object About : Screen("about")
 
+    /** v1.4.1：最近订单多选批量登记为资金往来。 */
+    data object FinanceHub : Screen("finance_hub")
     /** 退款记录。 */
     data object Refunds : Screen("refunds")
     /** 报销管理。 */

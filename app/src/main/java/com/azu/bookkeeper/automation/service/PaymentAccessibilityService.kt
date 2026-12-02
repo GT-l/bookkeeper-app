@@ -334,6 +334,21 @@ class PaymentAccessibilityService : AccessibilityService() {
                 QuickGestureCache.updateCode(gestureEntryPoint.automationSettings().quickGesture.first())
             }
         }
+        // v1.4.1：此前 arbiterSensitivity 只有字段声明处的 BALANCED 初值，
+        // 设置页写入 DataStore 后服务侧从不读取 —— 用户切「严格 / 宽松」完全无效。
+        // 现在与手势开关共用同一个 DataStore 入口，改动即时生效。
+        scope.launch {
+            runCatching {
+                gestureEntryPoint.automationSettings().recognitionSensitivity.collect { code ->
+                    val mapped = PaymentSceneArbiter.Sensitivity.entries.getOrNull(code)
+                        ?: PaymentSceneArbiter.Sensitivity.BALANCED
+                    arbiterSensitivity = mapped
+                    com.azu.bookkeeper.core.CaptureLog.i(
+                        applicationContext, "A11Y", "识屏灵敏度已应用=${mapped.name}"
+                    )
+                }
+            }.onFailure { Log.w(TAG, "读取识屏灵敏度失败（保持均衡）", it) }
+        }
         runCatching { setupFingerprintGestures() }.onFailure {
             Log.w(TAG, "指纹手势初始化失败（不影响读屏）", it)
         }

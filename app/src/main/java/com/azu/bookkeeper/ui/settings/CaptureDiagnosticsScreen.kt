@@ -65,6 +65,8 @@ fun CaptureDiagnosticsScreen(
     // 识屏日志预览：初始为空，读取放到 LaunchedEffect（组合期不碰磁盘，避免首帧卡顿/主线程异常）
     var logText by remember { mutableStateOf("") }
     var logSummary by remember { mutableStateOf("读取中…") }
+    // v1.4.1：高风险 / 低频操作收进「高级」，首屏只留检查、复制反馈、结果。
+    var showAdvanced by remember { mutableStateOf(false) }
     LaunchedEffect(state.running, state.last, state.message) {
         com.azu.bookkeeper.core.BootTrace.step("PAGE", "自检页组合/刷新")
         logText = runCatching { viewModel.logPreview(20) }.getOrDefault("")
@@ -130,59 +132,64 @@ fun CaptureDiagnosticsScreen(
         ) {
             SoftCard(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("识屏链路：无障碍节点读屏 → 智能提取（截图 OCR 仅兜底）", style = MaterialTheme.typography.titleSmall)
+                    Text("识屏链路：无障碍读屏 → 智能提取（截图 OCR 仅兜底）", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "主路径和钱迹等主流记账 App 一致：摇一摇时直接读取当前页面节点树里的文字，" +
-                            "从中提取金额与商户。不需要录屏授权，也不受「页面禁止截屏（FLAG_SECURE）」影响。" +
-                            "只有节点读不到金额时，才会尝试截图 OCR 兜底。" +
-                            "「环境检查（安全）」完全不截屏、不会闪退，其中的「读屏节点」一项就是主路径体检。",
+                        "环境检查不截屏、不会闪退；「读屏节点」一项就是主路径体检。",
                         style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 6.dp)
                     )
                 }
             }
 
-            Row(modifier = Modifier.padding(top = 12.dp)) {
-                CutePrimaryButton(
-                    onClick = { if (!state.running) viewModel.runEnvironmentOnlyCheck() },
-                    modifier = Modifier.weight(1f)
-                ) { Text(if (state.running) "检查中…" else "环境检查（安全）") }
+            CutePrimaryButton(
+                onClick = { if (!state.running) viewModel.runEnvironmentOnlyCheck() },
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
+            ) { Text(if (state.running) "检查中…" else "环境检查（安全）") }
+
+            // v1.4.1：反馈只需要一个入口。旧版三个复制按钮（诊断 / 日志 / 全部）
+            // 是包含关系，用户不知道点哪个；现在只留「复制全部」并提到首屏。
+            OutlinedButton(
+                onClick = {
+                    copyText(
+                        context, "识屏诊断与日志",
+                        viewModel.buildReportText() + "\n\n--- 识屏日志（最近400行）---\n" + viewModel.logPreview(400)
+                    )
+                    Toast.makeText(context, "已复制诊断 + 日志，直接粘贴发送", Toast.LENGTH_LONG).show()
+                },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            ) { Text("复制诊断 + 日志（反馈点这里）") }
+
+            TextButton(
+                onClick = { showAdvanced = !showAdvanced },
+                modifier = Modifier.padding(top = 4.dp)
+            ) { Text(if (showAdvanced) "收起高级操作" else "高级操作（截屏授权 / 通道恢复）") }
+
+            if (showAdvanced) {
                 OutlinedButton(
                     onClick = {
                         viewModel.createCaptureIntent()?.let { authLauncher.launch(it) }
                             ?: Toast.makeText(context, "当前设备不支持截屏授权", Toast.LENGTH_SHORT).show()
                     },
-                    modifier = Modifier.padding(start = 8.dp)
-                ) { Text("授权截屏") }
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                ) { Text("授权截屏（仅 OCR 兜底需要）") }
+                // 可能触发本机 native 崩溃，必须由用户明确点击；已加熔断保护。
+                OutlinedButton(
+                    onClick = { if (!state.running) viewModel.runSelfCheck() },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                ) { Text("真实截屏测试（可能崩溃，已加熔断）") }
+                OutlinedButton(
+                    onClick = { viewModel.resetBreakers() },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                ) { Text("恢复截屏通道（清除熔断）") }
+                OutlinedButton(
+                    onClick = {
+                        copyText(context, "稳定运行设置", viewModel.stableRunGuideText())
+                        Toast.makeText(context, "稳定运行说明已复制", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                ) { Text("复制稳定运行说明（保活）") }
             }
-
-            // 真实截屏测试单独放：它可能触发本机 native 崩溃，必须由用户明确点击；
-            // 但已加熔断保护——真崩了会自动停用该通道，下次不会再崩。
-            OutlinedButton(
-                onClick = { if (!state.running) viewModel.runSelfCheck() },
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-            ) { Text("真实截屏测试（可能崩溃，已加熔断保护）") }
-
-            OutlinedButton(
-                onClick = { viewModel.resetBreakers() },
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-            ) { Text("恢复截屏通道（清除熔断）") }
-
-            // 一键复制诊断信息：不方便连 adb 时，把这段发给开发者即可定位
-            OutlinedButton(
-                onClick = {
-                    val clipboard = context.getSystemService(
-                        android.content.Context.CLIPBOARD_SERVICE
-                    ) as? android.content.ClipboardManager
-                    clipboard?.setPrimaryClip(
-                        android.content.ClipData.newPlainText(
-                            "识屏诊断", viewModel.buildReportText()
-                        )
-                    )
-                    Toast.makeText(context, "诊断信息已复制，可直接粘贴发送", Toast.LENGTH_SHORT).show()
-                },
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-            ) { Text("复制诊断信息") }
 
             // 识屏日志：开启识屏后自动记录全链路，复制即发给开发者定位
             Card(
@@ -199,25 +206,10 @@ fun CaptureDiagnosticsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 2.dp)
                     )
-                    Row(modifier = Modifier.padding(top = 8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                val clipboard = context.getSystemService(
-                                    android.content.Context.CLIPBOARD_SERVICE
-                                ) as? android.content.ClipboardManager
-                                clipboard?.setPrimaryClip(
-                                    android.content.ClipData.newPlainText(
-                                        "识屏日志", viewModel.logPreview(400)
-                                    )
-                                )
-                                Toast.makeText(context, "识屏日志已复制", Toast.LENGTH_SHORT).show()
-                            }
-                        ) { Text("复制识屏日志") }
-                        OutlinedButton(
-                            onClick = { viewModel.clearLog() },
-                            modifier = Modifier.padding(start = 8.dp)
-                        ) { Text("清空日志") }
-                    }
+                    OutlinedButton(
+                        onClick = { viewModel.clearLog() },
+                        modifier = Modifier.padding(top = 8.dp)
+                    ) { Text("清空日志") }
                     if (logText.isNotBlank()) {
                         Text(
                             logText,
@@ -250,29 +242,6 @@ fun CaptureDiagnosticsScreen(
                     }
                 }
             }
-
-            // 最显眼位置放「复制全部」：用户找不到日志入口是真实反馈，这里放第一屏
-            OutlinedButton(
-                onClick = {
-                    val clipboard = context.getSystemService(
-                        android.content.Context.CLIPBOARD_SERVICE
-                    ) as? android.content.ClipboardManager
-                    val text = viewModel.buildReportText() + "\n\n--- 识屏日志（最近400行）---\n" + viewModel.logPreview(400)
-                    clipboard?.setPrimaryClip(
-                        android.content.ClipData.newPlainText("识屏诊断与日志", text)
-                    )
-                    Toast.makeText(context, "已复制：诊断信息 + 识屏日志，直接粘贴发送", Toast.LENGTH_LONG).show()
-                },
-                modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
-            ) { Text("① 复制全部（诊断 + 日志）← 反馈问题点这里") }
-
-            OutlinedButton(
-                onClick = {
-                    copyText(context, "稳定运行设置", viewModel.stableRunGuideText())
-                    Toast.makeText(context, "稳定运行说明已复制", Toast.LENGTH_SHORT).show()
-                },
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-            ) { Text("复制稳定运行说明（OrangeOS / ColorOS 保活）") }
 
             state.message?.let { msg ->
                 Text(

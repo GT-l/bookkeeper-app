@@ -119,6 +119,7 @@ fun ProfileScreen(
                 ProfileGroup(
                     title = "资金往来",
                     entries = listOf(
+                        Entry("💰", "最近订单登记", "多选已入账订单，一键登记退款 / 报销", Screen.FinanceHub.route),
                         Entry("↩️", "退款管理", "登记退款，自动记回一笔收入", Screen.Refunds.route),
                         Entry("📤", "报销管理", "垫付的钱，到账时自动入账", Screen.Reimbursements.route),
                         Entry("🤝", "债务 / 借贷", "借入借出与每笔还款", Screen.Debts.route),

@@ -6,7 +6,6 @@ import com.azu.bookkeeper.core.Result
 import com.azu.bookkeeper.data.local.db.dao.RecognitionFeedbackDao
 import com.azu.bookkeeper.data.local.db.entity.RecognitionFeedbackEntity
 import com.azu.bookkeeper.domain.usecase.bill.DeleteBillUseCase
-import io.mockk.any
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.capture

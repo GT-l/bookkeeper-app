@@ -90,7 +90,23 @@ fun AboutScreen() {
                             fontWeight = FontWeight.SemiBold
                         )
                         ChangelogRow(
-                            version = "v1.3.39 · 最新",
+                            version = "v1.4.1 · 最新",
+                            items = listOf(
+                                "修复首页「本月支出」跨月不刷新：回到前台自动切到当前自然月",
+                                "修复微信转账 / 收款结果页被旧门禁词表整轮跳过",
+                                "修复识屏灵敏度设置选了不生效：服务侧改为实时读取同一数据源",
+                                "新增「最近订单登记」：多选已入账订单一键登记退款 / 报销",
+                                "识屏自检精简：三个重复复制按钮合为一个，高风险操作收进高级区"
+                            )
+                        )
+                        ChangelogRow(
+                            version = "v1.4.0",
+                            items = listOf(
+                                "识屏安全架构重构：平台注册表 + 页面签名白名单 + 独立 Parser（观察模式，默认全关）"
+                            )
+                        )
+                        ChangelogRow(
+                            version = "v1.3.39",
                             items = listOf(
                                 "流畅度专项：发布包改为 release 构建，滑动与转场不再背着 debug 开销",
                                 "首页改为数据库分页，账单再多也只读当前可见的几十条",

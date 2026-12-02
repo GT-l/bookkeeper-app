@@ -85,9 +85,9 @@ jobs:
           fi
           chmod +x gradlew
 
-      - name: Static consistency tests (v1.4.0)
+      - name: Static consistency tests (v1.4.1)
         shell: bash
-        run: python3 scripts/verify_v1_4_0.py
+        run: python3 scripts/verify_v1_4_1.py
 
       - name: Build release APK
         shell: bash
@@ -157,100 +157,78 @@ jobs:
         if: success()
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.0
-          name: 少花点儿 v1.4.0 (Release APK)
+          tag_name: v1.4.1
+          name: 少花点儿 v1.4.1 (Release APK)
           body: |
-            # 少花点儿 v1.4.0
+            # 少花点儿 v1.4.1
 
             下载 `bookkeeper-debug.apk`（Android 8.0+）覆盖安装即可，账单不丢。
 
-            ## 本版：默认全拒绝（Default Deny）——识屏安全架构重构
+            ## 修改了什么（bug 修复）
 
-            这一版把自动识屏记账从「泛识别、关键词触发」彻底重构为「平台注册表 + PageSignature 白名单 + 独立 Parser + 双层去重」的安全架构。
+            1. **首页「本月支出」跨月不刷新**
+               旧实现把进入账本时算出的自然月时间窗捕获进闭包。App 常驻跨过零点后，SQLite 聚合仍在查上月的 `monthStart~monthEnd`，界面一直显示上月数字，只有杀进程或切账本才更新。
+               现在月份是 StateFlow，回到前台自动切到当前自然月并重新订阅。
 
-            **核心原则：宁可漏识别，也不允许错记账。**
+            2. **微信转账 / 收款结果页恢复识别**
+               `WechatNonPaymentPageGuard` 的凭据词表停在 v1.3.33，没跟上 v1.3.37 的转账完成态词。转账结果页写的是「转账成功 / 收款成功 / 已存入零钱」，门禁认为没有单笔凭据，页面又带「零钱 / 服务 / 我」等结构词，于是整轮被判成「我 / 服务」页跳过——表现就是「转账页突然不识别」。
+               补入强结构完成态词；**刻意不收「对方已收款 / 已收钱 / 已收款 / 已转账」**，这些是聊天消息预览高频词，收进来会让会话列表重新被误判成支付现场（v1.3.33 的老 bug 回归）。
 
-            ### 新增架构组件
+            3. **识屏灵敏度设置选了等于没选**
+               服务侧 `arbiterSensitivity` 只有字段声明处的 BALANCED 初值，设置页写入 DataStore 后没有任何代码读取。现在与手势开关共用同一个 DataStore 入口实时订阅，严格 / 均衡 / 宽松即时生效。
 
-            1. **PlatformRegistry 平台注册表**（`platform_registry` 表）
-               - 11 个已登记平台：微信、支付宝、云闪付、银行、抖音、美团（含外卖）、饿了么、滴滴、高德、携程、肯德基
-               - 每个平台含 `enabled` 开关、`supported_scenes` 候选场景、`last_verified_at` 验证戳
-               - **未登记的包名一律不处理**——默认全拒绝
+            ## 新增了什么
 
-            2. **PageSignature 页面签名白名单**（`page_signatures` 表）
-               - 签名命中 = 三道 AND 闸门**同时满足**：
-                 - `status_regex`：交易成功状态词（支付成功 / 已支付 / 已完成 …）
-                 - `amount_regex`：金额及金额语义（实付款 / 支付金额 / 支出¥ …）
-                 - `structure_regex`：交易结构词（交易单号 / 商户 / 支付时间 …）
-               - 品牌词**不得**作为唯一识别条件；付款码 / 密码页 / 确认付款页等通过 `forbidden_any` 立即 REJECT
-               - 每条签名带 `verified` 与 `autoCommit` 双闸：**未验证的签名永不自动入账**
+            **最近订单登记**（我的 → 资金往来 → 最近订单登记）
+            - 列出当前账本最近 30 笔真实账单，勾选后可一键登记为退款或报销。
+            - 金额、商户、账户全部继承原订单，不猜不填。退款复用既有累计限额校验，报销只登记「待到账」不生成账单，不会与已有订单双记。
+            - 债务 / 分期会再生成一笔账单，从已入账订单批量登记会造成同额双记，按「宁可漏记不可错记」原则不纳入本入口，请去对应页面单独登记。
+            - 逐笔独立登记，一笔失败不影响其它笔；退款时间逐笔错开 1 秒，避免去重键冲突互相覆盖。
 
-            3. **全局黑名单**（`BlacklistRules`）
-               - 20+ 类页面：聊天转账卡片、付款码 / 收款码、确认付款 / 密码输入、账单列表 / 订单列表、零钱余额、商品详情、退款申请 …
-               - 优先级**高于所有 PageSignature**——命中立即 REJECT，不触发 OCR / Parser / 弹窗 / 入账
+            ## 删除了什么（精简）
 
-            4. **四道闸门 Pipeline**（`PipelineOrchestrator`）
-               - Gate 1：包名白名单（PlatformRegistry）
-               - Gate 2：全局黑名单立即 REJECT
-               - Gate 3：PageSignature 匹配（forbidden → required_all 三类 AND）
-               - Gate 4：未命中记录 `unknown_pages`，静默返回
-               - **Pipeline 旁路异步运行，不阻塞旧识屏链路，不碰冻结文件 PaymentScreenRecognizer**
+            - 识屏自检页删除「复制诊断信息」和「复制识屏日志」两个按钮——它们与「复制全部」是包含关系，三个并列只会让用户不知道点哪个。
+            - 删除首屏那段四行长说明，压缩为一句「环境检查不截屏、不会闪退；读屏节点就是主路径体检」。
+            - 「授权截屏 / 真实截屏测试 / 恢复截屏通道 / 复制稳定运行说明」从首屏移入「高级操作」折叠区。截图 OCR 只是兜底，不该占首屏。
 
-            5. **独立 Parser 注册体系**（`PipelineParser` + 10 个具体 Parser）
-               - 每个平台 + 场景一个 Parser：WechatPaymentParser / AlipayPaymentParser / UnionPayParser / MeituanOrderParser / ElemeOrderParser / DidiRideParser / GaodeRideParser / CtripOrderParser / KfcOrderParser / BankExpenseParser
-               - 统一输出 `ParsedTransaction`（金额用 Long 分，禁止浮点数）
-               - 关键字段缺失 → needsReviewReason 进人工确认；**不猜测、不扩大正则范围**
+            ## 优化了什么
 
-            6. **TransactionValidator 交易校验器**
-               - direction 必须 ∈ { expense, income, neutral }
-               - 金额最低 100 分（1 元）
-               - transactionStatus 必须是明确成功态
-               - 方向证据冲突（收入短语 + 支出短语同时出现）→ 强制进人工确认
-               - confidence ≥ 0.55 才能过
+            - 自检页首屏只剩三件事：环境检查、复制诊断 + 日志、结果列表。反馈路径单一明确。
+            - 首页概览跨月自动换绑查询，无需重启 App。
+            - 新增 8 个 JVM 单测：转账 / 收款结果页必须放行、聊天预览词不得升级为凭据、退款关联原订单、报销状态与账户继承、空备注兜底、80 字截断、类型文案一致。
 
-            7. **unknown_pages 未知页面管理**（`unknown_pages` 表）
-               - 未命中任何签名 → 记录 `textPreview`（限前 200 字）+ `pageHash` + `reviewStatus=pending`
-               - 同 hash 只入一次，避免连续进入同一页面堆表
-               - **未知页面不触发 OCR、不启动 Parser、不弹窗、不写交易表**——完全旁路静默
-               - 人工审核通过后需签名编写 → 真实样本验证 → 负样本验证 → 回归测试才能启用
+            ## 关于「贡献者」
 
-            ### 现有代码的改动量
+            v1.4.0 的 Release 页面出现过贡献者区块。核查结论：仓库代码、README、Release 正文里**均无「贡献者」字样**，那是 GitHub 按该 tag 内 commit 作者自动渲染的页面元素，不是本项目写入的内容。v1.4.0 合并了 `feature/consapp-order-recognize` 分支，所以显示了多位作者。该区块由 GitHub 控制，无法从 Release 正文关闭；本版正文与 APK 内都不含任何贡献者字段。
 
-            新增 **18 个 Kotlin 文件**（全部在 `com.azu.bookkeeper.automation.pipeline` 包下）。
-            修改 **6 个文件**（零删除、零回滚）：
-            - `Constants.kt`：`DATABASE_VERSION` 2 → 3
-            - `BookkeeperDatabase.kt`：加 3 Entity + 3 DAO 抽象 + 2→3 Migration
-            - `DatabaseModule.kt`：注册 MIGRATION_2_3 + 3 个 DAO 的 Hilt @Provides
-            - `PaymentAccessibilityService.kt`：Pipeline 旁路调用 + EntryPoint 扩展
-            - `app/build.gradle.kts`：versionCode 47 → 48，versionName "1.3.40" → "1.4.0"
-            - `.github/workflows/android.yml`：静态一致性测试脚本名 + Release tag/name
+            ## 上一版：默认全拒绝（Default Deny）
 
-            新增 **Migration_2_3.kt**（只加 3 张新表，不改任何既有表结构）
+            v1.4.0 把识屏改为平台注册表 + PageSignature 白名单 + 独立 Parser + 双层去重架构，实施观察模式：
+            - 11 个平台、11 条页面签名全部 `verified = false`、`autoCommit = false`，不触发 Parser、不入账；
+            - Pipeline 旁路运行，不阻塞既有识屏链路，冻结文件 `PaymentScreenRecognizer` SHA 未变；
+            - unknown_pages 只做静默记录，供后续样本验证。
 
-            ### 冻结文件保护
-
-            **PaymentScreenRecognizer.kt** SHA 钉住不变。新旧两套并行，Pipeline 只做旁路 Gate 判定 + unknown_pages 记录。
-
-            ### 未启用的签名（观察模式）
-
-            PlatformRegistrySeeds 里登记的 11 个 PageSignature 全部：
-            - `enabled = false`、`verified = false`、`autoCommit = false`
-
-            Pipeline 旁路会正常跑四道闸门、记录 unknown_pages，但不会触发 Parser、不会入账。
-
-            ## 上一版：流畅度专项（v1.3.40）
-
-            - 发布包从 debug 换成 release
-            - 首页数据库分页
-            - 自然月收支改 SQLite 聚合
-            - 常驻通知只订阅变更戳
-            - 前后台切换不重复拉起前台服务
-            - 表单 / 统计 / 我的 查询并行化
-            - 列表空 JSON 快路径
+            v1.3.40 的流畅度专项（release 包、首页分页、SQLite 聚合、通知变更戳）继续生效。
 
             ## 中文 CHANGELOG
 
-            P0：PlatformRegistry + PageSignature 白名单架构、四道闸门 Pipeline、全局黑名单、独立 Parser 注册体系、TransactionValidator、unknown_pages 管理。新增 18 文件、修改 6 文件、Migration 2→3。冻结文件 PaymentScreenRecognizer 完全不动。所有种子签名 verified=false、autoCommit=false，观察模式零风险。
+            P0：修复跨月统计、微信转账 / 收款识别、灵敏度设置失效三个真 bug。
+            P1：新增最近订单多选登记资金往来；自检页精简，删除重复复制入口。
+            P2：无（不扩大识别判定范围，不改冻结词表，不改数据库 schema）。
+
+            ## 安全边界
+
+            冻结文件 `PaymentScreenRecognizer` SHA 未变；本次改动只补门禁凭据词、连已有数据源、加登记入口，不猜金额、不扩大正则范围、不新增网络请求。批量登记沿用单一写入口 `addWithBalanceTx` 与既有备注约定。
+
+            ## 验证
+
+            静态一致性检查全绿；CI 跑 `assembleRelease` 与全部 JVM 单测，结果以本 Release 关联的 Actions run 为准。本地无 Java 运行时，编译与测试以 CI 为准。
+
+            ## 隐私
+
+            账单数据只存本机，不上传。检查更新只读取公开 Releases。安装包安装后自动删除。
+
+            反馈请附：机型 + Android 版本 + 自检页「复制诊断 + 日志」粘贴内容。
 
           files: release-asset/bookkeeper-debug.apk
           overwrite_files: true

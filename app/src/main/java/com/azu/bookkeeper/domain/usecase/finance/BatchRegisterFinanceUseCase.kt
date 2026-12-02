@@ -89,11 +89,11 @@ class BatchRegisterFinanceUseCase @Inject constructor(
                 FinanceRegisterType.REIMBURSE -> addReimbursement(FinanceEntryFactory.reimbursement(bill))
             }
             when (result) {
-                is Result.Success -> succeeded++
                 is Result.Error -> {
                     failed++
                     messages += "${FinanceEntryFactory.subject(bill)}：${result.error.userMessage}"
                 }
+                else -> succeeded++
             }
         }
         return FinanceRegisterResult(succeeded, failed, messages)

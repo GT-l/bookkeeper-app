@@ -10,6 +10,7 @@ import com.azu.bookkeeper.data.local.db.BookkeeperDatabase
 import com.azu.bookkeeper.data.local.db.MIGRATION_1_2
 import com.azu.bookkeeper.data.local.db.MIGRATION_2_3
 import com.azu.bookkeeper.data.local.db.MIGRATION_3_4
+import com.azu.bookkeeper.data.local.db.MIGRATION_4_5
 import com.azu.bookkeeper.data.local.db.dao.AccountDao
 import com.azu.bookkeeper.data.local.db.dao.AnnualBudgetDao
 import com.azu.bookkeeper.data.local.db.dao.BillDao
@@ -76,7 +77,7 @@ object DatabaseModule {
         BookkeeperDatabase::class.java,
         Constants.DATABASE_NAME
     ).openHelperFactory(factory)
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
         .build()
 
     @Provides

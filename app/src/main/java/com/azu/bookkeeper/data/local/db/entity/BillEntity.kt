@@ -59,6 +59,9 @@ data class BillEntity(
     val ocrConfidence: Float = 0f,
     @ColumnInfo(name = "ocr_raw_text")
     val ocrRawText: String = "",
+    /** v1.4.3：识屏入账的来源包名，供首页「又记错了！」对齐页面指纹。 */
+    @ColumnInfo(name = "source_package", defaultValue = "''")
+    val sourcePackage: String = "",
     @ColumnInfo(name = "verify_status")
     val verifyStatus: Int = 0,
     @ColumnInfo(name = "create_at")

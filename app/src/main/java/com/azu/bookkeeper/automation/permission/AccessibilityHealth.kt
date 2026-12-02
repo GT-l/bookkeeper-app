@@ -109,7 +109,9 @@ object AccessibilityHealth {
         if (!everConnected) return@runCatching null
 
         val closed = wasEnabled && !enabled
-        val unbound = enabled && lastDisconnected > lastConnected
+        // v1.4.3：只有在服务确实没有绑定、且最后一次是「断开」时才判解绑。
+        // 锁屏 / 息屏后系统暂时不派发事件、服务尚未重连的瞬间，不能被当成异常。
+        val unbound = enabled && !guide.isAccessibilityServiceBound() && lastDisconnected > lastConnected
         if (!closed && !unbound) return@runCatching null
 
         val signature = "${if (closed) "closed" else "unbound"}:$enabled:$lastConnected:$lastDisconnected"

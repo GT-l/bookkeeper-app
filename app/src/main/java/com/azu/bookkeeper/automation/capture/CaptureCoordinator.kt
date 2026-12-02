@@ -492,6 +492,8 @@ class CaptureCoordinator @Inject constructor(
             captureImagePath = candidate.imagePath,
             ocrConfidence = candidate.ocrConfidence,
             ocrRawText = candidate.rawText.take(MAX_RAW_TEXT_LENGTH),
+            // v1.4.3：落来源包名，供首页「又记错了！」对齐页面指纹
+            sourcePackage = candidate.packageName,
             verifyStatus = VerifyStatus.AUTO_PASSED,
             createAt = now,
             updateAt = now

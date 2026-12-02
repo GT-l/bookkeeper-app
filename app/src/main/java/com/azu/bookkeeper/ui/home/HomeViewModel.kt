@@ -2,6 +2,7 @@ package com.azu.bookkeeper.ui.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.azu.bookkeeper.BuildConfig
 import com.azu.bookkeeper.core.DateTimeUtils
 import com.azu.bookkeeper.core.Result
 import com.azu.bookkeeper.core.getOrNull
@@ -17,6 +18,8 @@ import com.azu.bookkeeper.domain.repository.SettingsRepository
 import com.azu.bookkeeper.domain.usecase.bill.DeleteBillUseCase
 import com.azu.bookkeeper.domain.usecase.bill.InstantBillCreator
 import com.azu.bookkeeper.domain.usecase.bill.ObserveBillsUseCase
+import com.azu.bookkeeper.domain.usecase.feedback.MisrecordRequest
+import com.azu.bookkeeper.domain.usecase.feedback.ReportMisrecordUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -41,6 +44,7 @@ class HomeViewModel @Inject constructor(
     private val settings: SettingsRepository,
     private val instantBillCreator: InstantBillCreator,
     private val deleteBillUseCase: DeleteBillUseCase,
+    private val reportMisrecord: ReportMisrecordUseCase,
     private val settingsDataStore: com.azu.bookkeeper.data.local.datastore.SettingsDataStore
 ) : ViewModel() {
 
@@ -258,6 +262,41 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    /**
+     * 首页删除弹窗「又记错了！」。
+     *
+     * 删除这笔账单，同时把它登记进 v1.4.2 已有的误记负反馈闭环
+     * （[ReportMisrecordUseCase] → recognition_feedback），不另建记录。
+     * 包名 / 原文取自识屏入账时落库的字段，保证页面指纹与自动入账时一致，
+     * 该页面的自适应策略才能真正学到这次纠错。
+     */
+    fun deleteBillAsMisrecord(billId: Long) {
+        if (billId <= 0L) return
+        val bill = _uiState.value.bills.firstOrNull { it.billId == billId }
+        if (bill == null) {
+            // 列表已刷新 / 找不到时退回普通删除，至少不把用户的操作卡住
+            deleteBill(billId)
+            return
+        }
+        viewModelScope.launch {
+            val request = MisrecordRequest(
+                billId = billId,
+                packageName = bill.sourcePackage,
+                rawText = bill.ocrRawText,
+                sourcePage = SOURCE_HOME_MISRECORD,
+                eventTime = System.currentTimeMillis(),
+                appVersion = BuildConfig.VERSION_NAME
+            )
+            when (val result = reportMisrecord(request)) {
+                is Result.Success -> _uiState.update {
+                    it.copy(message = "已删除，并记下这次识别错误，后续会更谨慎")
+                }
+                is Result.Error -> _uiState.update { it.copy(message = result.error.userMessage) }
+                Result.Loading -> Unit
+            }
+        }
+    }
+
     /** 加载更多：扩大 SQL 的 LIMIT，由 flatMapLatest 重新订阅（不会把历史读进内存两次）。 */
     fun loadMore() {
         if (!_uiState.value.hasMore) return
@@ -288,6 +327,7 @@ class HomeViewModel @Inject constructor(
 
     private companion object {
         const val PAGE_SIZE = 30
+        const val SOURCE_HOME_MISRECORD = "home_delete_misrecord"
     }
 }
 

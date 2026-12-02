@@ -249,8 +249,14 @@ fun HomeScreen(
     pendingDelete?.let { billId ->
         ConfirmDialog(
             title = "删除账单",
-            message = "删除后将回滚账户余额，此操作不可恢复。确认删除？",
+            message = "删除后将回滚账户余额，此操作不可恢复。确认删除？\n" +
+                "若这笔是识屏记错了，点「又记错了！」同样删除，并会登记为识别错误帮助后续更准。",
             confirmText = "确认删除",
+            extraText = "又记错了！",
+            onExtra = {
+                viewModel.deleteBillAsMisrecord(billId)
+                pendingDelete = null
+            },
             onConfirm = {
                 viewModel.deleteBill(billId)
                 pendingDelete = null

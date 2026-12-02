@@ -49,13 +49,15 @@ db = read("app/src/main/java/com/azu/bookkeeper/data/local/db/BookkeeperDatabase
 db_module = read("app/src/main/java/com/azu/bookkeeper/core/di/DatabaseModule.kt")
 migrations_kt = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migrations.kt")
 
-check("T-VER-01 versionCode 50", "versionCode = 50" in gradle)
-check("T-VER-02 versionName 1.4.2", 'versionName = "1.4.2"' in gradle)
-check("T-VER-03 Release tag v1.4.2", "tag_name: v1.4.2" in workflow)
-check("T-VER-04 Release name 1.4.0", "少花点儿 v1.4.2" in workflow)
-check("T-VER-05 DATABASE_VERSION 4", "DATABASE_VERSION = 4" in constants)
+check("T-VER-01 versionCode 51", "versionCode = 51" in gradle)
+check("T-VER-02 versionName 1.4.3", 'versionName = "1.4.3"' in gradle)
+check("T-VER-03 Release tag v1.4.3", "tag_name: v1.4.3" in workflow)
+check("T-VER-04 Release name 1.4.3", "少花点儿 v1.4.3" in workflow)
+check("T-VER-05 DATABASE_VERSION 5", "DATABASE_VERSION = 5" in constants)
 check("T-VER-06 Migration 2→3 存在", os.path.isfile(
     "app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_2_3.kt"))
+check("T-VER-07 Migration 4→5 存在", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_4_5.kt"))
 
 m23 = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_2_3.kt")
 check("T-MIG-01 Migration_2_3 创建 platform_registry",
@@ -243,12 +245,12 @@ check("T-PARSER-IMPL-05 全部 needsReviewReason",
 # ============================================================
 check("T-CI-01 静态测试脚本路径 v1.4.2",
       "verify_v1_4_2.py" in workflow)
-check("T-CI-02 Release body 含 v1.4.2 介绍",
-      "默认全拒绝" in workflow and "Default Deny" in workflow)
-check("T-CI-03 Release body 含观察模式说明",
-      "观察模式" in workflow)
-check("T-CI-04 Release body 含 11 个未启用签名",
-      "verified = false" in workflow or "11 个 PageSignature" in workflow)
+check("T-CI-02 Release body 含无障碍误报修复",
+      "不再误弹" in workflow and "10 分钟没有无障碍事件" in workflow)
+check("T-CI-03 Release body 含首页「又记错了！」",
+      "又记错了" in workflow and "recognition_feedback" in workflow)
+check("T-CI-04 Release body 含 Migration 4→5",
+      "Migration 4→5" in workflow or "source_package" in workflow)
 
 # ============================================================
 # 11. 安全硬原则检查
@@ -352,6 +354,43 @@ check("T-FB-22 退款门禁在入账汇流点生效",
 check("T-FB-23 冻结词表未被改动", _freeze_sha == _FREEZE_SHA_EXPECTED)
 check("T-FB-24 退款门禁有单测", os.path.isfile(
     "app/src/test/java/com/azu/bookkeeper/automation/capture/RefundPageGuardTest.kt"))
+
+# ============================================================
+# 14. v1.4.3：无障碍误报修复 + 首页「又记错了！」
+# ============================================================
+watchdog = read("app/src/main/java/com/azu/bookkeeper/automation/service/A11yWatchdogService.kt")
+check("T-A11Y-01 不再用事件沉默判定关闭",
+      "silentMinutes" not in watchdog and "事件已沉默" not in watchdog)
+check("T-A11Y-02 开关为开直接判健康",
+      "guide.isAccessibilityEnabled()" in watchdog and "CaptureHealthNotifier.clear(app)" in watchdog)
+perm = read("app/src/main/java/com/azu/bookkeeper/automation/permission/PermissionGuide.kt")
+check("T-A11Y-03 提供真实绑定状态",
+      "fun isAccessibilityServiceBound" in perm and "PaymentAccessibilityService.current()" in perm)
+health = read("app/src/main/java/com/azu/bookkeeper/automation/permission/AccessibilityHealth.kt")
+check("T-A11Y-04 解绑判定要求服务未绑定", "!guide.isAccessibilityServiceBound()" in health)
+check("T-A11Y-05 去开启后 onResume 会重新体检",
+      "A11yWatchdogService.checkNow" in read("app/src/main/java/com/azu/bookkeeper/MainActivity.kt"))
+
+home_screen = read("app/src/main/java/com/azu/bookkeeper/ui/home/HomeScreen.kt")
+check("T-HOME-01 删除弹窗含「又记错了！」", "又记错了" in home_screen)
+check("T-HOME-02 纠错调用 ViewModel 方法", "deleteBillAsMisrecord" in home_screen)
+home_vm = read("app/src/main/java/com/azu/bookkeeper/ui/home/HomeViewModel.kt")
+check("T-HOME-03 ViewModel 复用 ReportMisrecordUseCase",
+      "ReportMisrecordUseCase" in home_vm and "reportMisrecord(" in home_vm)
+check("T-HOME-04 不另起记录",
+      "@Entity" not in home_vm and "CREATE TABLE" not in home_vm and "MisrecordRequest" in home_vm)
+bill_model = read("app/src/main/java/com/azu/bookkeeper/domain/model/Bill.kt")
+bill_entity = read("app/src/main/java/com/azu/bookkeeper/data/local/db/entity/BillEntity.kt")
+mapper = read("app/src/main/java/com/azu/bookkeeper/data/mapper/EntityMappers.kt")
+mig45 = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_4_5.kt")
+check("T-HOME-05 Bill 含 sourcePackage", "val sourcePackage" in bill_model)
+check("T-HOME-06 BillEntity 含 source_package", 'name = "source_package"' in bill_entity)
+check("T-HOME-07 映射透传 sourcePackage", mapper.count("sourcePackage = sourcePackage") >= 2)
+check("T-HOME-08 Migration 4→5 只加列",
+      "ALTER TABLE bills ADD COLUMN source_package" in mig45 and "CREATE TABLE" not in mig45)
+check("T-HOME-09 Migration 4→5 已注册", "MIGRATION_4_5" in db_module)
+check("T-HOME-10 自动入账落来源包名", "sourcePackage = candidate.packageName" in coord)
+check("T-HOME-11 校对入账落来源包名", "sourcePackage = candidate.packageName" in controller)
 
 # ============================================================
 # 汇总

@@ -397,6 +397,8 @@ class VerificationController @Inject constructor(
             captureImagePath = candidate.imagePath,
             ocrConfidence = candidate.ocrConfidence,
             ocrRawText = candidate.rawText.take(MAX_RAW_TEXT_LENGTH),
+            // v1.4.3：用户校对入账同样记录来源包名，之后首页纠错才能命中同一页面
+            sourcePackage = candidate.packageName,
             verifyStatus = VerifyStatus.USER_CORRECTED,
             createAt = now,
             updateAt = now

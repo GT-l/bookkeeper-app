@@ -41,6 +41,17 @@ class PermissionGuide @Inject constructor(
      */
     fun accessibilityServiceEverConnected(): Boolean = accessibilityLastConnectedAt() > 0L
 
+    /**
+     * 服务此刻是否真的绑定在本进程（v1.4.3）。
+     *
+     * 无障碍服务与 App 同进程，[PaymentAccessibilityService.current] 就是绑定的实时事实；
+     * 用它判定「开关亮但服务已解绑」比 lastDisconnected > lastConnected 的时间戳更可靠，
+     * 避免锁屏 / 息屏后服务尚未重连的瞬间被误判成解绑而反复弹窗。
+     */
+    fun isAccessibilityServiceBound(): Boolean = runCatching {
+        PaymentAccessibilityService.current() != null
+    }.getOrDefault(false)
+
     /** 最后一次「服务连上」的时间戳（0 表示从未连上）。 */
     fun accessibilityLastConnectedAt(): Long = runCatching {
         context.getSharedPreferences(

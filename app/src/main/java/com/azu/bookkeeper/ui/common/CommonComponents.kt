@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -220,6 +221,9 @@ fun ConfirmDialog(
     message: String,
     confirmText: String = "确定",
     dismissText: String = "取消",
+    /** v1.4.3：可选的第三个「辅助动作」按钮（如删除弹窗里的「又记错了！」）。 */
+    extraText: String? = null,
+    onExtra: (() -> Unit)? = null,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -230,7 +234,19 @@ fun ConfirmDialog(
         title = { Text(text = title, style = MaterialTheme.typography.titleLarge) },
         text = { Text(text = message, style = MaterialTheme.typography.bodyMedium) },
         confirmButton = { CutePrimaryButton(onClick = onConfirm) { Text(confirmText) } },
-        dismissButton = { CuteOutlinedButton(onClick = onDismiss) { Text(dismissText) } }
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (extraText != null && onExtra != null) {
+                    TextButton(onClick = onExtra) {
+                        Text(
+                            text = extraText,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                CuteOutlinedButton(onClick = onDismiss) { Text(dismissText) }
+            }
+        }
     )
 }
 

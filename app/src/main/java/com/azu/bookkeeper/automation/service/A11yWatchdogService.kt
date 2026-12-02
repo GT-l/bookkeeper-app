@@ -39,10 +39,11 @@ class A11yWatchdogService : android.app.Service() {
         /**
          * 由自动记账前台服务定时调用；整段 runCatching，绝不影响宿主服务。
          *
-         * v1.3.40：开关亮但"最后一条无障碍事件 > 10 分钟"时也报警——
-         * 这是最典型的无声失败场景：系统开关仍显示开启、前台服务在跑、通知栏没缺条、
-         * 但服务事实上已被解绑，不再派发任何事件。以前 checkNow 只查 `isAccessibilityEnabled()`
-         * （开关本身），直接 return 了，导致用户不进 App 永远发现不了。
+         * v1.4.3：删除 v1.3.40 的「10 分钟无事件即报解绑」心跳。
+         * 锁屏 / 息屏 / 长时间不碰手机时系统本来就不会派发无障碍事件，
+         * 把这当成「服务已被关闭」会在第二天早上误报，而用户去系统设置看服务其实好好的。
+         * 现在只认系统真实状态：`isAccessibilityEnabled()`（系统开关 + 启用列表）为开即视为健康，
+         * 立即撤掉历史误报通知并返回；只有系统开关确实被关闭才继续走恢复 / 引导。
          */
         fun checkNow(context: Context) {
             runCatching {
@@ -53,28 +54,10 @@ class A11yWatchdogService : android.app.Service() {
             val guide = runCatching { entry.permissionGuide() }.getOrNull() ?: return
 
             if (guide.isAccessibilityEnabled()) {
-                // v1.3.40：开关亮 → 心跳检查——最后一条无障碍事件什么时候到的？
-                val lastAt = com.azu.bookkeeper.core.AccessibilityEventStats.snapshot(app).lastAt
-                val now = System.currentTimeMillis()
-                val silentMinutes = if (lastAt > 0L) (now - lastAt) / 60_000L else Long.MAX_VALUE
-                val everHadEvent = lastAt > 0L
-                val SILENCE_THRESHOLD_MIN = 10L
-                if (everHadEvent && silentMinutes > SILENCE_THRESHOLD_MIN) {
-                    runCatching {
-                        com.azu.bookkeeper.core.CaptureLog.force(
-                            app, "A11Y",
-                            "守护心跳：开关亮但无障碍事件已沉默 ${silentMinutes} 分钟（最后一条 lastAt=$lastAt）"
-                        )
-                    }
-                    CaptureHealthNotifier.notifyUnavailable(
-                        app, "无障碍服务被系统解绑了（开关还亮但事件已断 ${silentMinutes} 分钟）"
-                    )
-                    // 不 return——下面继续看能不能 tryRestore（有 WRITE_SECURE_SETTINGS 就写回）
-                } else {
-                    // 识屏恢复 → 撤掉「识屏没在工作」提醒，不留残影
-                    CaptureHealthNotifier.clear(app)
-                    return
-                }
+                // 系统开关仍是开：不把「长时间无事件 / 息屏」当成服务已关闭。
+                // 点「去开启」从系统设置返回后也会走到这里，顺手撤掉此前的误报通知。
+                CaptureHealthNotifier.clear(app)
+                return
             }
             if (!guide.accessibilityServiceEverConnected()) {
                 // 自动化开着但从没连上过：不是「被系统关掉」，而是根本没授权

@@ -27,6 +27,13 @@ data class Bill(
     val captureImagePath: String = "",
     val ocrConfidence: Float = 0f,
     val ocrRawText: String = "",
+    /**
+     * v1.4.3：识屏入账时的来源包名。
+     *
+     * 首页「又记错了！」需要和自动入账时的页面指纹对齐（指纹 = 包名 + 归一化文本），
+     * 才能把这次纠错准确落到同一页面上；MANUAL / 导入账单为空。
+     */
+    val sourcePackage: String = "",
     val verifyStatus: VerifyStatus = VerifyStatus.AUTO_PASSED,
     val createAt: Long = System.currentTimeMillis(),
     val updateAt: Long = System.currentTimeMillis()

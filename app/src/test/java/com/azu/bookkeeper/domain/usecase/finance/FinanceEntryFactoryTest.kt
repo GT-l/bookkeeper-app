@@ -56,7 +56,10 @@ class FinanceEntryFactoryTest {
         val longName = "商户".repeat(100)
         val subject = FinanceEntryFactory.subject(bill(remark = longName))
         assertEquals(80, subject.length)
-        assertEquals("报销 · ${subject}", FinanceEntryFactory.reimbursement(bill(remark = longName)).title)
+        // 标题整体也截断到 80（前缀会挤掉尾部超长商户名），不会拼出 86 字
+        val title = FinanceEntryFactory.reimbursement(bill(remark = longName)).title
+        assertEquals(80, title.length)
+        assertTrue(title.startsWith("报销 · 商户"))
     }
 
     @Test

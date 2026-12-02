@@ -117,7 +117,10 @@ object WechatNonPaymentPageGuard {
         }
 
         // 5) 聊天详情页结构提示（冻结词表在 className 缺失时挡不住的兜底）
-        if (!evidence && CHAT_HINTS.any { compact.contains(it) }) {
+        //    v1.4.1：这里刻意不看 evidence。聊天消息预览里也会出现「转账成功」，
+        //    而真实支付结果页绝不可能是「按住说话 / 发消息」的输入框结构。
+        //    结构性判据优先于文本凭据，否则补了转账词会把聊天详情重新误记成账单。
+        if (CHAT_HINTS.any { compact.contains(it) }) {
             return Decision(true, "chatUi")
         }
 

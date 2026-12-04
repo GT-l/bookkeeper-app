@@ -154,8 +154,11 @@ jobs:
           ls -lh release-asset/
 
       # v1.4.3：恢复发布。push 到 main 构建 release 包并创建 / 覆盖对应 Release。
+      # v1.4.7+ 暂存：本轮只改短信立刻入账，等后续 bug 攒够统一发版。
+      # 保持 if: false 让 CI 继续跑编译 + 单测验证，但不发布 / 不覆盖 v1.4.7 Release。
+      # 统一发版时：升 versionCode/versionName、改 tag/name/body、恢复 if: success()。
       - name: Create GitHub Release with APK
-        if: success()
+        if: false
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.4.7

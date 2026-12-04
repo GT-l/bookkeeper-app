@@ -16,6 +16,7 @@ import com.azu.bookkeeper.automation.ocr.PaymentTextAnalyzer
 import com.azu.bookkeeper.automation.receiver.SmsSummary
 import com.azu.bookkeeper.automation.receiver.TimeSource
 import com.azu.bookkeeper.automation.verify.VerificationController
+import com.azu.bookkeeper.core.Constants
 import com.azu.bookkeeper.core.DateTimeUtils
 import com.azu.bookkeeper.core.Result
 import com.azu.bookkeeper.core.di.IoDispatcher
@@ -265,8 +266,13 @@ class CaptureCoordinator @Inject constructor(
         // v1.3.11：读屏识别到金额但账户没映射上时（微信零钱、Apple 账单这类页面不写付款方式），
         // 用账本第一个账户兜底。否则 invalidBillFields 恒为 true，每一笔都被丢进确认队列，
         // 用户不操作就表现为「识别不出来」。
+        // v1.4.7+（短信暂存）：旧实现用 !isSms 把短信排除在兜底之外——银行短信的
+        // 发件人常是「95588 / 106 开头」而非银行卡尾匹配失败，BankAccountMapper 映射不到时
+        // smsAccountId=0 → invalidBillFields 恒 true → 每笔短信必转人工校对、不写库，
+        // 这正是「收到短信提醒却没有立刻形成账单」的主因。改为短信同样享受兜底：
+        // 只在短信解析阶段精配出账户时才用它（多卡用户不记错账户），否则用账本第一个账户。
         val resolvedAccountId: Long? = ruleHit.accountId.takeIf { it > 0L }
-            ?: if (!isSms && amountOk) accounts.firstOrNull()?.accountId?.takeIf { it > 0L } else null
+            ?: if (amountOk) accounts.firstOrNull()?.accountId?.takeIf { it > 0L } else null
 
         val candidate = CaptureCandidate(
             eventId = event.eventId,
@@ -333,8 +339,12 @@ class CaptureCoordinator @Inject constructor(
         // 7) 强制校对：字段缺失 / 分数不足 / 分类或账户无效 → 低置信度队列；否则自动入账。
         // categoryId<=0 的候选即使分数达标也绝不能直接建单，否则会产生「无分类账单」（QA F-02）；
         // 交由校对弹窗让用户选择分类 / 账户，符合 PRD 22.10「未命中归其他支出并弹窗校对」。
+        // v1.4.7+（短信暂存）：短信封顶阈值——结构化摘要无 OCR 误差，商户兜底串导致
+        // 分类因子 0 分时典型得分 0.725，用默认 0.75 会每笔转人工。取更宽松的 0.70，
+        // 与用户配置的阈值取较小值（用户若主动调低到 0.5 仍以用户为准）。
+        val effectiveThreshold = if (isSms) minOf(threshold, Constants.SMS_AUTO_THRESHOLD_CAP) else threshold
         val invalidBillFields = (candidate.categoryId ?: 0L) <= 0L || (candidate.accountId ?: 0L) <= 0L
-        if (candidate.needsVerification || score < threshold || invalidBillFields) {
+        if (candidate.needsVerification || score < effectiveThreshold || invalidBillFields) {
             captureDao.markStatus(event.eventId, CaptureEventStatus.LOW_CONFIDENCE.code)
             verifier.requestVerify(candidate)
             return@withContext

@@ -52,6 +52,23 @@ object AccessibilityHealth {
     }
 
     /**
+     * v1.4.7：UI **真正展示**异常后调用，标记该现场已提示、累计撤销次数 +1。
+     * 与 [detect] 的纯查询配合：detect 只负责发现，markReported 负责去重，
+     * 避免出现「检测方抢先消费、展示方拿不到」导致弹窗永远不出来的问题。
+     * 重复调用同一 signature 不会重复计数。
+     */
+    fun markReported(context: Context, anomaly: AccessibilityAnomaly) {
+        runCatching {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (anomaly.signature == prefs.getString(KEY_LAST_REPORTED, "")) return@runCatching
+            prefs.edit()
+                .putString(KEY_LAST_REPORTED, anomaly.signature)
+                .putInt(KEY_REVOKE_COUNT, prefs.getInt(KEY_REVOKE_COUNT, 0) + 1)
+                .apply()
+        }
+    }
+
+    /**
      * v1.3.1 自动恢复：若用户已按 ADB / Shizuku 授予 WRITE_SECURE_SETTINGS，
      * 守护服务检测到开关被撤销时可直接把本服务写回系统列表，无需用户再手动开一次。
      * 普通安装没有这个签名级权限 → 返回 false，改由轻弹窗引导。
@@ -93,7 +110,17 @@ object AccessibilityHealth {
         true
     }.getOrDefault(false)
 
-    /** 检测异常；同一现场只返回一次（通过 [KEY_LAST_REPORTED] 去重）。 */
+    /**
+     * v1.4.7 修复「关闭提示不弹窗」：detect 改成**纯查询**，不再消费异常现场。
+     *
+     * 旧实现是消费型的：每次调用都写 KEY_LAST_ENABLED=当前值、写 KEY_LAST_REPORTED，
+     * 于是「谁先调用谁吃掉唯一一次异常」。MainActivity.onResume 无条件先调用并丢弃结果，
+     * 真正会弹窗的设置页 / 自检页 ViewModel 再调用时 closed 已经是 false、签名也已命中 →
+     * 返回 null → 永远不弹窗。改为：
+     * - closed 判据 = 「系统开关关 + 曾经连上过」，不依赖影子状态的翻转；
+     * - 去重 / 计数由 [markReported] 在 UI 真正展示后完成，detect 本身零副作用（除影子状态记录）。
+     * 这样多个调用点可重复拿到同一现场，由展示方负责去重，不再互相抢食。
+     */
     fun detect(context: Context, guide: PermissionGuide): AccessibilityAnomaly? = runCatching {
         val app = context.applicationContext
         val enabled = guide.isAccessibilityEnabled()
@@ -108,7 +135,8 @@ object AccessibilityHealth {
 
         if (!everConnected) return@runCatching null
 
-        val closed = wasEnabled && !enabled
+        // v1.4.7：不再用 wasEnabled 翻转作前提——用户关闭无障碍后，任何时刻来查都能发现
+        val closed = !enabled
         // v1.4.3：只有在服务确实没有绑定、且最后一次是「断开」时才判解绑。
         // 锁屏 / 息屏后系统暂时不派发事件、服务尚未重连的瞬间，不能被当成异常。
         val unbound = enabled && !guide.isAccessibilityServiceBound() && lastDisconnected > lastConnected
@@ -116,10 +144,8 @@ object AccessibilityHealth {
 
         val signature = "${if (closed) "closed" else "unbound"}:$enabled:$lastConnected:$lastDisconnected"
         if (signature == prefs.getString(KEY_LAST_REPORTED, "")) return@runCatching null
-        prefs.edit().putString(KEY_LAST_REPORTED, signature).apply()
 
         val revokeCount = prefs.getInt(KEY_REVOKE_COUNT, 0) + 1
-        prefs.edit().putInt(KEY_REVOKE_COUNT, revokeCount).apply()
         val verdict = diagnose(
             enabled, everConnected, lifespanMs, revokeCount, source,
             guide.accessibilityPidStable(), guide.accessibilityConnectCount(), Build.VERSION.SDK_INT

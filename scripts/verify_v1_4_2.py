@@ -49,10 +49,10 @@ db = read("app/src/main/java/com/azu/bookkeeper/data/local/db/BookkeeperDatabase
 db_module = read("app/src/main/java/com/azu/bookkeeper/core/di/DatabaseModule.kt")
 migrations_kt = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migrations.kt")
 
-check("T-VER-01 versionCode 54", "versionCode = 54" in gradle)
-check("T-VER-02 versionName 1.4.6", 'versionName = "1.4.6"' in gradle)
-check("T-VER-03 Release tag v1.4.6", "tag_name: v1.4.6" in workflow)
-check("T-VER-04 Release name 1.4.6", "少花点儿 v1.4.6" in workflow)
+check("T-VER-01 versionCode 55", "versionCode = 55" in gradle)
+check("T-VER-02 versionName 1.4.7", 'versionName = "1.4.7"' in gradle)
+check("T-VER-03 Release tag v1.4.7", "tag_name: v1.4.7" in workflow)
+check("T-VER-04 Release name 1.4.7", "少花点儿 v1.4.7" in workflow)
 check("T-VER-05 DATABASE_VERSION 5", "DATABASE_VERSION = 5" in constants)
 check("T-VER-06 Migration 2→3 存在", os.path.isfile(
     "app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_2_3.kt"))
@@ -245,10 +245,10 @@ check("T-PARSER-IMPL-05 全部 needsReviewReason",
 # ============================================================
 check("T-CI-01 静态测试脚本路径 v1.4.2",
       "verify_v1_4_2.py" in workflow)
-check("T-CI-02 Release body 含确认弹窗纠错",
-      "确认弹窗「记错了」" in workflow and "recognition_feedback" in workflow)
-check("T-CI-03 Release body 含通知栏识屏修复",
-      "识屏记账" in workflow and "QuickScreenCaptureRunner" in workflow)
+check("T-CI-02 Release body 含耗电优化说明",
+      "耗电" in workflow and "批量刷盘" in workflow)
+check("T-CI-03 Release body 含退款与无障碍关闭修复说明",
+      "退款" in workflow and "无障碍关闭提示" in workflow and "事件总线" in workflow)
 check("T-CI-04 Release body 含无结构变更说明",
       "数据库版本仍为 5" in workflow or "不改数据库结构" in workflow)
 
@@ -443,6 +443,49 @@ check("T-NOTIF-11 窗口级过滤只选应用窗口",
       "readVisibleSnapshot" in read("app/src/main/java/com/azu/bookkeeper/automation/service/PaymentAccessibilityService.kt")
       and "TYPE_APPLICATION" in read("app/src/main/java/com/azu/bookkeeper/automation/service/PaymentAccessibilityService.kt")
       and "isVisibleToUser" in read("app/src/main/java/com/azu/bookkeeper/automation/capture/ScreenTextCollector.kt"))
+
+# ============================================================
+# 16. v1.4.7：耗电优化 + 退款补漏 + 无障碍关闭提示
+# ============================================================
+capture_log = read("app/src/main/java/com/azu/bookkeeper/core/CaptureLog.kt")
+a11y_service = read("app/src/main/java/com/azu/bookkeeper/automation/service/PaymentAccessibilityService.kt")
+check("T-PWR-01 日志后台批量刷盘", "scheduleWithFixedDelay" in capture_log and "dirty = true" in capture_log)
+check("T-PWR-02 Keystore 密钥句柄缓存", "cachedKey" in read("app/src/main/java/com/azu/bookkeeper/core/LogCrypto.kt"))
+check("T-PWR-03 SCENE 帧日志节流", "lastSceneLogAt" in a11y_service and "1_000L" in a11y_service)
+check("T-PWR-04 Pipeline 旁路节流", "PIPELINE_THROTTLE_MS" in a11y_service and "lastPipelineEvaluateAt" in a11y_service)
+check("T-PWR-05 非支付包扫描降频 30s", "IDLE_SLOW_MS = 30_000L" in read(
+    "app/src/main/java/com/azu/bookkeeper/automation/capture/PollIntervalPolicy.kt"))
+check("T-PWR-06 事件计数落盘 30s", "FLUSH_INTERVAL_MS = 30_000L" in read(
+    "app/src/main/java/com/azu/bookkeeper/core/AccessibilityEventStats.kt"))
+check("T-PWR-07 通知摘要 60s 刷新", "SUMMARY_REFRESH_EVERY_N_TICKS = 4" in read(
+    "app/src/main/java/com/azu/bookkeeper/automation/service/AutoCaptureForegroundService.kt"))
+
+guard = read("app/src/main/java/com/azu/bookkeeper/automation/capture/RefundPageGuard.kt")
+check("T-RFD-01 强退款词优先收款 UI 词",
+      "if (STRONG_REFUND_HINTS.any" in guard and "if (COLLECT_UI_HINTS" not in guard)
+check("T-RFD-02 裸退款收入词共现判定", "INCOME_HINTS" in guard and "mention.contains(\"退款\")" in guard)
+check("T-RFD-03 OCR 归一化对齐", "OcrTextNormalizer.normalize" in guard and "\\u00A0" in guard)
+check("T-RFD-04 通知栏链路补守卫", "RefundPageGuard" in runner and "readScreenSnapshot(visibleOnly = false)" in runner)
+check("T-RFD-05 自动入账最终兜底", "E_AUTO_REFUND" in read(
+    "app/src/main/java/com/azu/bookkeeper/domain/usecase/bill/AutoRecordUseCase.kt"))
+check("T-RFD-06 退款单测覆盖补漏", "裸退款加已到账共现必须拦住" in read(
+    "app/src/test/java/com/azu/bookkeeper/automation/capture/RefundPageGuardTest.kt"))
+
+bus = read("app/src/main/java/com/azu/bookkeeper/automation/permission/A11yAlertBus.kt")
+main = read("app/src/main/java/com/azu/bookkeeper/MainActivity.kt")
+watchdog = read("app/src/main/java/com/azu/bookkeeper/automation/service/A11yWatchdogService.kt")
+health = read("app/src/main/java/com/azu/bookkeeper/automation/permission/AccessibilityHealth.kt")
+check("T-A11Y-06 全局提示事件总线", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/automation/permission/A11yAlertBus.kt")
+      and "MutableSharedFlow" in bus and "replay = 1" in bus)
+check("T-A11Y-07 主界面全局 AlertDialog 订阅", "A11yAlertBus.events.collect" in main and "AlertDialog" in main)
+check("T-A11Y-08 主界面不再丢弃 detect 结果", "?.let { A11yAlertBus.publish(it) }" in main)
+check("T-A11Y-09 detect 改纯查询", "不再用 wasEnabled 翻转作前提" in health)
+check("T-A11Y-10 展示后才去重", "fun markReported" in health and "AccessibilityHealth.markReported" in main)
+check("T-A11Y-11 守护改用事件总线不再用 Overlay",
+      "A11yAlertBus.publish(anomaly)" in watchdog and "overlay.showConfirm" not in watchdog)
+check("T-A11Y-12 服务解绑当场触发检测", "onUnbind" in a11y_service
+      and "A11yWatchdogService.checkNow(applicationContext)" in a11y_service)
 
 # ============================================================
 # 汇总

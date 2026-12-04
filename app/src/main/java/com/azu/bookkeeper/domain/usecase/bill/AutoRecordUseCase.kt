@@ -4,6 +4,7 @@ import com.azu.bookkeeper.core.AppError
 import com.azu.bookkeeper.core.DateTimeUtils
 import com.azu.bookkeeper.core.Result
 import com.azu.bookkeeper.core.composeRemark
+import com.azu.bookkeeper.automation.capture.RefundPageGuard
 import com.azu.bookkeeper.automation.dedup.DuplicateRules
 import com.azu.bookkeeper.core.getOrNull
 import com.azu.bookkeeper.core.normalizeRemark
@@ -62,6 +63,15 @@ class AutoRecordUseCase @Inject constructor(
         if (amountFen <= 0L) {
             return Result.Error(
                 AppError.Validation(code = "E_AUTO_001", userMessage = "金额无效，无法自动记账")
+            )
+        }
+        // v1.4.7：最终写入兜底。通知栏一键识屏、校对确认等旁路各自有前置守卫，
+        // 但只有这里才是「所有自动入账」的单一出口——退款页在这里再挡一次，
+        // 任何上游漏判都不会落成错误的收入账单。只拦自动路径（本 UseCase 全是自动），
+        // 不影响用户手动在表单里选收入方向。
+        if (rawText.isNotBlank() && RefundPageGuard.shouldSkipAutoRecord(rawText)) {
+            return Result.Error(
+                AppError.Validation(code = "E_AUTO_REFUND", userMessage = "识别到退款页面，请用资金往来 → 退款管理登记")
             )
         }
         val bookId = resolveBookId()

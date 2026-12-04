@@ -21,7 +21,7 @@ class PollIntervalPolicyTest {
     @Test
     fun `非支付包降频更激进`() {
         assertEquals(5_000L, PollIntervalPolicy.nextInterval(3, false))
-        assertEquals(10_000L, PollIntervalPolicy.nextInterval(10, false))
+        assertEquals(30_000L, PollIntervalPolicy.nextInterval(10, false))
     }
 
     @Test

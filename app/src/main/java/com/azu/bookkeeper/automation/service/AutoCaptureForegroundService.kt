@@ -112,10 +112,15 @@ class AutoCaptureForegroundService : Service() {
      * 两个周期任务都走主线程 Handler，异常全部 runCatching，绝不影响自动记账主链路。
      */
     private val maintenanceHandler = Handler(Looper.getMainLooper())
+    /** v1.4.7：无障碍守护保持 15s（关闭提示要及时），通知摘要刷新降到每 4 轮 / 60s。
+     *  通知摘要每次要做 5~6 次 Room 聚合 + RemoteViews 重建，高频刷新纯属耗电。 */
+    private var maintenanceTicks = 0
     private val maintenanceRunnable = object : Runnable {
         override fun run() {
             runCatching { A11yWatchdogService.checkNow(applicationContext) }
-            runCatching { refreshSummary() }
+            if (maintenanceTicks++ % SUMMARY_REFRESH_EVERY_N_TICKS == 0) {
+                runCatching { refreshSummary() }
+            }
             maintenanceHandler.postDelayed(this, MAINTENANCE_INTERVAL_MS)
         }
     }
@@ -242,8 +247,10 @@ class AutoCaptureForegroundService : Service() {
         const val ACTION_START_PROJECTION = "com.azu.bookkeeper.action.AUTO_CAPTURE_START_PROJECTION"
 
         private const val AUTO_DISABLED_NOTIFICATION_ID = 1004
-        /** 无障碍守护检查 + 通知刷新周期：15 秒。 */
+        /** 无障碍守护检查周期：15 秒（关闭提示要及时）。 */
         private const val MAINTENANCE_INTERVAL_MS = 15_000L
+        /** 通知摘要刷新降频：每 4 轮 = 60 秒一次。 */
+        private const val SUMMARY_REFRESH_EVERY_N_TICKS = 4
         private const val STATE_WRITE_TIMEOUT_MS = 500L
 
         /**

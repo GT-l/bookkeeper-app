@@ -4,6 +4,7 @@ import android.content.Context
 import android.widget.Toast
 import com.azu.bookkeeper.BuildConfig
 import com.azu.bookkeeper.automation.capture.ForegroundShadeGuard
+import com.azu.bookkeeper.automation.capture.RefundPageGuard
 import com.azu.bookkeeper.automation.service.PaymentAccessibilityService
 import com.azu.bookkeeper.automation.verify.OverlayVerifyView
 import com.azu.bookkeeper.core.AutomationPause
@@ -152,6 +153,26 @@ class QuickScreenCaptureRunner @Inject constructor(
     /** 识别到金额后：高把握直接入账，否则打开预填表单；疑似重复也交给用户确认。 */
     private fun handleRecognized(scope: CoroutineScope, outcome: CaptureOutcome, amount: Long) {
         scope.launch {
+            // v1.4.7：通知栏一键识屏是独立写库链路（不经过 CaptureCoordinator），
+            // 必须在最终 write 前显式过退款门禁；本入口固定 visibleOnly=true，只读可见节点，
+            // 退款否定词可能画在自绘 / 离屏节点上，所以额外补一次完整快照只用于否定判定
+            // （不用于金额/商户抽取，识别口径与 v1.4.6 完全一致）。
+            val guardText = buildString {
+                append(outcome.rawText)
+                val full = runCatching {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        PaymentAccessibilityService.readScreenSnapshot(visibleOnly = false)
+                    }
+                }.getOrNull()?.text.orEmpty()
+                if (full.isNotBlank()) {
+                    append('\n').append(full)
+                }
+            }
+            if (RefundPageGuard.shouldSkipAutoRecord(guardText)) {
+                toast("识别到退款页面，请用「资金往来 → 退款管理」登记")
+                openForm(amount, outcome.remark)
+                return@launch
+            }
             val duplicate = runCatching {
                 autoRecord.findRecentDuplicate(amount, outcome.merchant)
             }.getOrNull()

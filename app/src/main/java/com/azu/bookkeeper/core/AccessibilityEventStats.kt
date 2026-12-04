@@ -29,7 +29,9 @@ object AccessibilityEventStats {
     private const val KEY_LAST_AT = "last_at"
     private const val KEY_LAST_PKG = "last_pkg"
     private const val KEY_LAST_TYPE = "last_type"
-    private const val FLUSH_INTERVAL_MS = 5_000L
+    /** v1.4.7 耗电优化：5s → 30s，且去掉「每 50 条强制刷」（事件密集时等于每 50 条写一次盘）。
+     *  自检页读的是内存快照，实时性不受影响；仅进程被杀后最多丢 30s 计数，诊断价值不变。 */
+    private const val FLUSH_INTERVAL_MS = 30_000L
 
     /** 快照：自检页直接渲染。 */
     data class Snapshot(
@@ -76,7 +78,7 @@ object AccessibilityEventStats {
         lastEventType = eventType
 
         val now = lastAt
-        if (now - lastFlushAt >= FLUSH_INTERVAL_MS || total % 50 == 0) {
+        if (now - lastFlushAt >= FLUSH_INTERVAL_MS) {
             lastFlushAt = now
             flush(context)
         }

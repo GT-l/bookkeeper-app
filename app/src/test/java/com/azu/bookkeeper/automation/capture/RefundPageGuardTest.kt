@@ -96,4 +96,47 @@ class RefundPageGuardTest {
         val text = listOf("退款成功", "¥100.00", "收款方 某商户", "已到账").joinToString("\n")
         assertTrue(RefundPageGuard.isRefundPage(text))
     }
+
+    // ---------- v1.4.7 补漏：用户反馈「部分退款仍被记成收入」 ----------
+
+    @Test
+    fun `裸退款加已到账共现必须拦住`() {
+        // 旧词表只有「退款到账 / 退款成功」等复合词，节点拆行后完全没有复合词 → 漏判
+        assertTrue(RefundPageGuard.isRefundPage("退款 ¥100.00\n已到账"))
+        assertTrue(RefundPageGuard.isRefundPage("微信支付退款通知\n¥50.00\n已存入零钱"))
+    }
+
+    @Test
+    fun `裸退款加收款成功共现必须拦住`() {
+        val text = listOf("退款 ¥50.00", "原收款成功", "收款方 某商户").joinToString("\n")
+        assertTrue(RefundPageGuard.isRefundPage(text))
+    }
+
+    @Test
+    fun `全角空格与NBSP拆行仍能识别退款`() {
+        assertTrue(RefundPageGuard.isRefundPage("退款\u3000成功 ¥30.00"))
+        assertTrue(RefundPageGuard.isRefundPage("退款\u00A0到账 ¥30.00"))
+    }
+
+    @Test
+    fun `收款UI词与退款成功同页时强退款词优先`() {
+        // 旧实现 COLLECT_UI_HINTS 绝对放行，整页放过 —— v1.4.7 改为强退款词优先
+        val text = listOf("商户收款", "退款成功", "¥88.00", "已到账").joinToString("\n")
+        assertTrue(RefundPageGuard.isRefundPage(text))
+    }
+
+    @Test
+    fun `繁体退款词归一化后必须拦住`() {
+        // OcrTextNormalizer 把 錢→钱、帳→账，退款词表只需维护简体形式
+        assertTrue(RefundPageGuard.isRefundPage("退款成功\n¥50.00\n退回零錢"))
+        assertTrue(RefundPageGuard.isRefundPage("已退款\n¥50.00\n已存入零錢"))
+    }
+
+    @Test
+    fun `说明性退款文案不误伤普通收款页`() {
+        val text = listOf(
+            "二维码收款", "收款成功", "¥100.00", "已到账", "七天无理由退款", "退款规则"
+        ).joinToString("\n")
+        assertFalse(RefundPageGuard.isRefundPage(text))
+    }
 }

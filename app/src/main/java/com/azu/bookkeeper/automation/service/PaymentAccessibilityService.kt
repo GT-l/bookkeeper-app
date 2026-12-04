@@ -223,6 +223,12 @@ class PaymentAccessibilityService : AccessibilityService() {
     @Volatile private var pollMisses = 0
     @Volatile private var lastPollInPayment = false
 
+    /** v1.4.7：SCENE 帧日志节流——状态变化必记，否则最多 1 秒一条。 */
+    @Volatile private var lastSceneLogAt = 0L
+    @Volatile private var lastLoggedScene = ""
+    /** v1.4.7：Pipeline 旁路节流——观察模式对识别零贡献，30 秒评估一次足够。 */
+    @Volatile private var lastPipelineEvaluateAt = 0L
+
     // v1.3.35 D2：识屏状态机。状态与记忆由服务持有，判定逻辑全在纯函数 PaymentSceneArbiter。
     @Volatile private var arbiterState = PaymentSceneArbiter.SceneState.IDLE
     @Volatile private var arbiterMemory = PaymentSceneArbiter.SceneMemory.EMPTY
@@ -456,10 +462,18 @@ class PaymentAccessibilityService : AccessibilityService() {
                     )
                 )
             }
-            com.azu.bookkeeper.core.CaptureLog.forceInfo(
-                applicationContext, "SCENE",
-                "arbiter pkg=$pkg evidence=$hasEvidence state=${transition.state.name}"
-            )
+            // v1.4.7 耗电优化：SCENE 帧日志原本每 150ms 一条，是 CaptureLog 热路径的
+            // 最大来源。状态变化必记（诊断价值最高的时刻），其余最多 1 秒一条。
+            val sceneKey = "${transition.state.name}/$hasEvidence"
+            val nowForSceneLog = System.currentTimeMillis()
+            if (sceneKey != lastLoggedScene || nowForSceneLog - lastSceneLogAt >= 1_000L) {
+                lastLoggedScene = sceneKey
+                lastSceneLogAt = nowForSceneLog
+                com.azu.bookkeeper.core.CaptureLog.forceInfo(
+                    applicationContext, "SCENE",
+                    "arbiter pkg=$pkg evidence=$hasEvidence state=${transition.state.name}"
+                )
+            }
         }
     }
 
@@ -547,20 +561,27 @@ class PaymentAccessibilityService : AccessibilityService() {
         // v1.4.0：新 Pipeline 旁路判定 + unknown_pages 记录。
         // 四道闸门：Gate1 包名白名单 → Gate3 PageSignature 白名单 + 全局黑名单
         // → 未命中记录 unknown_pages，不阻塞主链路，不影响冻结的 PaymentScreenRecognizer。
-        runCatching {
-            val platformDao = deps.platformRegistryDao()
-            val signatureDao = deps.pageSignatureDao()
-            val unknownDao = deps.unknownPageDao()
-            val dispatcher = runCatching { deps.ioDispatcher() }.getOrDefault(kotlinx.coroutines.Dispatchers.IO)
-            kotlinx.coroutines.GlobalScope.launch(dispatcher) {
-                PipelineOrchestrator.evaluate(
-                    applicationContext,
-                    packageName, text,
-                    platformDao, signatureDao, unknownDao
-                )
+        // v1.4.7：观察模式旁路对识别零贡献（种子签名全 verified=false/autoCommit=false），
+        // 但每帧都做 2 次 Room 查询 + 可能写库 + 多条日志。30 秒评估一次即可保留诊断价值，
+        // 热路径开销降低两个数量级。保留调用形态与位置（静态一致性脚本钉住）。
+        val pipelineNow = System.currentTimeMillis()
+        if (pipelineNow - lastPipelineEvaluateAt >= PIPELINE_THROTTLE_MS) {
+            lastPipelineEvaluateAt = pipelineNow
+            runCatching {
+                val platformDao = deps.platformRegistryDao()
+                val signatureDao = deps.pageSignatureDao()
+                val unknownDao = deps.unknownPageDao()
+                val dispatcher = runCatching { deps.ioDispatcher() }.getOrDefault(kotlinx.coroutines.Dispatchers.IO)
+                kotlinx.coroutines.GlobalScope.launch(dispatcher) {
+                    PipelineOrchestrator.evaluate(
+                        applicationContext,
+                        packageName, text,
+                        platformDao, signatureDao, unknownDao
+                    )
+                }
+            }.onFailure {
+                CaptureLog.w(applicationContext, "Pipeline", "旁路评估异常: ${it.message}")
             }
-        }.onFailure {
-            CaptureLog.w(applicationContext, "Pipeline", "旁路评估异常: ${it.message}")
         }
 
         val recognition = PaymentScreenRecognizer.classify(packageName, effectiveClassName, text)
@@ -1242,6 +1263,11 @@ class PaymentAccessibilityService : AccessibilityService() {
                 .putLong(KEY_LAST_LIFESPAN, lifespan)
                 .apply()
         }
+        // v1.4.7：解绑即触发一次守护检测，让「关掉无障碍」当场进入全局提示事件总线。
+        // 原来只能等下一次 15s 轮询（FGS 没跑时永远不来）或用户下次打开 App 才提示，
+        // 这就是「关闭提示大部分情况下没弹窗」的直接原因。checkNow 内部全 runCatching，
+        // 且这里只发事件、不弹窗口，不会因 onUnbind 抛异常导致服务被 ROM 禁用。
+        runCatching { A11yWatchdogService.checkNow(applicationContext) }
         return super.onUnbind(intent)
     }
 
@@ -1287,6 +1313,8 @@ class PaymentAccessibilityService : AccessibilityService() {
         private const val ENTRY_LOG_INTERVAL_MS = 5_000L
         /** v1.3.25：事件不投递时的主动扫描间隔。2.5s 足够覆盖支付结果页停留时间。 */
         private const val SCREEN_POLL_INTERVAL_MS = 2_500L
+        /** v1.4.7：Pipeline 观察模式旁路节流——对识别零贡献，30 秒一次足够。 */
+        private const val PIPELINE_THROTTLE_MS = 30_000L
         private const val MAX_RETRY = 3
         private const val MAX_SCREEN_TEXT = 6000
 

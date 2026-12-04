@@ -3,9 +3,10 @@ package com.azu.bookkeeper.automation.service
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import com.azu.bookkeeper.automation.permission.A11yAlertBus
+import com.azu.bookkeeper.automation.permission.AccessibilityAnomaly
 import com.azu.bookkeeper.automation.permission.AccessibilityHealth
 import com.azu.bookkeeper.automation.permission.PermissionGuide
-import com.azu.bookkeeper.automation.verify.OverlayVerifyView
 import com.azu.bookkeeper.core.CaptureLog
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -34,6 +35,7 @@ class A11yWatchdogService : android.app.Service() {
         private const val PREFS = "a11y_watchdog"
         private const val KEY_LAST_PROMPT = "last_prompt_at"
         private const val KEY_RESTORE_FAILS = "restore_fails"
+        /** v1.4.7：首次关闭立即提示，后续节流 10 分钟，避免反复打扰。 */
         private const val PROMPT_INTERVAL_MS = 10 * 60_000L
 
         /**
@@ -89,7 +91,7 @@ class A11yWatchdogService : android.app.Service() {
                     if (next >= 3 && now - lastPrompt >= PROMPT_INTERVAL_MS) {
                         prefs.edit().putLong(KEY_LAST_PROMPT, now).apply()
                         showPrompt(
-                            app, entry.overlay(),
+                            app, guide,
                             "系统反复撤销无障碍授权",
                             "自动恢复已尝试 $next 次仍被撤销。请到 设置 → 安全 关闭「高级保护模式」，" +
                                 "确认「允许受限设置」已开；仍不行需要用 Shizuku / Shevery 锁定本服务。"
@@ -110,10 +112,12 @@ class A11yWatchdogService : android.app.Service() {
             CaptureHealthNotifier.notifyUnavailable(
                 app, "无障碍识屏被系统关闭了，付款后不会自动记账"
             )
+            // v1.4.7：首次关闭立即提示（lastPrompt 初值 0 → now-0 远大于节流窗口），
+            // 只有 10 分钟内重复关闭才跳过，避免反复打扰。
             if (now - lastPrompt < PROMPT_INTERVAL_MS) return
             prefs.edit().putLong(KEY_LAST_PROMPT, now).apply()
             showPrompt(
-                app, entry.overlay(),
+                app, guide,
                 "无障碍服务被系统关闭了",
                 "自动记账已暂停。点「去开启」回到系统无障碍页重新打开；" +
                     "若反复被关，跑一次 scripts/android_unlock_accessibility.sh restore 让守护自动恢复。"
@@ -121,31 +125,27 @@ class A11yWatchdogService : android.app.Service() {
             }
         }
 
+        /**
+         * v1.4.7：改为发布 [A11yAlertBus] 全局事件，由 MainActivity 用系统 AlertDialog 弹出。
+         * 旧实现用 OverlayVerifyView.showConfirm，而 canShow() 在「服务已关闭」时必为 false
+         * （除非用户额外开了悬浮窗权限），导致轻卡片结构性弹不出来。系统 AlertDialog
+         * 不需要无障碍窗口 / 悬浮窗权限，也不受后台启动 Activity 限制。
+         */
         private fun showPrompt(
             app: Context,
-            overlay: OverlayVerifyView,
+            guide: PermissionGuide,
             title: String,
             detail: String
         ) {
-            val shown = runCatching {
-                overlay.showConfirm(
-                    title = title,
-                    detail = detail,
-                    confirmLabel = "去开启",
-                    editLabel = null,
-                    onConfirm = {
-                        runCatching {
-                            app.startActivity(
-                                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
-                        }
-                    },
-                    onDiscard = {},
-                    autoDismissMs = 12_000L
-                )
-            }.getOrDefault(false)
-            CaptureLog.forceInfo(app, "A11Y", "守护检测到无障碍开关被关闭，轻提示已显示=$shown")
+            val anomaly = AccessibilityAnomaly(
+                title = title,
+                detail = detail,
+                advice = "点「去开启」重新授权；若反复被关请按引导关闭高级保护模式 / 允许受限设置。",
+                signature = "watchdog:$title:${guide.isAccessibilityEnabled()}"
+            )
+            A11yAlertBus.publish(anomaly)
+            runCatching { AccessibilityHealth.markReported(app, anomaly) }
+            CaptureLog.forceInfo(app, "A11Y", "守护检测到无障碍开关被关闭，已发布全局提示事件 title=$title")
         }
     }
 }
@@ -155,5 +155,4 @@ class A11yWatchdogService : android.app.Service() {
 @InstallIn(SingletonComponent::class)
 interface WatchdogEntryPoint {
     fun permissionGuide(): PermissionGuide
-    fun overlay(): OverlayVerifyView
 }

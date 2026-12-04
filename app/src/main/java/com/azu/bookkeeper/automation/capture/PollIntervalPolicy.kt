@@ -20,7 +20,10 @@ object PollIntervalPolicy {
     const val IN_PAY_MID_MS = 4_000L
     const val IN_PAY_SLOW_MS = 6_000L
     const val IDLE_MID_MS = 5_000L
-    const val IDLE_SLOW_MS = 10_000L
+    /** v1.4.7 耗电优化：非支付包长时间空转从 10s 降到 30s。
+     *  主链路是事件驱动，主动扫描只是「事件不投递」时的兜底，30s 足够覆盖；
+     *  进入支付包命中后 nextMisses 清零，立刻恢复 2.5s，不影响识别响应。 */
+    const val IDLE_SLOW_MS = 30_000L
 
     fun nextInterval(consecutiveMisses: Int, inPaymentPackage: Boolean): Long {
         val misses = consecutiveMisses.coerceAtLeast(0)

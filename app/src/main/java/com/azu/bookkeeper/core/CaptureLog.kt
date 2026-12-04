@@ -7,6 +7,9 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
 /**
  * 识屏日志（只在用户开启识屏/截屏授权后记录）。
@@ -14,6 +17,12 @@ import java.util.Locale
  * 目的：识屏链路的失败往往发生在 native 层或系统回调里，用户只能看到「失败」，
  * 开发者拿不到任何上下文。这里把每个环节的输入/输出/异常按时间顺序落盘，
  * 用户可在自检页「一键复制」整段日志发给开发者，直接定位问题。
+ *
+ * v1.4.7 耗电优化（本文件是 4 分钟掉 4% 电量的首要元凶）：
+ * 旧实现每写一条日志就「全量 join 内存缓冲 → AES/GCM 加密 → 整文件覆盖写」，
+ * 而支付页面事件最快每 150ms 一条 → 每分钟约 400 次 Keystore + 数百 KB 写盘。
+ * 现在 [write] 只做内存追加，后台单线程每 [FLUSH_INTERVAL_MS] 批量加密写一次；
+ * 关闭 / 清空时立即删文件，导出直接读内存缓冲，现场完整性不受影响。
  *
  * 约束：
  * - 只在开启识屏时记录（[setEnabled]），不做全局埋点，不采集账单内容；
@@ -30,6 +39,8 @@ object CaptureLog {
     private const val LEGACY_FILE_NAME = "capture_log.txt"
     private const val MAX_BYTES = 256 * 1024L
     private const val KEEP_LINES_ON_TRIM = 600
+    /** 批量刷盘间隔：4 秒一次，把热路径写盘频率降低约 24 倍。 */
+    private const val FLUSH_INTERVAL_MS = 4_000L
 
     private val timeFormat = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.getDefault())
     private val lock = Any()
@@ -39,6 +50,15 @@ object CaptureLog {
     @Volatile
     private var enabled = false
 
+    /** 后台批量刷盘线程：全局单例，daemon，不阻塞进程退出。 */
+    private val flusher: ScheduledExecutorService by lazy {
+        Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "capture-log-flush").apply { isDaemon = true }
+        }
+    }
+    @Volatile private var scheduledContext: Context? = null
+    @Volatile private var dirty = false
+
     fun init(context: Context) {
         // v1.3.13：默认开启。用户反馈「识屏完全没反应、log 里也什么都没有」时，
         // 关闭状态的日志让排查只能靠猜；日志只存本机、上限 256KB 自滚动，
@@ -46,6 +66,16 @@ object CaptureLog {
         enabled = runCatching {
             prefs(context).getBoolean(KEY_ENABLED, true)
         }.getOrDefault(true)
+        // v1.4.7：启动一次性的批量刷盘调度（重复 init 不重复注册）
+        if (scheduledContext == null) {
+            scheduledContext = context.applicationContext
+            runCatching {
+                flusher.scheduleWithFixedDelay(
+                    { runCatching { flush() } },
+                    FLUSH_INTERVAL_MS, FLUSH_INTERVAL_MS, TimeUnit.MILLISECONDS
+                )
+            }.onFailure { Log.w(TAG, "schedule flush failed", it) }
+        }
     }
 
     /** E1：全局日志总开关（masterEnabled），与 enabled 同一语义。 */
@@ -66,7 +96,7 @@ object CaptureLog {
                 "Android=${Build.VERSION.RELEASE}(${Build.VERSION.SDK_INT})")
         } else {
             // 关闭后不再写「已关闭」这行（总开关关闭即零生成），清内存缓冲并删文件
-            synchronized(lock) { lines.clear() }
+            synchronized(lock) { lines.clear(); dirty = false }
             runCatching { file(context).delete() }
             runCatching { File(context.applicationContext.filesDir, LEGACY_FILE_NAME).delete() }
             runCatching { File(context.applicationContext.filesDir, "last_crash.txt").delete() }
@@ -85,6 +115,7 @@ object CaptureLog {
      * 关键诊断：即使用户没开启「识屏日志」也强制落盘。
      * 只给无障碍被系统关闭这类「用户必须把 log 发回来才能定位」的事件使用，
      * 不记录账单内容，也不会把普通日志全量打开。
+     * v1.4.7：force 仍表示关键现场，但同样走批量刷盘，不再每条同步加密写盘。
      */
     fun force(context: Context, tag: String, message: String, t: Throwable? = null) =
         write(context, "ERROR", tag, message, t, force = true)
@@ -104,11 +135,16 @@ object CaptureLog {
     fun export(context: Context, maxLines: Int = 600): String = runCatching {
         val cached = synchronized(lock) { lines.toList() }
         val decrypted = if (cached.isEmpty()) {
-            val f = file(context)
-            if (!f.exists()) return@runCatching "（暂无日志：请先在自动化设置里开启识屏，然后复现一次问题）"
-            val plain = LogCrypto.decrypt(context, f.readBytes())
-                ?: return@runCatching "（日志解密失败：密钥不可用或文件损坏）"
-            plain.lines()
+            // 用户导出时先补刷一次，避免「刚发生 → 还没到 4 秒」的现场丢失
+            flush()
+            val afterFlush = synchronized(lock) { lines.toList() }
+            if (afterFlush.isEmpty()) {
+                val f = file(context)
+                if (!f.exists()) return@runCatching "（暂无日志：请先在自动化设置里开启识屏，然后复现一次问题）"
+                val plain = LogCrypto.decrypt(context, f.readBytes())
+                    ?: return@runCatching "（日志解密失败：密钥不可用或文件损坏）"
+                plain.lines()
+            } else afterFlush
         } else cached
         val result = decrypted.takeLast(maxLines)
             .map { Redactor.redact(it) }
@@ -121,7 +157,7 @@ object CaptureLog {
 
     /** F5：删除加密文件 + 历史明文文件（MODE_PRIVATE 写入，见 persist）。 */
     fun clear(context: Context) {
-        synchronized(lock) { lines.clear() }
+        synchronized(lock) { lines.clear(); dirty = false }
         runCatching { file(context).delete() }
         runCatching { File(context.applicationContext.filesDir, LEGACY_FILE_NAME).delete() }
     }
@@ -156,21 +192,39 @@ object CaptureLog {
                 if (line.isBlank()) return@runCatching
                 lines.addLast(line)
                 while (lines.size > KEEP_LINES_ON_TRIM) lines.removeFirst()
-                persist(context)
+                // v1.4.7：热路径只标脏，不加密、不写盘；由后台线程批量 flush
+                dirty = true
             }.onFailure { Log.w(TAG, "write failed", it) }
         }
     }
 
+    /** 后台批量刷盘：只在有未落盘行时执行，且全程不抛异常影响主流程。 */
+    private fun flush() {
+        val context = scheduledContext ?: return
+        val snapshot = synchronized(lock) {
+            if (!dirty || lines.isEmpty()) return
+            dirty = false
+            lines.toList()
+        }
+        runCatching { persist(context, snapshot) }
+            .onFailure { Log.w(TAG, "flush failed", it) }
+    }
+
     /**
-     * F2/F5：全量加密覆盖写。明文来自内存缓冲（最多 600 行，天然满足 256KB 上限），
+     * F2/F5：全量加密覆盖写。明文来自内存缓冲快照（最多 600 行，天然满足 256KB 上限），
      * 每次生成新 IV；Keystore 不可用时降级为仅脱敏明文写入混淆文件名，并在注释说明取舍。
      * MODE_PRIVATE 保证其他应用无法直接读取。
+     *
+     * v1.4.7：裁剪改为「先算一次总字节 → 逐行扣减」，不再在 while 内反复 join 全量行
+     * （旧实现 O(n²) 拼接，裁剪 256KB 时会空转数万次）。
      */
-    private fun persist(context: Context) {
-        while (lines.isNotEmpty() &&
-            lines.joinToString("\n", postfix = "\n").toByteArray(Charsets.UTF_8).size > MAX_BYTES
-        ) lines.removeFirst()
-        val plain = lines.joinToString("\n", postfix = "\n").toByteArray(Charsets.UTF_8)
+    private fun persist(context: Context, snapshot: List<String>) {
+        val mutable = snapshot.toMutableList()
+        var bytes = mutable.sumOf { it.toByteArray(Charsets.UTF_8).size + 1 }
+        while (mutable.isNotEmpty() && bytes > MAX_BYTES) {
+            bytes -= mutable.removeAt(0).toByteArray(Charsets.UTF_8).size + 1
+        }
+        val plain = mutable.joinToString("\n", postfix = "\n").toByteArray(Charsets.UTF_8)
         // Keystore 不可用降级：写仅脱敏明文 + 混淆文件名，不绕过总开关 / Redactor
         val output = LogCrypto.encrypt(context, plain) ?: plain
         context.applicationContext.openFileOutput(FILE_NAME, Context.MODE_PRIVATE).use { it.write(output) }

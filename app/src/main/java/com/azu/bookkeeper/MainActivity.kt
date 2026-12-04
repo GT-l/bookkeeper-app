@@ -23,6 +23,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.fragment.app.FragmentActivity
 import androidx.navigation.compose.rememberNavController
+import com.azu.bookkeeper.automation.permission.A11yAlertBus
+import com.azu.bookkeeper.automation.permission.AccessibilityAnomaly
+import com.azu.bookkeeper.automation.permission.AccessibilityHealth
 import com.azu.bookkeeper.automation.permission.PermissionGuide
 import com.azu.bookkeeper.automation.service.AutoCaptureForegroundService
 import com.azu.bookkeeper.automation.verify.VerificationDialogHost
@@ -156,6 +159,43 @@ class MainActivity : FragmentActivity() {
                         )
                     }
 
+                    // v1.4.7：无障碍关闭提示——全局事件总线订阅。
+                    // 旧实现只在「设置页 / 自检页」打开时才检测并弹窗，用户在别的 App 付款时
+                    // 发现识屏失效，根本不会来这两页；守护的 Overlay 提示又因服务关闭时
+                    // canShow() 必 false 而弹不出来。现在检测方统一 publish，这里用系统
+                    // AlertDialog 弹出，不需要无障碍窗口 / 悬浮窗权限，也不依赖当前页面。
+                    var a11yAnomaly by remember { mutableStateOf<AccessibilityAnomaly?>(null) }
+                    LaunchedEffect(Unit) {
+                        A11yAlertBus.events.collect { anomaly ->
+                            a11yAnomaly = anomaly
+                            // 真正展示后才去重 / 计数，避免检测的竞争消费问题
+                            runCatching { AccessibilityHealth.markReported(this@MainActivity, anomaly) }
+                        }
+                    }
+                    a11yAnomaly?.let { anomaly ->
+                        AlertDialog(
+                            onDismissRequest = { a11yAnomaly = null },
+                            title = { Text(anomaly.title) },
+                            text = {
+                                Text(
+                                    anomaly.detail + "\n\n" + anomaly.advice,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    a11yAnomaly = null
+                                    runCatching {
+                                        startActivity(permissionGuide.accessibilitySettingsIntent())
+                                    }
+                                }) { Text("去开启") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { a11yAnomaly = null }) { Text("知道了") }
+                            }
+                        )
+                    }
+
                     // v1.3.34：更新完成后复查无障碍授权。ROM 升级常会重置它，
                     // 静默失败会让用户以为「自动记账坏了」。只在更新过且确实未开启时弹一次。
                     var needA11yRecheck by remember { mutableStateOf(false) }
@@ -259,9 +299,11 @@ class MainActivity : FragmentActivity() {
             }
             // v1.3.31：回到前台先读系统真实授权再刷新本地状态，
             // 覆盖安装后系统撤销授权时，开关不会停留在「已开启」的假状态。
+            // v1.4.7：detect 改为纯查询后，把发现的异常发布到全局总线触发 Dialog——
+            // 旧实现丢弃返回值，等于检测到了却没人展示（这正是「关闭提示不弹窗」主因）。
             runCatching {
-                com.azu.bookkeeper.automation.permission.AccessibilityHealth
-                    .detect(this@MainActivity, permissionGuide)
+                AccessibilityHealth.detect(this@MainActivity, permissionGuide)
+                    ?.let { A11yAlertBus.publish(it) }
             }
             // 摇一摇走独立前台服务：与悬浮层安全模式无关，回到前台时按设置恢复
             runCatching {

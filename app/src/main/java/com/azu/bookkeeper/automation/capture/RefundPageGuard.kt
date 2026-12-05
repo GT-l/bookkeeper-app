@@ -81,4 +81,15 @@ object RefundPageGuard {
 
     /** 语义别名：供方向判定处调用，读起来更贴合调用点。 */
     fun shouldSkipAutoRecord(text: String): Boolean = isRefundPage(text)
+
+    /**
+     * v1.4.8：方向兜底（C-05）。
+     *
+     * 冻结文件 [PaymentScreenRecognizer] 的 `directionOf` 只检查转出/转入词，
+     * **不检查**「已退款 / 支付失败 / 已取消」，退款到账页仍可能被判成 INCOME。
+     * 这里在方向 → BillType 的唯一汇流点返回 NEUTRAL，让调用方作废方向、不自动记账。
+     * 返回 null 表示不是退款页，调用方继续用原方向。
+     */
+    fun directionOverride(text: String): BillDirection? =
+        if (isRefundPage(text)) BillDirection.NEUTRAL else null
 }

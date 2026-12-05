@@ -1,11 +1,13 @@
 package com.azu.bookkeeper.automation.capture
 
+import com.azu.bookkeeper.automation.classify.AccountFallbackPolicy
 import com.azu.bookkeeper.automation.classify.ClassificationRuleEngine
 import com.azu.bookkeeper.automation.dedup.CaptureEventPruner
 import com.azu.bookkeeper.automation.dedup.DuplicateDetector
 import com.azu.bookkeeper.automation.dedup.DuplicateRules
 import com.azu.bookkeeper.automation.dedup.PruneCaptureEventsUseCase
 import com.azu.bookkeeper.automation.dedup.SamePageGuard
+import com.azu.bookkeeper.automation.dedup.SuspectedDuplicatePolicy
 import com.azu.bookkeeper.automation.feedback.FeedbackAdaptionPolicy
 import com.azu.bookkeeper.automation.feedback.PageFingerprint
 import com.azu.bookkeeper.automation.ocr.ConfidenceCalculator
@@ -119,9 +121,9 @@ class CaptureCoordinator @Inject constructor(
         // v1.3.8：提现 / 充值 / 零钱通·余额宝划转 —— 钱只在自有账户之间搬家，
         // 记成支出会把总支出翻倍。这里不入账，只给一张轻提示说明「已跳过」，
         // 避免用户以为识屏又失效了。
-        if (event.direction == BillDirection.NEUTRAL.name &&
-            event.captureType == CaptureType.ACCESSIBILITY_TEXT
-        ) {
+        // v1.4.8：不再限定 ACCESSIBILITY_TEXT——通知链路过去没传 direction，
+        // 默认 EXPENSE 会静默记成支出；现在所有捕获源统一在入口拦 NEUTRAL。
+        if (CaptureAdmissionPolicy.isInternalTransfer(event)) {
             captureDao.markStatus(event.eventId, CaptureEventStatus.DISCARDED.code)
             runCatching { verifier.notifyInternalTransfer(event.sceneType) }
             Timber.d("internal transfer skipped eventId=%d scene=%s", event.eventId, event.sceneType)
@@ -186,8 +188,23 @@ class CaptureCoordinator @Inject constructor(
             return@withContext
         }
 
-        // 方向：收款类转账/红包记收入，其余记支出
-        val billType = if (event.direction == BillDirection.INCOME.name) {
+        // 方向：收款类转账/红包记收入，其余记支出。
+        // v1.4.8（C-05）：冻结文件 directionOf 不检查 NEGATIVE，退款页仍可能给 INCOME；
+        // 在方向 → BillType 的唯一汇流点再问一次 RefundPageGuard，非 null 即作废方向。
+        // 上面的 shouldSkipAutoRecord 已经会提前返回，这里是防新增调用点绕过门禁的第二道保险。
+        val direction = RefundPageGuard.directionOverride(event.rawText)
+            ?: if (event.direction == BillDirection.INCOME.name) {
+                BillDirection.INCOME
+            } else {
+                BillDirection.EXPENSE
+            }
+        if (direction == BillDirection.NEUTRAL) {
+            captureDao.markStatus(event.eventId, CaptureEventStatus.DISCARDED.code)
+            verifier.notifyRefundSkipped()
+            Timber.d("refund page skipped at direction gate eventId=%d", event.eventId)
+            return@withContext
+        }
+        val billType = if (direction == BillDirection.INCOME) {
             BillType.INCOME
         } else {
             BillType.EXPENSE
@@ -254,9 +271,20 @@ class CaptureCoordinator @Inject constructor(
             event.screenType == PaymentScreen.DETAIL.name -> 0.10f
             else -> 0f
         }
+        // v1.4.8（S-04）：转账 / 红包天然没有商户名，商户因子恒 0。
+        // 展示备注（displayRemark）已带「微信转账 · 张三」这类场景前缀，
+        // 仅当前缀后确实有对方昵称时才参与商户因子，避免只有前缀的低质量页凑分。
+        val confidenceMerchant = SceneMerchantPolicy.merchantForConfidence(
+            fields.merchant, displayRemark
+        )
+        val confidenceFields = if (confidenceMerchant != fields.merchant) {
+            fields.copy(merchant = confidenceMerchant)
+        } else {
+            fields
+        }
         val score = (confidence.calculate(
             result = ocrResult,
-            fields = fields,
+            fields = confidenceFields,
             ruleHit = ruleHit,
             textSource = textSource,
             timeSource = timeSource,
@@ -266,13 +294,30 @@ class CaptureCoordinator @Inject constructor(
         // v1.3.11：读屏识别到金额但账户没映射上时（微信零钱、Apple 账单这类页面不写付款方式），
         // 用账本第一个账户兜底。否则 invalidBillFields 恒为 true，每一笔都被丢进确认队列，
         // 用户不操作就表现为「识别不出来」。
-        // v1.4.7+（短信暂存）：旧实现用 !isSms 把短信排除在兜底之外——银行短信的
-        // 发件人常是「95588 / 106 开头」而非银行卡尾匹配失败，BankAccountMapper 映射不到时
-        // smsAccountId=0 → invalidBillFields 恒 true → 每笔短信必转人工校对、不写库，
-        // 这正是「收到短信提醒却没有立刻形成账单」的主因。改为短信同样享受兜底：
-        // 只在短信解析阶段精配出账户时才用它（多卡用户不记错账户），否则用账本第一个账户。
-        val resolvedAccountId: Long? = ruleHit.accountId.takeIf { it > 0L }
-            ?: if (amountOk) accounts.firstOrNull()?.accountId?.takeIf { it > 0L } else null
+        // v1.4.8：账户兜底改为来源感知（AccountFallbackPolicy，纯函数）。
+        // - 短信：优先 BankAccountMapper 精配结果；精配失败时单账户兜底、多账户转人工，避免多卡记错；
+        // - 读屏 / 通知 / 截图：单账户无条件兜底；多账户优先微信零钱 / 支付宝余额，
+        //   匹配不到就返回 null 转校对，不再拿「账本第一个账户」静默入账。
+        // 账户为空时 invalidBillFields 仍为 true，保持既有「转校对」语义，不会丢账。
+        val resolvedAccountId: Long? = when {
+            !amountOk -> null
+            // 短信只认精配账户；精配失败时由策略决定单账户兜底 / 多账户转人工，
+            // 不采用分类器按通用商户文本猜出来的账户。
+            isSms -> smsAccountId.takeIf { it > 0L }
+                ?: AccountFallbackPolicy.resolve(
+                    captureType = event.captureType,
+                    packageName = event.packageName,
+                    smsAccountId = smsAccountId,
+                    accounts = accounts
+                )
+            ruleHit.accountId > 0L -> ruleHit.accountId
+            else -> AccountFallbackPolicy.resolve(
+                captureType = event.captureType,
+                packageName = event.packageName,
+                smsAccountId = smsAccountId,
+                accounts = accounts
+            )
+        }
 
         val candidate = CaptureCandidate(
             eventId = event.eventId,
@@ -313,10 +358,12 @@ class CaptureCoordinator @Inject constructor(
             // 先去重命中不直接丢弃：若近 24 小时内同账本 + 同商户 + 同金额已有 >=2 笔，
             // 本次就是第 3 笔，属于「疑似重复」而不是确定重复——转人工校验让用户判断
             // （用户可能确实连续买了 3 次同价商品）。截图文件此时不删，校对弹窗还要看图。
-            // v1.3.35：金额+时间命中也走校对——时间窗内确实可能是两笔真实同额消费，
-            // 交给用户排查比静默吞掉更稳（用户要求「对比排查是否是重复的记录」）。
+            // v1.4.8：60s 内「金额+时间」命中不再无条件转人工。
+            // 旧逻辑 `amountTimeRepeat || recentSame >= 2` 会让连续买两杯同价咖啡、
+            // 便利店分两次结账都弹确认窗。现在只有库内已有 >=2 笔同额同商户
+            //（本次是第 3 笔）才怀疑；recentSame 0/1 时按「确定重复」走轻提示丢弃。
             val recentSame = countRecentSameAmountMerchant(bookId, candidate)
-            if (amountTimeRepeat || recentSame >= SUSPECTED_DUPLICATE_HIT_THRESHOLD) {
+            if (SuspectedDuplicatePolicy.shouldRequestVerification(recentSame)) {
                 captureDao.markStatus(event.eventId, CaptureEventStatus.LOW_CONFIDENCE.code)
                 // v1.3.1：疑似重复走底部轻卡片，不再发通知栏确认
                 verifier.requestVerify(candidate, duplicate = true)
@@ -515,8 +562,5 @@ class CaptureCoordinator @Inject constructor(
 
         /** 疑似重复判定的回溯窗口：近 24 小时。 */
         const val SUSPECTED_DUPLICATE_WINDOW_MILLIS = 24L * 60L * 60L * 1000L
-
-        /** 窗口内已有 >=2 笔同账本/同商户/同金额账单时，本次（第 3 笔）转人工校验。 */
-        const val SUSPECTED_DUPLICATE_HIT_THRESHOLD = 2
     }
 }

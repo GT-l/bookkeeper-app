@@ -44,15 +44,27 @@ object AmountTimeDedup {
      */
     const val ADJACENT_SECONDS = 60L
 
+    /** v1.4.8（S-05）：同源（例如微信成功页 → 微信账单详情）只需窄窗口。 */
+    const val SAME_SOURCE_SECONDS = 5L
+
+    /**
+     * v1.4.8（S-05）：同源 5s / 跨源 60s。
+     * 60s 是为「支付 App 成功页 → 消费 App 订单详情页」的长时序预留的；
+     * 同一捕获源的两页时间字段本就一致，放宽到 60s 只会扩大误伤面。
+     */
+    fun windowFor(sameSource: Boolean): Long =
+        if (sameSource) SAME_SOURCE_SECONDS else ADJACENT_SECONDS
+
     /**
      * 金额分 + 秒级交易时间是否指向同一笔。
-     * 时间用秒级截断比较，避免毫秒抖动；允许相邻 1 秒覆盖跨界面时间源差异。
+     * 时间用秒级截断比较，避免毫秒抖动；允许相邻秒覆盖跨界面时间源差异。
      */
     fun isSameBill(
         storedAmountFen: Long,
         storedBillTimeMillis: Long,
         currentAmountFen: Long?,
-        currentBillTimeMillis: Long?
+        currentBillTimeMillis: Long?,
+        windowSeconds: Long = ADJACENT_SECONDS
     ): Boolean {
         val amount = currentAmountFen ?: return false
         val time = currentBillTimeMillis ?: return false
@@ -60,12 +72,15 @@ object AmountTimeDedup {
         if (amount != storedAmountFen) return false
         val storedSecond = DateTimeUtils.truncateToSecond(storedBillTimeMillis) / 1000L
         val currentSecond = DateTimeUtils.truncateToSecond(time) / 1000L
-        return kotlin.math.abs(storedSecond - currentSecond) <= ADJACENT_SECONDS
+        return kotlin.math.abs(storedSecond - currentSecond) <= windowSeconds
     }
 
     /** 供 DAO 区间查询使用：秒级起止（含相邻秒容差），转回毫秒。 */
-    fun queryRange(billTimeMillis: Long): Pair<Long, Long> {
+    fun queryRange(
+        billTimeMillis: Long,
+        windowSeconds: Long = ADJACENT_SECONDS
+    ): Pair<Long, Long> {
         val second = DateTimeUtils.truncateToSecond(billTimeMillis) / 1000L
-        return (second - ADJACENT_SECONDS) * 1000L to (second + ADJACENT_SECONDS) * 1000L
+        return (second - windowSeconds) * 1000L to (second + windowSeconds) * 1000L
     }
 }

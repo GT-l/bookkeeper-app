@@ -17,8 +17,12 @@ package com.azu.bookkeeper.automation.capture
  */
 object ScreenPollPolicy {
 
-    /** 最近一次确认包名可用的时长。 */
-    const val LAST_PACKAGE_TTL_MS = 10_000L
+    /**
+     * 最近一次确认包名可用的时长。
+     * v1.4.8（S-01）：10s → 3s。root 与 windows 都为空时才会走这里，
+     * 缩短窗口可降低「用户已切到别的 App、仍按微信名义继续扫描」的误判。
+     */
+    const val LAST_PACKAGE_TTL_MS = 3_000L
 
     fun resolvePackage(
         rootPackage: String,

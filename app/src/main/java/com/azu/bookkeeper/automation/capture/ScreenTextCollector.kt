@@ -20,14 +20,16 @@ import android.view.accessibility.AccessibilityNodeInfo
 object ScreenTextCollector {
 
     const val MAX_DEPTH = 32
+    /** v1.4.8（S-02）：非活动窗口（输入法 / 悬浮窗）浅挖 8 层，active 窗口仍走全深度 32。 */
+    const val NON_ACTIVE_WINDOW_MAX_DEPTH = 8
     const val MAX_TEXT_LENGTH = 6000
     private const val MAX_LINES = 400
 
     /** 采集单棵节点树，返回按行去重后的纯文本快照。绝不 recycle 任何节点。 */
-    fun collect(root: AccessibilityNodeInfo?): String = runCatching {
+    fun collect(root: AccessibilityNodeInfo?, maxDepth: Int = MAX_DEPTH): String = runCatching {
         if (root == null) return ""
         val lines = LinkedHashSet<String>()
-        walk(root, lines, 0)
+        walk(root, lines, 0, maxDepth)
         merge(lines)
     }.getOrDefault("")
 
@@ -79,8 +81,13 @@ object ScreenTextCollector {
         }
     }
 
-    private fun walk(node: AccessibilityNodeInfo, out: LinkedHashSet<String>, depth: Int) {
-        if (depth > MAX_DEPTH || out.size >= MAX_LINES) return
+    private fun walk(
+        node: AccessibilityNodeInfo,
+        out: LinkedHashSet<String>,
+        depth: Int,
+        maxDepth: Int = MAX_DEPTH
+    ) {
+        if (depth > maxDepth || out.size >= MAX_LINES) return
         val primary = runCatching { node.text?.toString()?.trim().orEmpty() }.getOrDefault("")
         val secondary = runCatching { node.contentDescription?.toString()?.trim().orEmpty() }.getOrDefault("")
         if (primary.isNotEmpty()) out.add(primary)
@@ -88,7 +95,7 @@ object ScreenTextCollector {
         val children = runCatching { node.childCount }.getOrDefault(0)
         for (i in 0 until children) {
             val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
-            walk(child, out, depth + 1)
+            walk(child, out, depth + 1, maxDepth)
             // 不 recycle：这些节点可能来自共享子树，还要被其它 root 再读一次。
             // 系统会在窗口销毁时统一回收，Java 层重复 recycle 是 v1.3.0 的回归源头。
         }

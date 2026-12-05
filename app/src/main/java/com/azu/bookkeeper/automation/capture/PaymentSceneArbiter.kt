@@ -154,8 +154,15 @@ object PaymentSceneArbiter {
             val gapOk = frame.timestampMs - previous.firstEvidenceAtMs >= MIN_FRAME_GAP_MS
 
             return when {
+                // v1.4.8（S-03）：保持 2 的分支同步刷新时间基准。
+                // 旧实现只更新包名 / 会话，firstEvidenceAtMs 越来越旧，gapOk 恒为 true，
+                // 长时间会话里「两帧间隔 ≥800ms」的约束会失效。
                 previous.consecutiveEvidenceFrames >= 2 && samePackage && sameSession ->
-                    previous.copy(lastPackage = frame.packageName, lastSessionId = frame.sessionId)
+                    previous.copy(
+                        firstEvidenceAtMs = frame.timestampMs,
+                        lastPackage = frame.packageName,
+                        lastSessionId = frame.sessionId
+                    )
 
                 previous.consecutiveEvidenceFrames == 1 && samePackage && sameSession && gapOk ->
                     previous.copy(

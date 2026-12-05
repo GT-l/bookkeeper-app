@@ -50,12 +50,11 @@ object CaptureLog {
     @Volatile
     private var enabled = false
 
-    /** 后台批量刷盘线程：全局单例，daemon，不阻塞进程退出。 */
-    private val flusher: ScheduledExecutorService by lazy {
-        Executors.newSingleThreadScheduledExecutor { r ->
-            Thread(r, "capture-log-flush").apply { isDaemon = true }
-        }
-    }
+    /**
+     * 后台批量刷盘线程：全局单例，daemon，不阻塞进程退出。
+     * v1.4.8（C-03）：改为可启动 / 停止——日志开关关闭后不再每 4s 空转唤醒。
+     */
+    @Volatile private var flusher: ScheduledExecutorService? = null
     @Volatile private var scheduledContext: Context? = null
     @Volatile private var dirty = false
 
@@ -66,15 +65,39 @@ object CaptureLog {
         enabled = runCatching {
             prefs(context).getBoolean(KEY_ENABLED, true)
         }.getOrDefault(true)
-        // v1.4.7：启动一次性的批量刷盘调度（重复 init 不重复注册）
-        if (scheduledContext == null) {
-            scheduledContext = context.applicationContext
+        scheduledContext = context.applicationContext
+        // v1.4.8：只有开启时才启动刷盘调度；关闭状态不创建线程。
+        if (enabled) ensureFlusher() else stopFlusher()
+    }
+
+    /** v1.4.8：启动批量刷盘（幂等）。 */
+    private fun ensureFlusher() {
+        if (flusher != null) return
+        synchronized(this) {
+            if (flusher != null) return
+            val executor = runCatching {
+                Executors.newSingleThreadScheduledExecutor { r ->
+                    Thread(r, "capture-log-flush").apply { isDaemon = true }
+                }
+            }.getOrNull() ?: return
             runCatching {
-                flusher.scheduleWithFixedDelay(
+                executor.scheduleWithFixedDelay(
                     { runCatching { flush() } },
                     FLUSH_INTERVAL_MS, FLUSH_INTERVAL_MS, TimeUnit.MILLISECONDS
                 )
-            }.onFailure { Log.w(TAG, "schedule flush failed", it) }
+                flusher = executor
+            }.onFailure {
+                Log.w(TAG, "schedule flush failed", it)
+                runCatching { executor.shutdownNow() }
+            }
+        }
+    }
+
+    /** v1.4.8：停止刷盘线程并清空引用；下次开启时重新创建。 */
+    private fun stopFlusher() {
+        synchronized(this) {
+            runCatching { flusher?.shutdownNow() }
+            flusher = null
         }
     }
 
@@ -92,10 +115,14 @@ object CaptureLog {
             prefs(context).edit().putBoolean(KEY_ENABLED, value).apply()
         }
         if (value) {
+            scheduledContext = context.applicationContext
+            // v1.4.8：重新开启时恢复批量刷盘线程。
+            ensureFlusher()
             write(context, "INFO", "SESSION", "识屏日志已开启 device=${Build.MANUFACTURER} ${Build.MODEL} " +
                 "Android=${Build.VERSION.RELEASE}(${Build.VERSION.SDK_INT})")
         } else {
             // 关闭后不再写「已关闭」这行（总开关关闭即零生成），清内存缓冲并删文件
+            stopFlusher()
             synchronized(lock) { lines.clear(); dirty = false }
             runCatching { file(context).delete() }
             runCatching { File(context.applicationContext.filesDir, LEGACY_FILE_NAME).delete() }
@@ -201,6 +228,8 @@ object CaptureLog {
     /** 后台批量刷盘：只在有未落盘行时执行，且全程不抛异常影响主流程。 */
     private fun flush() {
         val context = scheduledContext ?: return
+        // v1.4.8：先无锁读 dirty，绝大多数空转轮次不进入锁。
+        if (!dirty) return
         val snapshot = synchronized(lock) {
             if (!dirty || lines.isEmpty()) return
             dirty = false

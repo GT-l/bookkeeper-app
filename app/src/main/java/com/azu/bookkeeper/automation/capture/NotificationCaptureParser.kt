@@ -34,7 +34,22 @@ class NotificationCaptureParser @Inject constructor() {
         if (ticker.isNotBlank() && ticker !in parts) parts.add(ticker)
         val combined = parts.joinToString("\n")
 
-        if (combined.isBlank() || !PaymentScreenRecognizer.isSuccessText(combined)) return null
+        if (combined.isBlank()) return null
+        // v1.4.8：通知链路与读屏链路共用同一套否定门禁。
+        // 支付密码 / 付款码现场的银行通知不能进入记账链路；
+        // 退款到账通知也不能被「已到账」判成新收入（冻结词表的 directionOf 不检查否定词，
+        // 必须在入口先拦）。
+        if (PaymentSceneSilencer.shouldSilence(combined)) return null
+        if (RefundPageGuard.isRefundPage(combined)) return null
+        if (!PaymentScreenRecognizer.isSuccessText(combined)) return null
+
+        // v1.4.8：通知事件过去没传 direction，CaptureEvent 默认 EXPENSE，
+        // 导致提现 / 充值 / 零钱通划转经通知链路会静默记成支出。
+        // 这里复用冻结识别器做方向 / 场景判定，再交给 CaptureCoordinator 统一拦截 NEUTRAL。
+        val recognition = runCatching {
+            PaymentScreenRecognizer.classify(packageName, "", combined)
+        }.getOrNull()
+        val direction = directionOf(combined, recognition)
         return CaptureEvent(
             eventId = sbn.id.toLong() and 0x7fffffff or (sbn.postTime shl 32),
             captureType = CaptureType.NOTIFICATION,
@@ -42,7 +57,25 @@ class NotificationCaptureParser @Inject constructor() {
             billTime = sbn.postTime,
             packageName = packageName,
             businessTag = businessTag,
-            screenType = PaymentScreen.SUCCESS.name
+            screenType = PaymentScreen.SUCCESS.name,
+            direction = direction.name,
+            sceneType = (recognition?.scene ?: PaymentScene.UNKNOWN).name
         )
+    }
+
+    companion object {
+        /**
+         * v1.4.8（B-02）：通知文本 → 记账方向。
+         * 识别器已判 NEUTRAL（提现 / 充值 / 零钱通划转）时原样保留，
+         * 否则按收入词兜底；都没有则支出。纯函数，供单测直接断言。
+         */
+        fun directionOf(
+            text: String,
+            recognition: PaymentScreenRecognizer.Recognition?
+        ): BillDirection = when {
+            recognition?.direction == BillDirection.NEUTRAL -> BillDirection.NEUTRAL
+            PaymentScreenRecognizer.looksLikeIncome(text) -> BillDirection.INCOME
+            else -> BillDirection.EXPENSE
+        }
     }
 }

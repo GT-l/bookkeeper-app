@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
@@ -41,6 +42,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
@@ -112,18 +114,32 @@ class AutoCaptureForegroundService : Service() {
      * 两个周期任务都走主线程 Handler，异常全部 runCatching，绝不影响自动记账主链路。
      */
     private val maintenanceHandler = Handler(Looper.getMainLooper())
-    /** v1.4.7：无障碍守护保持 15s（关闭提示要及时），通知摘要刷新降到每 4 轮 / 60s。
-     *  通知摘要每次要做 5~6 次 Room 聚合 + RemoteViews 重建，高频刷新纯属耗电。 */
+    /** v1.4.7：无障碍守护保持 15s（关闭提示要及时）。
+     *  v1.4.8：通知摘要刷新降到每 20 轮 / 5 分钟；账单变动有 refreshNow() 主动兜底。 */
     private var maintenanceTicks = 0
     private val maintenanceRunnable = object : Runnable {
         override fun run() {
-            runCatching { A11yWatchdogService.checkNow(applicationContext) }
-            if (maintenanceTicks++ % SUMMARY_REFRESH_EVERY_N_TICKS == 0) {
-                runCatching { refreshSummary() }
+            // v1.4.8（C-04）：守护检查 / 通知摘要全部下沉 IO，主线程只做调度。
+            // v1.4.7 之前 checkNow 在息屏时仍每 15s 写 Settings.Secure / SharedPreferences，
+            // 与 B-01 的读屏空转叠加是待机耗电的另一来源。
+            if (isScreenInteractive()) {
+                val tick = maintenanceTicks++
+                scope.launch(Dispatchers.IO) {
+                    runCatching { A11yWatchdogService.checkNow(applicationContext) }
+                    if (tick % SUMMARY_REFRESH_EVERY_N_TICKS == 0) {
+                        runCatching { refreshSummaryNow() }
+                    }
+                }
             }
             maintenanceHandler.postDelayed(this, MAINTENANCE_INTERVAL_MS)
         }
     }
+
+    /** v1.4.8：息屏时暂停守护检查与摘要刷新，亮屏后自然恢复。 */
+    private fun isScreenInteractive(): Boolean = runCatching {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        pm?.isInteractive ?: true
+    }.getOrDefault(true)
 
     override fun onCreate() {
         super.onCreate()
@@ -227,13 +243,23 @@ class AutoCaptureForegroundService : Service() {
     private fun createChannel() = ensureAutoCaptureChannel(this)
 
     private fun refreshSummary() {
-        scope.launch {
-            runCatching {
-                val payload = collectPayload(applicationContext)
-                NotificationManagerCompat.from(this@AutoCaptureForegroundService)
-                    .notify(Constants.FOREGROUND_SERVICE_ID, buildNotificationFor(this@AutoCaptureForegroundService, payload))
-            }.onFailure { Timber.w(it, "refresh fgs notification failed") }
+        // v1.4.8：聚合查询与 RemoteViews 重建都下沉 IO，避免占用主线程。
+        scope.launch(Dispatchers.IO) {
+            runCatching { refreshSummaryNow() }
+                .onFailure { Timber.w(it, "refresh fgs notification failed") }
         }
+    }
+
+    /** v1.4.8：可挂起的摘要刷新，供 IO 协程直接复用（不再二次 launch 回主线程）。 */
+    private suspend fun refreshSummaryNow() {
+        runCatching {
+            val payload = collectPayload(applicationContext)
+            NotificationManagerCompat.from(this@AutoCaptureForegroundService)
+                .notify(
+                    Constants.FOREGROUND_SERVICE_ID,
+                    buildNotificationFor(this@AutoCaptureForegroundService, payload)
+                )
+        }.onFailure { Timber.w(it, "refresh fgs notification failed") }
     }
 
     companion object {
@@ -249,8 +275,8 @@ class AutoCaptureForegroundService : Service() {
         private const val AUTO_DISABLED_NOTIFICATION_ID = 1004
         /** 无障碍守护检查周期：15 秒（关闭提示要及时）。 */
         private const val MAINTENANCE_INTERVAL_MS = 15_000L
-        /** 通知摘要刷新降频：每 4 轮 = 60 秒一次。 */
-        private const val SUMMARY_REFRESH_EVERY_N_TICKS = 4
+        /** v1.4.8：通知摘要从每 4 轮 / 60 秒放宽到每 20 轮 / 5 分钟；账单变动有 refreshNow() 兜底。 */
+        private const val SUMMARY_REFRESH_EVERY_N_TICKS = 20
         private const val STATE_WRITE_TIMEOUT_MS = 500L
 
         /**

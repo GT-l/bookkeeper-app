@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.automation.dedup
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -56,5 +57,25 @@ class AmountTimeDedupTest {
         val (start, end) = AmountTimeDedup.queryRange(baseTime)
         assertTrue(start <= baseTime && end >= baseTime)
         assertTrue(end - start == 120_000L)
+    }
+
+    @Test
+    fun `同源窗口5秒跨源60秒`() {
+        // v1.4.8（S-05）：同源两页时间字段一致，10 秒的差不应再被当同一笔。
+        assertEquals(5L, AmountTimeDedup.windowFor(sameSource = true))
+        assertEquals(60L, AmountTimeDedup.windowFor(sameSource = false))
+        val tenSecondsLater = baseTime + 10_000L
+        assertFalse(
+            AmountTimeDedup.isSameBill(
+                amount, baseTime, amount, tenSecondsLater,
+                AmountTimeDedup.windowFor(sameSource = true)
+            )
+        )
+        assertTrue(
+            AmountTimeDedup.isSameBill(
+                amount, baseTime, amount, tenSecondsLater,
+                AmountTimeDedup.windowFor(sameSource = false)
+            )
+        )
     }
 }

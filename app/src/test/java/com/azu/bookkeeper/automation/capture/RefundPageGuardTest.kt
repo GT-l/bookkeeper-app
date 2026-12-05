@@ -1,6 +1,8 @@
 package com.azu.bookkeeper.automation.capture
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -138,5 +140,15 @@ class RefundPageGuardTest {
             "二维码收款", "收款成功", "¥100.00", "已到账", "七天无理由退款", "退款规则"
         ).joinToString("\n")
         assertFalse(RefundPageGuard.isRefundPage(text))
+    }
+
+    @Test
+    fun `方向兜底对退款页返回NEUTRAL`() {
+        // C-05：冻结文件 directionOf 不检查 NEGATIVE，这里在汇流点作废方向。
+        assertEquals(
+            BillDirection.NEUTRAL,
+            RefundPageGuard.directionOverride("退款成功 ¥100.00 已到账")
+        )
+        assertNull(RefundPageGuard.directionOverride("支付成功 ¥21.60 商户全称 喜茶"))
     }
 }

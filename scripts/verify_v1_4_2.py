@@ -457,7 +457,7 @@ check("T-PWR-05 非支付包扫描降频 30s", "IDLE_SLOW_MS = 30_000L" in read(
     "app/src/main/java/com/azu/bookkeeper/automation/capture/PollIntervalPolicy.kt"))
 check("T-PWR-06 事件计数落盘 30s", "FLUSH_INTERVAL_MS = 30_000L" in read(
     "app/src/main/java/com/azu/bookkeeper/core/AccessibilityEventStats.kt"))
-check("T-PWR-07 通知摘要 60s 刷新", "SUMMARY_REFRESH_EVERY_N_TICKS = 4" in read(
+check("T-PWR-07 通知摘要 5 分钟刷新", "SUMMARY_REFRESH_EVERY_N_TICKS = 20" in read(
     "app/src/main/java/com/azu/bookkeeper/automation/service/AutoCaptureForegroundService.kt"))
 
 guard = read("app/src/main/java/com/azu/bookkeeper/automation/capture/RefundPageGuard.kt")

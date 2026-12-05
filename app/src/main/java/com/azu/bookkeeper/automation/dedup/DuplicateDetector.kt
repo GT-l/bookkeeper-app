@@ -126,7 +126,15 @@ class DuplicateDetector @Inject constructor(
             billRepository.findByTimeRange(candidate.bookId, start, end).getOrNull()
         }.getOrNull() ?: return false
         return rows.any { bill ->
-            AmountTimeDedup.isSameBill(bill.amountFen, bill.billTime, amount, time)
+            // v1.4.8（S-05）：同源 5s、跨源 60s；查询仍用 60s 范围，逐行按来源收窄。
+            val sameSource = bill.captureType == candidate.captureType
+            AmountTimeDedup.isSameBill(
+                bill.amountFen,
+                bill.billTime,
+                amount,
+                time,
+                AmountTimeDedup.windowFor(sameSource)
+            )
         }
     }
 

@@ -226,6 +226,8 @@ class PaymentSceneArbiterTest {
             Event.TICK(T0 + ARMED_TIMEOUT_MS), T0 + ARMED_TIMEOUT_MS
         )
         assertEquals(SceneState.IDLE, dead.state)
+        // v1.4.8（C-01）：超时后证据累计必须归零，避免下一轮沿用上一会话的帧数。
+        assertEquals(0, dead.memory.evidence.consecutiveEvidenceFrames)
     }
 
     @Test
@@ -268,6 +270,8 @@ class PaymentSceneArbiterTest {
 
         val capped = EvidenceCounter.onFrame(next, sceneFrame(timestampMs = T0 + 1_600))
         assertEquals(2, capped.consecutiveEvidenceFrames)
+        // v1.4.8（S-03）：保持 2 的分支也要刷新时间基准，避免 gapOk 恒为 true。
+        assertEquals(T0 + 1_600, capped.firstEvidenceAtMs)
     }
 
     @Test

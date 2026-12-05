@@ -20,8 +20,10 @@ class AccessibilityCaptureParser @Inject constructor() {
      * v1.3.1：实现统一委托 [ScreenTextCollector] —— 与摇一摇 readScreenSnapshot()
      * 用同一套采集/去重/限长逻辑，且不再回收共享子节点（这是「只识别到『支付』」的修复点）。
      */
-    fun collectText(root: AccessibilityNodeInfo?): String =
-        ScreenTextCollector.collect(root)
+    fun collectText(
+        root: AccessibilityNodeInfo?,
+        maxDepth: Int = ScreenTextCollector.MAX_DEPTH
+    ): String = ScreenTextCollector.collect(root, maxDepth)
 
     fun buildEvent(
         eventId: Long,

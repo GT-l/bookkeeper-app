@@ -20,7 +20,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -33,8 +33,6 @@ import timber.log.Timber
  * 正文只在本方法栈帧内解析为结构化摘要后交给 CaptureCoordinator，绝不写日志正文。
  */
 class SmsBroadcastReceiver : BroadcastReceiver() {
-
-    private val receiverScope = CoroutineScope(SupervisorJob())
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
@@ -63,7 +61,8 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
         if (com.azu.bookkeeper.core.AutomationPause.isPaused(context.applicationContext)) return
 
         val pending = goAsync()
-        receiverScope.launch {
+        // v1.4.8（S-06）：goAsync + 局部 IO 作用域，不再保留永不取消的实例级 scope。
+        CoroutineScope(Dispatchers.IO).launch {
             try {
                 if (!automationSettings.enabled.first() || !automationSettings.smsEnabled.first()) {
                     return@launch

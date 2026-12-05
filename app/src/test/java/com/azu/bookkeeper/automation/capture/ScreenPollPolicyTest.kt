@@ -44,11 +44,11 @@ class ScreenPollPolicyTest {
     }
 
     @Test
-    fun `回落超过 10 秒就失效`() {
+    fun `回落超过 3 秒就失效`() {
         assertEquals(
             "",
             ScreenPollPolicy.resolvePackage(
-                "", emptyList(), "com.tencent.mm", now - 11_000L, now
+                "", emptyList(), "com.tencent.mm", now - 4_000L, now
             )
         )
     }

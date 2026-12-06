@@ -82,7 +82,7 @@ class QuickScreenCaptureRunner @Inject constructor(
                 return@launch
             }
             // v1.4.6：这条路径只读目标应用活动窗口里的可见节点，避免把离屏内容记进来
-            capture.captureIntoForm(scope, visibleOnly = true) { outcome ->
+            capture.captureIntoForm(scope, visibleOnly = true) { outcome: CaptureOutcome ->
                 val amount = outcome.amountFen
                 if (outcome.success && amount != null && amount > 0L) {
                     handleRecognized(scope, outcome, amount)

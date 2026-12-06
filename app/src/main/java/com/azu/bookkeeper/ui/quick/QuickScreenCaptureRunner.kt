@@ -88,12 +88,14 @@ class QuickScreenCaptureRunner @Inject constructor(
                     handleRecognized(scope, outcome, amount)
                 } else if (outcome.needAnnotation && outcome.rawText.isNotBlank()) {
                     // v1.5.1：有文字没金额 → 逐行标注界面（通知栏入口）
-                    runCatching {
+                    // 显式 <Unit>：Kotlin 对 Unit-returning lambda 的 runCatching<T> 推断有问题（CI L91 报错）
+                    runCatching<Unit> {
                         startActivity(
                             TextAnnotationActivity.intent(
                                 context, outcome.rawText, outcome.packageName
                             )
                         )
+                        Unit
                     }
                 } else {
                     openForm(amount, outcome.remark)

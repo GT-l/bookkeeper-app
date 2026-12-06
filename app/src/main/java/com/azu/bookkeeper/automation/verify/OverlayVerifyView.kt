@@ -100,17 +100,21 @@ class OverlayVerifyView @Inject constructor(
     fun showSuccess(
         amountFen: Long,
         remark: String,
-        onMisrecord: (() -> Unit)? = null
+        onMisrecord: (() -> Unit)? = null,
+        onEdit: (() -> Unit)? = null
     ): Boolean = showConfirm(
         title = "记下啦 ${Money.format(amountFen)}",
         detail = remark.ifBlank { "账单已存入账本" },
-        note = if (onMisrecord != null) "记错了就点下面，直接删掉～" else "今天也有认真记账哦～",
+        note = if (onMisrecord != null || onEdit != null) "记错或要改，点下面就行～" else "今天也有认真记账哦～",
         confirmLabel = "",   // 不设主按钮，避免把「记错了」做成醒目的绿色主操作
-        editLabel = if (onMisrecord != null) "记错了" else null,
+        editLabel = if (onEdit != null) "改一下" else null,
         onConfirm = {},
-        onEdit = { onMisrecord?.invoke() },
+        onEdit = { onEdit?.invoke() },
+        // v1.5.1：「记错了」走独立次要按钮，点开逐行标注界面
+        misrecordLabel = if (onMisrecord != null) "记错了" else null,
+        onMisrecord = { onMisrecord?.invoke() },
         onDiscard = {},
-        autoDismissMs = if (onMisrecord != null) CORRECTION_VISIBLE_MS else SUCCESS_VISIBLE_MS
+        autoDismissMs = if (onMisrecord != null || onEdit != null) CORRECTION_VISIBLE_MS else SUCCESS_VISIBLE_MS
     )
 
     /** 纯提示（已跳过重复、已忽略等）：3 秒消失。 */

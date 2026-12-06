@@ -30,7 +30,7 @@ object Constants {
      * 记录「用户手动识屏的页面指纹 + 次数」，用于学习后在原页面自动触发记账。
      * 不改既有列、不重建表，账单与反馈数据完全不受影响。
      */
-    const val DATABASE_VERSION = 6
+    const val DATABASE_VERSION = 7
     const val DATABASE_KEY_PREF = "bk_db_key_prefs"
     const val DATABASE_KEY_ENTRY = "passphrase"
 

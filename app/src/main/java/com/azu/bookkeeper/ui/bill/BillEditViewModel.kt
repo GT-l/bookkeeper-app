@@ -4,6 +4,8 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.azu.bookkeeper.core.DateTimeUtils
+import com.azu.bookkeeper.automation.learning.PageTextAnnotationUseCase
+import com.azu.bookkeeper.automation.learning.TextAnnotationPolicy
 import com.azu.bookkeeper.automation.verify.VerificationController
 import com.azu.bookkeeper.core.Money
 import com.azu.bookkeeper.core.Result
@@ -55,7 +57,8 @@ class BillEditViewModel @Inject constructor(
     private val categoryRepository: CategoryRepository,
     private val tagRepository: TagRepository,
     private val accountRepository: AccountRepository,
-    private val settings: SettingsRepository
+    private val settings: SettingsRepository,
+    private val annotationUseCase: PageTextAnnotationUseCase
 ) : ViewModel() {
 
     data class UiState(
@@ -80,7 +83,14 @@ class BillEditViewModel @Inject constructor(
         val error: String? = null,
         val isSaving: Boolean = false,
         /** 来源事件已终态：UI 提示「该笔已补记」后关闭表单，绝不重复写库。 */
-        val duplicateHandled: Boolean = false
+        val duplicateHandled: Boolean = false,
+        /** v1.5.1：识屏原文逐行备选，点击即填入对应字段。 */
+        val annotationLines: List<String> = emptyList(),
+        /** v1.5.1：该页面上次的用户标注（金额/用途/备注/方向），用于回填高亮。 */
+        val savedAmountLine: String = "",
+        val savedPurposeLine: String = "",
+        val savedRemarkLine: String = "",
+        val savedDirection: String = ""
     )
 
     private val _uiState = MutableStateFlow(UiState(billTime = DateTimeUtils.nowMillis()))
@@ -157,6 +167,40 @@ class BillEditViewModel @Inject constructor(
                     fromCaptureEventId = prefill?.fromCaptureEventId
                 )
             }
+
+            // v1.5.1：识屏原文逐行备选 + 上次用户标注，供编辑时点击即填。
+            // 只来自自动/手动识屏入账的账单（ocrRawText 非空），手动记账不展示。
+            val recognizedRaw = existing?.ocrRawText.orEmpty()
+            if (recognizedRaw.isNotBlank()) {
+                val saved = runCatching {
+                    annotationUseCase.findForPage(existing?.sourcePackage.orEmpty(), recognizedRaw)
+                }.getOrNull()
+                _uiState.update { state ->
+                    state.copy(
+                        annotationLines = TextAnnotationPolicy.splitLines(recognizedRaw),
+                        savedAmountLine = saved?.amountLine.orEmpty(),
+                        savedPurposeLine = saved?.purposeLine.orEmpty(),
+                        savedRemarkLine = saved?.remarkLine.orEmpty(),
+                        savedDirection = saved?.direction.orEmpty()
+                    )
+                }
+            }
+        }
+    }
+
+    /** 点击识别文字备选：金额行填入金额框（去货币符号/逗号），用途行填备注。 */
+    fun applyAnnotationLine(line: String) {
+        // 字符类里禁用 \s（Android 17 ICU 会抛 PatternSyntaxException）；用显式空白集合 + SafeRegex
+        val amount = com.azu.bookkeeper.core.SafeRegex.of("[¥￥, \\t\\n\\r]")
+            .replace(line, "")
+            .let { it.substringBefore("元").trim() }
+            .toDoubleOrNull()
+        if (amount != null && amount > 0) {
+            _uiState.update {
+                it.copy(amountText = com.azu.bookkeeper.core.Money.format((amount * 100).toLong(), withSymbol = false))
+            }
+        } else {
+            _uiState.update { it.copy(remark = line) }
         }
     }
 

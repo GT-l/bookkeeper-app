@@ -232,6 +232,15 @@ class ShakeQuickAddService : Service() {
             val amount = outcome.amountFen
             if (outcome.success && amount != null && amount > 0L) {
                 handleRecognized(outcome, capture, amount)
+            } else if (outcome.needAnnotation && outcome.rawText.isNotBlank()) {
+                // v1.5.1：识别到文字但没认出金额 → 拉逐行标注界面，让用户教它这一页
+                runCatching {
+                    startActivity(
+                        TextAnnotationActivity.intent(
+                            applicationContext, outcome.rawText, outcome.packageName
+                        )
+                    )
+                }.onFailure { Timber.w(it, "拉起文字标注界面失败") }
             } else if (shouldGuideToAuth(capture, outcome.reason)) {
                 // v1.3.12：节点读不到 + 无截图通道时，主动拉起一次录屏授权。
                 // 之前这里直接开表单，用户以为「识别不了」；授权后会自动重试识屏。

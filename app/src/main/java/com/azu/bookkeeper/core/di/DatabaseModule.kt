@@ -12,6 +12,7 @@ import com.azu.bookkeeper.data.local.db.MIGRATION_2_3
 import com.azu.bookkeeper.data.local.db.MIGRATION_3_4
 import com.azu.bookkeeper.data.local.db.MIGRATION_4_5
 import com.azu.bookkeeper.data.local.db.MIGRATION_5_6
+import com.azu.bookkeeper.data.local.db.MIGRATION_6_7
 import com.azu.bookkeeper.data.local.db.dao.AccountDao
 import com.azu.bookkeeper.data.local.db.dao.AnnualBudgetDao
 import com.azu.bookkeeper.data.local.db.dao.BillDao
@@ -83,7 +84,8 @@ object DatabaseModule {
             MIGRATION_2_3,
             MIGRATION_3_4,
             MIGRATION_4_5,
-            MIGRATION_5_6
+            MIGRATION_5_6,
+            MIGRATION_6_7
         )
         .build()
 
@@ -146,4 +148,7 @@ object DatabaseModule {
     // v1.5.0：手动识屏页面学习
     @Provides
     fun provideManualCapturePageDao(database: BookkeeperDatabase): com.azu.bookkeeper.data.local.db.dao.ManualCapturePageDao = database.manualCapturePageDao()
+
+    @Provides
+    fun providePageTextAnnotationDao(database: BookkeeperDatabase): com.azu.bookkeeper.data.local.db.dao.PageTextAnnotationDao = database.pageTextAnnotationDao()
 }

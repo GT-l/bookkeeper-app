@@ -14,6 +14,7 @@ import com.azu.bookkeeper.data.local.db.dao.CaptureDao
 import com.azu.bookkeeper.data.local.db.dao.CategoryDao
 import com.azu.bookkeeper.data.local.db.dao.ImportDao
 import com.azu.bookkeeper.data.local.db.dao.ManualCapturePageDao
+import com.azu.bookkeeper.data.local.db.dao.PageTextAnnotationDao
 import com.azu.bookkeeper.data.local.db.dao.PageSignatureDao
 import com.azu.bookkeeper.data.local.db.dao.PlatformRegistryDao
 import com.azu.bookkeeper.data.local.db.dao.RecognitionFeedbackDao
@@ -40,6 +41,7 @@ import com.azu.bookkeeper.data.local.db.entity.InstallmentEntity
 import com.azu.bookkeeper.data.local.db.entity.InstallmentPaymentEntity
 import com.azu.bookkeeper.data.local.db.entity.ImportTemplateEntity
 import com.azu.bookkeeper.data.local.db.entity.ManualCapturePageEntity
+import com.azu.bookkeeper.data.local.db.entity.PageTextAnnotationEntity
 import com.azu.bookkeeper.data.local.db.entity.PageSignatureEntity
 import com.azu.bookkeeper.data.local.db.entity.PlatformEntity
 import com.azu.bookkeeper.data.local.db.entity.RecognitionFeedbackEntity
@@ -77,7 +79,9 @@ import com.azu.bookkeeper.data.local.db.entity.UnknownPageEntity
         // v1.4.2：误报反馈持久化
         RecognitionFeedbackEntity::class,
         // v1.5.0：手动识屏页面学习
-        ManualCapturePageEntity::class
+        ManualCapturePageEntity::class,
+        // v1.5.1：页面文字逐行标注（失败兜底 / 记错了回灌）
+        PageTextAnnotationEntity::class
     ],
     version = Constants.DATABASE_VERSION,
     exportSchema = false
@@ -125,4 +129,7 @@ abstract class BookkeeperDatabase : RoomDatabase() {
 
     // ---------- v1.5.0 页面学习 ----------
     abstract fun manualCapturePageDao(): ManualCapturePageDao
+
+    // ---------- v1.5.1 页面文字逐行标注 ----------
+    abstract fun pageTextAnnotationDao(): PageTextAnnotationDao
 }

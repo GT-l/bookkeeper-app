@@ -94,6 +94,7 @@ class MainActivity : FragmentActivity() {
         com.azu.bookkeeper.core.BootTrace.step("APP", "MainActivity.onCreate", "startDest 解析前")
         val startDestination = QuickCaptureLauncher.resolve(intent)
             ?.let { Screen.billEdit(prefill = it.toPrefill()) }
+            ?: AppEntryRouter.resolveBillEditRoute(intent)
             ?: AppEntryRouter.resolve(intent)
             ?: Screen.Home.route
         observeTodayExpenseForNotification()
@@ -259,7 +260,9 @@ class MainActivity : FragmentActivity() {
             return
         }
         // 常驻通知（→ 自动化设置页）等普通页面入口：走独立事件流，避免和记账表单混淆。
-        AppEntryRouter.resolve(newIntent)?.let { route -> destinationEvents.tryEmit(route) }
+        AppEntryRouter.resolveBillEditRoute(newIntent)
+            ?.let { route -> destinationEvents.tryEmit(route) }
+            ?: AppEntryRouter.resolve(newIntent)?.let { route -> destinationEvents.tryEmit(route) }
     }
 
     /**

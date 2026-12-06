@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.automation.verify
 
+import android.content.Context
 import com.azu.bookkeeper.automation.capture.PaymentScene
 import com.azu.bookkeeper.automation.dedup.DuplicateDetector
 import com.azu.bookkeeper.automation.feedback.FeedbackAdaptionPolicy
@@ -24,6 +25,8 @@ import com.azu.bookkeeper.domain.repository.BillRepository
 import com.azu.bookkeeper.domain.usecase.feedback.MisrecordRequest
 import com.azu.bookkeeper.domain.usecase.feedback.ReportMisrecordUseCase
 import com.azu.bookkeeper.domain.repository.SettingsRepository
+import com.azu.bookkeeper.ui.quick.TextAnnotationActivity
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -54,6 +57,7 @@ data class VerifyDecision(
  */
 @Singleton
 class VerificationController @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val captureDao: CaptureDao,
     private val billRepository: BillRepository,
     private val settings: SettingsRepository,
@@ -149,7 +153,32 @@ class VerificationController @Inject constructor(
         } else {
             null
         }
-        runCatching { overlay.showSuccess(amountFen, remark, onMisrecord) }
+        // v1.5.1：自动记账成功卡新增「改一下」——直接跳 BillEdit，带预填 + 识别文字备选。
+        val onEdit: (() -> Unit)? = if (billId > 0L) {
+            { openEditor(candidate, billId) }
+        } else {
+            null
+        }
+        runCatching { overlay.showSuccess(amountFen, remark, onMisrecord, onEdit) }
+    }
+
+    /** 跳编辑界面：带 billId 直接编辑已入账的这笔，识别文字备选由 BillEdit 按页面指纹查出。 */
+    private fun openEditor(candidate: CaptureCandidate, billId: Long) {
+        runCatching {
+            context.startActivity(
+                com.azu.bookkeeper.ui.navigation.AppEntryRouter.intentToBillEdit(context, billId)
+            )
+        }.onFailure { Timber.w(it, "跳转编辑界面失败 billId=%d", billId) }
+    }
+
+    /** 拉起逐行标注界面：把识别到的原文给用户标注，作为下次识别依据 + 配置文件样本。 */
+    private fun openAnnotation(candidate: CaptureCandidate) {
+        if (candidate.rawText.isBlank()) return
+        runCatching {
+            context.startActivity(
+                TextAnnotationActivity.intent(context, candidate.rawText, candidate.packageName)
+            )
+        }.onFailure { Timber.w(it, "拉起文字标注界面失败 eventId=%d", candidate.eventId) }
     }
 
     /**
@@ -181,12 +210,16 @@ class VerificationController @Inject constructor(
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             val result = reportMisrecordFromConfirm(candidate)
             when (result) {
-                is Result.Success -> overlay.showInfo(
-                    title = "这次不记，也记下了",
-                    detail = "这个页面会变得更谨慎，下次识别更准",
-                    note = "已在本地学习，不会上传",
-                    autoDismissMs = 4_000L
-                )
+                is Result.Success -> {
+                    overlay.showInfo(
+                        title = "这次不记，也记下了",
+                        detail = "这个页面会变得更谨慎，下次识别更准",
+                        note = "已在本地学习，不会上传",
+                        autoDismissMs = 4_000L
+                    )
+                    // v1.5.1：未入账的确认卡「记错了」同样进入逐行标注
+                    openAnnotation(candidate)
+                }
                 is Result.Error -> overlay.showInfo(
                     title = "这次不记了",
                     detail = result.error.userMessage.ifBlank { "反馈暂未记下，稍后会自动重试" }
@@ -209,12 +242,16 @@ class VerificationController @Inject constructor(
                 )
             )
             when (result) {
-                is Result.Success -> overlay.showInfo(
-                    title = "已删掉这笔，也记下了",
-                    detail = "这个页面再识别时会更谨慎，不用去账本里翻了",
-                    note = "反馈会逐步收敛识别规则",
-                    autoDismissMs = 4_000L
-                )
+                is Result.Success -> {
+                    overlay.showInfo(
+                        title = "已删掉这笔，也记下了",
+                        detail = "这个页面再识别时会更谨慎，不用去账本里翻了",
+                        note = "反馈会逐步收敛识别规则",
+                        autoDismissMs = 4_000L
+                    )
+                    // v1.5.1：让用户顺手教它这一页每行是什么，标注结果写入配置文件
+                    openAnnotation(candidate)
+                }
                 is Result.Error -> overlay.showInfo(
                     title = "删除没成功",
                     detail = result.error.userMessage.ifBlank { "请稍后再试" }

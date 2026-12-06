@@ -6,6 +6,9 @@ import com.azu.bookkeeper.automation.capture.PaymentScreenRecognizer
 import com.azu.bookkeeper.automation.capture.RefundPageGuard
 import com.azu.bookkeeper.automation.capture.ScreenTextCollector
 import com.azu.bookkeeper.automation.learning.ManualPageLearningUseCase
+import com.azu.bookkeeper.automation.learning.PageTextAnnotationUseCase
+import com.azu.bookkeeper.automation.learning.TextAnnotationPolicy
+import com.azu.bookkeeper.core.Money
 import com.azu.bookkeeper.automation.ocr.FieldExtractor
 import com.azu.bookkeeper.automation.ocr.OcrIpcClient
 import com.azu.bookkeeper.automation.ocr.PaymentTextAnalyzer
@@ -59,7 +62,12 @@ data class CaptureOutcome(
     val billType: com.azu.bookkeeper.domain.model.BillType =
         com.azu.bookkeeper.domain.model.BillType.EXPENSE,
     /** 受 [规则二] 约束：商品名疑似 OCR 误识别，上层据此弹固定提醒（不阻断记账）。 */
-    val goodsWarning: Boolean = false
+    val goodsWarning: Boolean = false,
+    /**
+     * v1.5.1：识别到了文字但没有抽到金额。上层据此拉起逐行标注界面，
+     * 让用户标哪行是金额/用途/备注、是支付还是收款，作为下次识别依据。
+     */
+    val needAnnotation: Boolean = false
 ) {
     val success: Boolean get() = reason == null
 
@@ -96,6 +104,7 @@ class LightweightCapture @Inject constructor(
     private val extractor: FieldExtractor,
     private val automationSettings: AutomationSettingsDataStore,
     private val manualPageLearning: ManualPageLearningUseCase,
+    private val annotationUseCase: PageTextAnnotationUseCase,
     private val progress: CaptureProgressNotifier,
     @MainDispatcher private val mainDispatcher: CoroutineDispatcher,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
@@ -149,14 +158,26 @@ class LightweightCapture @Inject constructor(
                 }
             }
 
-            fun fail(reason: CaptureFailReason, detail: String, rawText: String = "") {
+            fun fail(
+                reason: CaptureFailReason,
+                detail: String,
+                rawText: String = "",
+                needAnnotation: Boolean = false
+            ) {
                 com.azu.bookkeeper.core.CaptureLog.w(context, "CAPTURE", "失败 ${reason.name}：$detail")
                 steps += DiagnosticStep(reason.title, false, detail)
                 Timber.w("识屏失败: %s | %s", reason.name, detail)
                 record(reason, rawText)
                 runCatching { progress.showFailed(manualEntryIntent(), reason) }
-                runCatching { toast("识屏失败：${reason.title}") }
-                onResult(CaptureOutcome(null, "", reason, detail))
+                // v1.5.1：完全没识别出文字时给明确文案「该页面无法自动记账」；
+                // 有文字但抽不到金额时不在这里弹 toast，交给上层拉标注界面。
+                val message = if (needAnnotation) {
+                    "这个页面识别到文字，但没认出金额，来标一下下次就认识了"
+                } else {
+                    "识屏失败：${reason.title}"
+                }
+                runCatching { toast(message) }
+                onResult(CaptureOutcome(null, "", reason, detail, needAnnotation = needAnnotation))
             }
 
             suspend fun succeed(
@@ -187,10 +208,15 @@ class LightweightCapture @Inject constructor(
                     return
                 }
                 // v1.3.19：按页面文本判收入/支出（收款、到账类页面不再被记成支出）
-                val billType = if (PaymentScreenRecognizer.looksLikeIncome(rawText)) {
-                    com.azu.bookkeeper.domain.model.BillType.INCOME
-                } else {
-                    com.azu.bookkeeper.domain.model.BillType.EXPENSE
+                // v1.5.1：用户上次在该页面标注的方向优先，作为「下次识别依据」
+                val billType = when {
+                    annotationDirection == TextAnnotationPolicy.DIRECTION_INCOME ->
+                        com.azu.bookkeeper.domain.model.BillType.INCOME
+                    annotationDirection == TextAnnotationPolicy.DIRECTION_EXPENSE ->
+                        com.azu.bookkeeper.domain.model.BillType.EXPENSE
+                    PaymentScreenRecognizer.looksLikeIncome(rawText) ->
+                        com.azu.bookkeeper.domain.model.BillType.INCOME
+                    else -> com.azu.bookkeeper.domain.model.BillType.EXPENSE
                 }
                 // v1.5.0：只学习「节点读屏 + 能可靠抽到金额」的手动识屏页面。
                 // 截屏 OCR 的文本每次都有噪声，用它做页面指纹会把同一页面学成很多份。
@@ -249,6 +275,33 @@ class LightweightCapture @Inject constructor(
 
             try {
                 var rawText = ""
+                // v1.5.1：该页面上次用户标注的方向；succeed 判 billType 时优先采用。
+                var annotationDirection = ""
+
+                /**
+                 * v1.5.1：查该页面上次的用户标注，作为下次识别依据。
+                 * 用标注的金额行重新解析金额；用途行覆盖商户；方向写入 annotationDirection。
+                 * 没有标注或标注无效时原样返回，行为与旧版一致。
+                 */
+                suspend fun applySavedAnnotation(text: String, pkg: String, base: ScreenFields): ScreenFields {
+                    if (text.isBlank() || pkg.isBlank()) return base
+                    val saved = runCatching { annotationUseCase.findForPage(pkg, text) }.getOrNull()
+                        ?: return base
+                    annotationDirection = TextAnnotationPolicy.normalizeDirection(saved.direction)
+                    var result = base
+                    // 用户标注的金额行 → 用 Money.parse 重新解析（标注行是原文，带 ¥ 符号）
+                    if (result.amountFen == null && saved.amountLine.isNotBlank()) {
+                        val fen = runCatching { Money.parse(saved.amountLine) }.getOrNull()
+                        if (fen != null && fen > 0L) {
+                            result = result.copy(amountFen = fen, confidence = maxOf(result.confidence, 0.8f))
+                        }
+                    }
+                    // 用户标注的用途行 → 覆盖商户（备注）
+                    if (saved.purposeLine.isNotBlank()) {
+                        result = result.copy(merchant = saved.purposeLine)
+                    }
+                    return result
+                }
 
                 // ---------- 阶段 1：无障碍节点读屏（主路径，不截屏、不授权、不崩） ----------
                 if (channels.accessibilityServiceConnected()) {
@@ -265,7 +318,9 @@ class LightweightCapture @Inject constructor(
                             "${snapshot.nodeCount} 个文本节点 / ${snapshot.text.length} 字 / ${snapshot.packageName}"
                         )
                         runCatching { progress.showStage(CaptureProgressNotifier.Stage.EXTRACT) }
-                        val fields = extract(rawText, parseTraceEnabled)
+                        val extracted = extract(rawText, parseTraceEnabled)
+                        // v1.5.1：用用户上次标注兜底（金额/用途/方向）
+                        val fields = applySavedAnnotation(rawText, pagePackage, extracted)
                         val amountFen = fields.amountFen
                         if (amountFen != null) {
                             succeed(
@@ -297,9 +352,16 @@ class LightweightCapture @Inject constructor(
                     if (bitmap == null) {
                         val detail = frame.attempts.joinToString("；").ifBlank { frame.detail }
                         if (rawText.isNotBlank()) {
-                            fail(CaptureFailReason.EXTRACT_EMPTY, "读屏与截屏都没提取到金额：$detail", rawText)
+                            // v1.5.1：读到文字但截屏也没帮上忙 → 交用户逐行标注
+                            fail(
+                                CaptureFailReason.EXTRACT_EMPTY,
+                                "读屏与截屏都没提取到金额：$detail",
+                                rawText,
+                                needAnnotation = true
+                            )
                         } else {
-                            fail(frame.reason ?: CaptureFailReason.UNKNOWN, detail)
+                            // v1.5.1：截图都拿不到 → 明确告诉用户该页面无法自动记账
+                            fail(CaptureFailReason.OCR_EMPTY, "该页面无法自动记账：${detail}", "")
                         }
                         return@launch
                     }
@@ -324,7 +386,8 @@ class LightweightCapture @Inject constructor(
                         )
                         return@launch
                     }
-                    if (payload.text.isBlank()) {
+                    val ocrNoText = payload.text.isBlank()
+                    if (ocrNoText) {
                         steps += DiagnosticStep(
                             "截图 OCR", false,
                             "0 字（帧体检：${frame.detail}）—— 图里没识别出任何文字"
@@ -335,8 +398,20 @@ class LightweightCapture @Inject constructor(
                         )
                     }
                     rawText = listOf(rawText, payload.text).filter { it.isNotBlank() }.joinToString("\n")
+                    // v1.5.1：识屏 + 截图 OCR 都没识别出任何文字 → 放弃识别，明确提醒
+                    // 注意：读屏阶段可能已有文字（rawText 非空），这里只判「两路加起来是否一个字都没有」。
+                    if (rawText.isBlank()) {
+                        fail(CaptureFailReason.OCR_EMPTY, "该页面无法自动记账：截图后仍未识别出文字", "")
+                        return@launch
+                    }
                     // v1.3.26：把 OCR 行坐标带进去，版面解析器才能按「居中标题行」找商户
-                    val ocrFields = extract(rawText, parseTraceEnabled, payload.lines)
+                    val ocrExtracted = extract(rawText, parseTraceEnabled, payload.lines)
+                    // v1.5.1：OCR 抽不到时，用用户上次标注兜底（OCR 文本噪声大，用 package 指纹命中才生效）
+                    val ocrFields = if (pagePackage.isNotBlank()) {
+                        applySavedAnnotation(rawText, pagePackage, ocrExtracted)
+                    } else {
+                        ocrExtracted
+                    }
                     val amountFen = ocrFields.amountFen
                     if (amountFen != null) {
                         // 统一用抽取置信度做分流依据（OCR 引擎置信度只反映字符清晰度，不代表字段抽对）
@@ -346,21 +421,25 @@ class LightweightCapture @Inject constructor(
                         )
                         return@launch
                     }
-                    // v1.3.19：失败也要留原文，否则「为什么没抽到金额」只能靠猜
+                    // v1.5.1：有文字但抽不到金额 → 标记 needAnnotation，交给上层拉逐行标注界面
                     fail(
                         CaptureFailReason.EXTRACT_EMPTY,
                         "截图 OCR 完成但没找到金额（当前页可能不是支付结果页）" +
                             "｜原文=${ScreenTextCollector.preview(rawText)}",
-                        rawText
+                        rawText,
+                        needAnnotation = true
                     )
                     return@launch
                 }
 
                 // ---------- 两条路都不可用 ----------
                 if (rawText.isNotBlank()) {
-                    fail(CaptureFailReason.EXTRACT_EMPTY, "读到页面文字但没有金额候选", rawText)
+                    // v1.5.1：有文字但没金额 → 拉标注界面，让用户教它这一页
+                    fail(CaptureFailReason.EXTRACT_EMPTY, "读到页面文字但没有金额候选", rawText,
+                        needAnnotation = true)
                 } else {
-                    fail(CaptureFailReason.NO_CHANNEL, "无障碍节点读屏与截图通道都不可用")
+                    // v1.5.1：一个字都没读到 → 明确「该页面无法自动记账」
+                    fail(CaptureFailReason.OCR_EMPTY, "该页面无法自动记账：无障碍读屏与截图都拿不到文字", "")
                 }
             } catch (t: Throwable) {
                 // 任何异常都不许逃出：抛出会让前台服务/进程崩掉

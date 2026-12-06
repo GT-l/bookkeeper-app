@@ -86,6 +86,15 @@ class QuickScreenCaptureRunner @Inject constructor(
                 val amount = outcome.amountFen
                 if (outcome.success && amount != null && amount > 0L) {
                     handleRecognized(scope, outcome, amount)
+                } else if (outcome.needAnnotation && outcome.rawText.isNotBlank()) {
+                    // v1.5.1：有文字没金额 → 逐行标注界面（通知栏入口）
+                    runCatching {
+                        startActivity(
+                            TextAnnotationActivity.intent(
+                                context, outcome.rawText, outcome.packageName
+                            )
+                        )
+                    }
                 } else {
                     openForm(amount, outcome.remark)
                 }

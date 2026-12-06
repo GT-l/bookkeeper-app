@@ -105,6 +105,12 @@
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- v1.5.1：识屏文字逐行标注（记错了 / 有文字但抽不到金额时打开） -->
+        <activity
+            android:name=".ui.quick.TextAnnotationActivity"
+            android:exported="false"
+            android:label="识屏文字标注" />
+
         <!-- 零依赖日志查看页：不用 Compose / Hilt / 截屏 / OCR，保证「只要能开 App 就能开它」 -->
         <activity
             android:name=".ui.debug.CaptureLogActivity"

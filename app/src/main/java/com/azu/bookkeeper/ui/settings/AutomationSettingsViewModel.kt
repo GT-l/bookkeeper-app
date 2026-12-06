@@ -2,8 +2,10 @@ package com.azu.bookkeeper.ui.settings
 
 import android.content.Context
 import android.content.Intent
+import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.azu.bookkeeper.automation.learning.PageTextAnnotationUseCase
 import com.azu.bookkeeper.automation.permission.AccessibilityAnomaly
 import com.azu.bookkeeper.automation.permission.AccessibilityHealth
 import com.azu.bookkeeper.automation.permission.BatteryOptimizationHelper
@@ -36,7 +38,8 @@ class AutomationSettingsViewModel @Inject constructor(
     private val batteryHelper: BatteryOptimizationHelper,
     private val screenCapture: ScreenCaptureManager,
     private val encryptedFiles: EncryptedFileDataSource,
-    private val notificationDisplay: com.azu.bookkeeper.data.local.datastore.NotificationDisplaySettings
+    private val notificationDisplay: com.azu.bookkeeper.data.local.datastore.NotificationDisplaySettings,
+    private val annotationUseCase: PageTextAnnotationUseCase
 ) : ViewModel() {
 
     data class UiState(
@@ -429,6 +432,51 @@ class AutomationSettingsViewModel @Inject constructor(
     fun clearCaptures() = viewModelScope.launch {
         val count = encryptedFiles.clearAllCaptures()
         _uiState.update { it.copy(message = "已清除 $count 张捕获截图") }
+    }
+
+    /**
+     * v1.5.1：导出页面文字标注配置文件（JSON），经 FileProvider 分享，供后期上传优化算法。
+     * 用 cache 目录（file_paths.xml 已声明 cache-path），不新增 FileProvider 配置。
+     */
+    fun exportAnnotations(onReady: (Intent?) -> Unit) = viewModelScope.launch {
+        val json = annotationUseCase.exportConfigJson()
+        val count = annotationUseCase.count()
+        if (count == 0) {
+            _uiState.update { it.copy(message = "还没有标注数据，先去识屏并点「记错了」标注几页") }
+            onReady(null)
+            return@launch
+        }
+        val file = runCatching {
+            val dir = java.io.File(context.cacheDir, "annotations").apply { mkdirs() }
+            java.io.File(dir, "text_annotations_${System.currentTimeMillis()}.json").apply {
+                writeText(json, Charsets.UTF_8)
+            }
+        }.getOrNull()
+        if (file == null) {
+            _uiState.update { it.copy(message = "导出失败，请重试") }
+            onReady(null)
+            return@launch
+        }
+        val uri = runCatching {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        }.getOrNull()
+        if (uri == null) {
+            _uiState.update { it.copy(message = "导出失败，请重试") }
+            onReady(null)
+            return@launch
+        }
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "application/json"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        _uiState.update { it.copy(message = "已导出 $count 个页面的标注配置") }
+        onReady(Intent.createChooser(share, "分享识别标注配置"))
+    }
+
+    fun clearAnnotations() = viewModelScope.launch {
+        annotationUseCase.clearAll()
+        _uiState.update { it.copy(message = "已清空所有页面标注") }
     }
 
     fun clearMessage() = _uiState.update { it.copy(message = null) }

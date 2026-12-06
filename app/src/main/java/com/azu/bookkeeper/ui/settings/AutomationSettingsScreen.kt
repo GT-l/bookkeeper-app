@@ -580,6 +580,27 @@ fun AutomationSettingsScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            // v1.5.1：逐行标注配置文件导出 / 清空
+            ActionCard(
+                title = "导出识别标注配置（供优化算法）",
+                buttonLabel = "导出",
+                onClick = {
+                    viewModel.exportAnnotations { share ->
+                        if (share != null) {
+                            runCatching { context.startActivity(share) }
+                        }
+                    }
+                },
+                modifier = Modifier.padding(top = 16.dp)
+            )
+
+            ActionCard(
+                title = "清空所有页面文字标注",
+                buttonLabel = "清空",
+                onClick = viewModel::clearAnnotations,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+
             ActionCard(
                 title = "清除所有捕获截图（本地加密文件）",
                 buttonLabel = "清除",

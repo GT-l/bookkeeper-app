@@ -53,7 +53,7 @@ check("T-VER-01 versionCode 56", "versionCode = 56" in gradle)
 check("T-VER-02 versionName 1.5.0", 'versionName = "1.5.0"' in gradle)
 check("T-VER-03 Release tag v1.5.0", "tag_name: v1.5.0" in workflow)
 check("T-VER-04 Release name 1.5.0", "少花点儿 v1.5.0" in workflow)
-check("T-VER-05 DATABASE_VERSION 6", "DATABASE_VERSION = 6" in constants)
+check("T-VER-05 DATABASE_VERSION 7", "DATABASE_VERSION = 7" in constants)
 check("T-VER-06 Migration 2→3 存在", os.path.isfile(
     "app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_2_3.kt"))
 check("T-VER-07 Migration 4→5 存在", os.path.isfile(

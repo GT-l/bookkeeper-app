@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -142,6 +143,43 @@ fun BillEditScreen(
                     .fillMaxWidth()
                     .padding(top = 16.dp)
             )
+
+            // v1.5.1：识屏文字备选，点击即填（金额行→金额框，其他行→备注）
+            if (state.annotationLines.isNotEmpty()) {
+                Text(
+                    text = if (state.savedAmountLine.isNotBlank() ||
+                        state.savedPurposeLine.isNotBlank()
+                    ) {
+                        "上次教过它的内容，点一下就能填："
+                    } else {
+                        "识别到的文字，点一下填进去："
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    state.annotationLines.forEach { line ->
+                        val wasChosen = line == state.savedAmountLine ||
+                            line == state.savedPurposeLine || line == state.savedRemarkLine
+                        FilterChip(
+                            selected = wasChosen,
+                            onClick = { viewModel.applyAnnotationLine(line) },
+                            label = { Text(line.take(24)) },
+                            shape = MaterialTheme.shapes.small,
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        )
+                    }
+                }
+            }
 
             // 账本
             CuteOutlinedButton(

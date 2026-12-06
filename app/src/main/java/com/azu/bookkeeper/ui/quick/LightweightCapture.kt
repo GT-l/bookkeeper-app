@@ -180,6 +180,10 @@ class LightweightCapture @Inject constructor(
                 onResult(CaptureOutcome(null, "", reason, detail, needAnnotation = needAnnotation))
             }
 
+            // v1.5.1：该页面上次用户标注的方向；succeed 判 billType 时优先采用。
+            // 必须在 try 之前声明——succeed 是局部函数，无法引用其后声明的变量。
+            var annotationDirection = ""
+
             suspend fun succeed(
                 amountFen: Long,
                 merchant: String,
@@ -275,8 +279,6 @@ class LightweightCapture @Inject constructor(
 
             try {
                 var rawText = ""
-                // v1.5.1：该页面上次用户标注的方向；succeed 判 billType 时优先采用。
-                var annotationDirection = ""
 
                 /**
                  * v1.5.1：查该页面上次的用户标注，作为下次识别依据。

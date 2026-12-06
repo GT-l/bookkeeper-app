@@ -62,7 +62,7 @@ class ManualPageLearningUseCase @Inject constructor(
             dao.deleteStaleBefore(nowMs - STALE_RETENTION_MS)
         }
         if (saved.isFailure) {
-            Timber.w(saved.exception, "记录手动识屏页面失败 pkg=%s", pkg)
+            Timber.w(saved.exceptionOrNull(), "记录手动识屏页面失败 pkg=%s", pkg)
             return@withContext false
         }
         refreshCache()

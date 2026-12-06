@@ -5,6 +5,7 @@ import android.widget.Toast
 import com.azu.bookkeeper.automation.capture.PaymentScreenRecognizer
 import com.azu.bookkeeper.automation.capture.RefundPageGuard
 import com.azu.bookkeeper.automation.capture.ScreenTextCollector
+import com.azu.bookkeeper.automation.learning.ManualPageLearningUseCase
 import com.azu.bookkeeper.automation.ocr.FieldExtractor
 import com.azu.bookkeeper.automation.ocr.OcrIpcClient
 import com.azu.bookkeeper.automation.ocr.PaymentTextAnalyzer
@@ -94,6 +95,7 @@ class LightweightCapture @Inject constructor(
     private val analyzer: PaymentTextAnalyzer,
     private val extractor: FieldExtractor,
     private val automationSettings: AutomationSettingsDataStore,
+    private val manualPageLearning: ManualPageLearningUseCase,
     private val progress: CaptureProgressNotifier,
     @MainDispatcher private val mainDispatcher: CoroutineDispatcher,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
@@ -189,6 +191,18 @@ class LightweightCapture @Inject constructor(
                     com.azu.bookkeeper.domain.model.BillType.INCOME
                 } else {
                     com.azu.bookkeeper.domain.model.BillType.EXPENSE
+                }
+                // v1.5.0：只学习「节点读屏 + 能可靠抽到金额」的手动识屏页面。
+                // 截屏 OCR 的文本每次都有噪声，用它做页面指纹会把同一页面学成很多份。
+                val usableMerchant = merchant.trim().let {
+                    it.length >= 2 && it !in LEARN_NOISE_MERCHANTS
+                }
+                if (captureType == CaptureType.ACCESSIBILITY_TEXT &&
+                    pagePackage.isNotBlank() &&
+                    (confidence >= AUTO_LEARN_CONFIDENCE || usableMerchant)
+                ) {
+                    runCatching { manualPageLearning.record(pagePackage, rawText) }
+                        .onFailure { Timber.w(it, "记录手动识屏页面失败") }
                 }
                 steps += DiagnosticStep(
                     "提取金额", merchant.isNotBlank(),
@@ -421,6 +435,14 @@ class LightweightCapture @Inject constructor(
     private companion object {
         const val REQUEST_CODE_RESULT = 2005
         const val REQUEST_CODE_FAILED = 2006
+
+        /** 与手动识屏真正自动入账的门槛保持一致，避免把「还要用户确认」的页面学进去。 */
+        const val AUTO_LEARN_CONFIDENCE = 0.8f
+
+        val LEARN_NOISE_MERCHANTS = setOf(
+            "支付", "付款", "账单", "收款", "成功", "完成", "详情", "返回",
+            "微信支付", "支付宝", "已支付", "交易成功"
+        )
     }
 }
 

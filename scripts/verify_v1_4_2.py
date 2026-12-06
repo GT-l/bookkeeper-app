@@ -49,15 +49,24 @@ db = read("app/src/main/java/com/azu/bookkeeper/data/local/db/BookkeeperDatabase
 db_module = read("app/src/main/java/com/azu/bookkeeper/core/di/DatabaseModule.kt")
 migrations_kt = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migrations.kt")
 
-check("T-VER-01 versionCode 55", "versionCode = 55" in gradle)
-check("T-VER-02 versionName 1.4.7", 'versionName = "1.4.7"' in gradle)
-check("T-VER-03 Release tag v1.4.7", "tag_name: v1.4.7" in workflow)
-check("T-VER-04 Release name 1.4.7", "少花点儿 v1.4.7" in workflow)
-check("T-VER-05 DATABASE_VERSION 5", "DATABASE_VERSION = 5" in constants)
+check("T-VER-01 versionCode 56", "versionCode = 56" in gradle)
+check("T-VER-02 versionName 1.5.0", 'versionName = "1.5.0"' in gradle)
+check("T-VER-03 Release tag v1.5.0", "tag_name: v1.5.0" in workflow)
+check("T-VER-04 Release name 1.5.0", "少花点儿 v1.5.0" in workflow)
+check("T-VER-05 DATABASE_VERSION 6", "DATABASE_VERSION = 6" in constants)
 check("T-VER-06 Migration 2→3 存在", os.path.isfile(
     "app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_2_3.kt"))
 check("T-VER-07 Migration 4→5 存在", os.path.isfile(
     "app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_4_5.kt"))
+check("T-VER-08 Migration 5→6 存在", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_5_6.kt"))
+m56 = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_5_6.kt")
+check("T-VER-09 Migration_5_6 只新增 manual_capture_pages",
+      "CREATE TABLE IF NOT EXISTS manual_capture_pages" in m56
+      and "ALTER TABLE" not in m56 and "DROP TABLE" not in m56)
+check("T-VER-10 Migration_5_6 已注册",
+      "MIGRATION_5_6" in db_module and "MIGRATION_5_6" in read(
+          "app/src/main/java/com/azu/bookkeeper/core/di/DatabaseModule.kt"))
 
 m23 = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_2_3.kt")
 check("T-MIG-01 Migration_2_3 创建 platform_registry",
@@ -245,12 +254,14 @@ check("T-PARSER-IMPL-05 全部 needsReviewReason",
 # ============================================================
 check("T-CI-01 静态测试脚本路径 v1.4.2",
       "verify_v1_4_2.py" in workflow)
-check("T-CI-02 Release body 含耗电优化说明",
-      "耗电" in workflow and "批量刷盘" in workflow)
-check("T-CI-03 Release body 含退款与无障碍关闭修复说明",
-      "退款" in workflow and "无障碍关闭提示" in workflow and "事件总线" in workflow)
-check("T-CI-04 Release body 含无结构变更说明",
-      "数据库版本仍为 5" in workflow or "不改数据库结构" in workflow)
+check("T-CI-02 Release body 含通知栏识屏修复说明",
+      "通知栏" in workflow and "识屏" in workflow and "VisibleWindowPicker" in workflow)
+check("T-CI-03 Release body 含页面学习说明",
+      "页面学习" in workflow and "manual_capture_pages" in workflow)
+check("T-CI-04 Release body 含数据库迁移说明",
+      "Migration 5→6" in workflow and "数据库版本 5→6" in workflow)
+check("T-CI-05 Release 已恢复发布",
+      "if: success()\n        uses: softprops/action-gh-release" in workflow)
 
 # ============================================================
 # 11. 安全硬原则检查
@@ -424,8 +435,9 @@ check("T-NOTIF-02 通知按钮走前台服务", "nf_capture_now" in service
 runner_path = "app/src/main/java/com/azu/bookkeeper/ui/quick/QuickScreenCaptureRunner.kt"
 check("T-NOTIF-03 识屏执行器存在", os.path.isfile(runner_path))
 runner = read(runner_path)
-check("T-NOTIF-04 先等通知栏收起", "awaitNotificationShadeDismissed" in runner
-      and "ForegroundShadeGuard" in runner)
+check("T-NOTIF-04 先等通知栏收起（v1.5.0 自动收起 / 面板后读取）",
+      "awaitTargetPageReady" in runner and "ForegroundShadeGuard" in runner
+      and "peekVisibleTargetPage" in runner)
 check("T-NOTIF-05 收起后才识屏", "captureIntoForm" in runner
       and "rootInActiveWindow" in runner)
 check("T-NOTIF-06 不再用 Activity 抢焦点",
@@ -486,6 +498,108 @@ check("T-A11Y-11 守护改用事件总线不再用 Overlay",
       "A11yAlertBus.publish(anomaly)" in watchdog and "overlay.showConfirm" not in watchdog)
 check("T-A11Y-12 服务解绑当场触发检测", "onUnbind" in a11y_service
       and "A11yWatchdogService.checkNow(applicationContext)" in a11y_service)
+
+# ============================================================
+# 17. v1.5.0：通知栏识屏修复 + 手动识屏页面学习
+# ============================================================
+check("T-150-WIN-01 VisibleWindowPicker 存在", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/automation/capture/VisibleWindowPicker.kt"))
+picker = read("app/src/main/java/com/azu/bookkeeper/automation/capture/VisibleWindowPicker.kt")
+check("T-150-WIN-02 按交易证据与 active 排序",
+      "hasPaymentEvidence" in picker and "isActive" in picker and "hasTransactionSignal" in picker)
+check("T-150-WIN-03 桌面包名重罚 + 层级主信号",
+      "isLauncherPackage" in picker and "-= 100_000" in picker and "candidate.layer" in picker)
+check("T-150-WIN-04 空文本淘汰", "Int.MIN_VALUE" in picker)
+check("T-150-WIN-05 窗口选择接入无障碍服务",
+      "VisibleWindowPicker.pick" in a11y_service)
+
+check("T-150-SHADE-01 主动收起面板", "GLOBAL_ACTION_BACK" in runner
+      and "MAX_COLLAPSE_ATTEMPTS" in runner)
+check("T-150-SHADE-02 面板后读取兜底", "peekVisibleTargetPage" in runner
+      and "hasPaymentEvidence" in runner and "hasTransactionSignal" in runner)
+check("T-150-SHADE-03 立即反馈", "正在识别屏幕上这一笔" in runner)
+check("T-150-SHADE-04 面板后探测仍在无障碍服务",
+      "fun peekVisibleTargetPage" in a11y_service)
+
+check("T-150-ENT-01 手动识屏页面实体存在", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/data/local/db/entity/ManualCapturePageEntity.kt"))
+check("T-150-ENT-02 实体不保存页面原文",
+      "raw_text" not in read(
+          "app/src/main/java/com/azu/bookkeeper/data/local/db/entity/ManualCapturePageEntity.kt")
+      and "text_preview" not in read(
+          "app/src/main/java/com/azu/bookkeeper/data/local/db/entity/ManualCapturePageEntity.kt"))
+check("T-150-DAO-01 页面学习 DAO 存在", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/data/local/db/dao/ManualCapturePageDao.kt"))
+check("T-150-DB-01 数据库注册学习实体", "ManualCapturePageEntity::class" in db)
+check("T-150-DB-02 数据库暴露学习 DAO", "fun manualCapturePageDao()" in db)
+check("T-150-DB-03 DatabaseModule 提供学习 DAO", "provideManualCapturePageDao" in db_module)
+
+check("T-150-LEARN-01 学习策略存在", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/automation/learning/ManualPageLearningPolicy.kt"))
+learn_policy = read("app/src/main/java/com/azu/bookkeeper/automation/learning/ManualPageLearningPolicy.kt")
+check("T-150-LEARN-02 门槛 3 次 / 7 天活跃窗口",
+      "MIN_SAMPLES = 3" in learn_policy and "RESET_AFTER_MS" in learn_policy)
+check("T-150-LEARN-03 学习后不自动关闭", "learned = previous.learned" in learn_policy)
+check("T-150-TRIG-01 触发策略存在", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/automation/learning/LearnedAutoCapturePolicy.kt"))
+trigger_policy = read("app/src/main/java/com/azu/bookkeeper/automation/learning/LearnedAutoCapturePolicy.kt")
+check("T-150-TRIG-02 同笔 10 分钟 / 全局 6 秒冷却",
+      "SAME_ITEM_COOLDOWN_MS" in trigger_policy and "GLOBAL_COOLDOWN_MS" in trigger_policy)
+check("T-150-TRIG-03 商户噪声过滤", "isUsableMerchant" in trigger_policy
+      and "NOISE_MERCHANTS" in trigger_policy)
+check("T-150-CACHE-01 进程内学习缓存存在", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/automation/learning/ManualPageLearningCache.kt"))
+cache = read("app/src/main/java/com/azu/bookkeeper/automation/learning/ManualPageLearningCache.kt")
+check("T-150-CACHE-02 只缓存已学习页面", "isLearned" in cache and "isWatchedPackage" in cache)
+
+check("T-150-UC-01 学习写入 UseCase 存在", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/automation/learning/ManualPageLearningUseCase.kt"))
+learning_uc = read("app/src/main/java/com/azu/bookkeeper/automation/learning/ManualPageLearningUseCase.kt")
+check("T-150-UC-02 指纹与反馈共用 PageFingerprint",
+      "PageFingerprint.of" in learning_uc)
+check("T-150-UC-03 有界清理", "deleteStaleBefore" in learning_uc)
+check("T-150-UC-04 自动触发 UseCase 存在", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/automation/learning/LearnedAutoCaptureUseCase.kt"))
+trigger_uc = read("app/src/main/java/com/azu/bookkeeper/automation/learning/LearnedAutoCaptureUseCase.kt")
+check("T-150-UC-05 反馈抑制后停止自动触发",
+      "FeedbackAdaptionPolicy.Action.NONE" in trigger_uc and "pageFeedback.actionFor" in trigger_uc)
+check("T-150-UC-06 退款 / 列表页门禁",
+      "RefundPageGuard.shouldSkipAutoRecord" in trigger_uc and "UiChromeText.isBillListPage" in trigger_uc)
+check("T-150-UC-07 写库走 AutoRecordUseCase 单一入口",
+      "autoRecord(" in trigger_uc and "CaptureType.ACCESSIBILITY_TEXT" in trigger_uc)
+check("T-150-UC-08 疑似重复静默跳过", "hasRecentDuplicate" in trigger_uc)
+check("T-150-UC-09 失败静默不弹表单", "openForm" not in trigger_uc)
+
+feedback_eval = read("app/src/main/java/com/azu/bookkeeper/automation/feedback/PageFeedbackEvaluator.kt")
+check("T-150-FB-01 反馈评估抽成独立入口", "class PageFeedbackEvaluator" in feedback_eval
+      and "actionFor" in feedback_eval)
+check("T-150-FB-02 控制器复用同一评估入口",
+      "pageFeedback.actionFor" in verify_ctrl and "feedbackDao" not in verify_ctrl)
+
+check("T-150-LIGHT-01 手动识屏记录学习页面",
+      "manualPageLearning.record" in light and "AUTO_LEARN_CONFIDENCE" in light)
+check("T-150-LIGHT-02 只学节点读屏结果",
+      "CaptureType.ACCESSIBILITY_TEXT" in light and "LEARN_NOISE_MERCHANTS" in light)
+check("T-150-SVC-01 监控已学习包名",
+      "isWatchedPackage" in a11y_service and "processLearnedPageOnly" in a11y_service)
+check("T-150-SVC-02 支付 App 内的已学习页面接管",
+      "maybeLearnedAutoCapture" in a11y_service)
+check("T-150-SVC-03 连接时装载学习缓存",
+      "ManualPageLearningCache.update" in a11y_service and "manualCapturePageDao().learnedPages" in a11y_service)
+check("T-150-SVC-04 EntryPoint 暴露学习依赖",
+      "fun manualCapturePageDao()" in a11y_service and "fun learnedAutoCapture()" in a11y_service)
+check("T-150-SVC-05 暂停识屏时不再自动触发",
+      "AutomationPause.isPaused" in a11y_service)
+check("T-150-DUP-01 非消费式重复查询", "suspend fun hasRecentDuplicate" in read(
+    "app/src/main/java/com/azu/bookkeeper/domain/usecase/bill/AutoRecordUseCase.kt"))
+
+for name, path in [
+    ("T-150-T1", "app/src/test/java/com/azu/bookkeeper/automation/capture/VisibleWindowPickerTest.kt"),
+    ("T-150-T2", "app/src/test/java/com/azu/bookkeeper/automation/learning/ManualPageLearningPolicyTest.kt"),
+    ("T-150-T3", "app/src/test/java/com/azu/bookkeeper/automation/learning/LearnedAutoCapturePolicyTest.kt"),
+]:
+    check(f"{name} {os.path.basename(path)} 存在", os.path.isfile(path))
+
 
 # ============================================================
 # 汇总

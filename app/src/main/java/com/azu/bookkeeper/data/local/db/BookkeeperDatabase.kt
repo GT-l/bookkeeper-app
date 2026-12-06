@@ -13,6 +13,7 @@ import com.azu.bookkeeper.data.local.db.dao.BudgetDao
 import com.azu.bookkeeper.data.local.db.dao.CaptureDao
 import com.azu.bookkeeper.data.local.db.dao.CategoryDao
 import com.azu.bookkeeper.data.local.db.dao.ImportDao
+import com.azu.bookkeeper.data.local.db.dao.ManualCapturePageDao
 import com.azu.bookkeeper.data.local.db.dao.PageSignatureDao
 import com.azu.bookkeeper.data.local.db.dao.PlatformRegistryDao
 import com.azu.bookkeeper.data.local.db.dao.RecognitionFeedbackDao
@@ -38,6 +39,7 @@ import com.azu.bookkeeper.data.local.db.entity.ImportTaskEntity
 import com.azu.bookkeeper.data.local.db.entity.InstallmentEntity
 import com.azu.bookkeeper.data.local.db.entity.InstallmentPaymentEntity
 import com.azu.bookkeeper.data.local.db.entity.ImportTemplateEntity
+import com.azu.bookkeeper.data.local.db.entity.ManualCapturePageEntity
 import com.azu.bookkeeper.data.local.db.entity.PageSignatureEntity
 import com.azu.bookkeeper.data.local.db.entity.PlatformEntity
 import com.azu.bookkeeper.data.local.db.entity.RecognitionFeedbackEntity
@@ -73,7 +75,9 @@ import com.azu.bookkeeper.data.local.db.entity.UnknownPageEntity
         PageSignatureEntity::class,
         UnknownPageEntity::class,
         // v1.4.2：误报反馈持久化
-        RecognitionFeedbackEntity::class
+        RecognitionFeedbackEntity::class,
+        // v1.5.0：手动识屏页面学习
+        ManualCapturePageEntity::class
     ],
     version = Constants.DATABASE_VERSION,
     exportSchema = false
@@ -118,4 +122,7 @@ abstract class BookkeeperDatabase : RoomDatabase() {
 
     // ---------- v1.4.2 误报反馈 ----------
     abstract fun recognitionFeedbackDao(): RecognitionFeedbackDao
+
+    // ---------- v1.5.0 页面学习 ----------
+    abstract fun manualCapturePageDao(): ManualCapturePageDao
 }

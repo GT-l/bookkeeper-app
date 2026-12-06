@@ -42,6 +42,11 @@ import com.azu.bookkeeper.automation.capture.StrictOrderId
 import com.azu.bookkeeper.automation.capture.ScreenTextCollector
 import com.azu.bookkeeper.automation.capture.WechatNonPaymentPageGuard
 import com.azu.bookkeeper.automation.capture.WechatPayFinalPageResolver
+import com.azu.bookkeeper.automation.capture.VisibleWindowPicker
+import com.azu.bookkeeper.automation.feedback.PageFingerprint
+import com.azu.bookkeeper.automation.learning.LearnedAutoCaptureUseCase
+import com.azu.bookkeeper.automation.learning.ManualPageLearningCache
+import com.azu.bookkeeper.core.AutomationPause
 import com.azu.bookkeeper.core.CaptureLog
 import com.azu.bookkeeper.automation.pipeline.PipelineOrchestrator
 import com.azu.bookkeeper.automation.dedup.MoneyKey
@@ -102,6 +107,15 @@ class PaymentAccessibilityService : AccessibilityService() {
 
     private val scope = CoroutineScope(SupervisorJob())
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    /**
+     * v1.5.0：已学习页面自动记账。构造失败只关闭这一个旁路，不影响读屏服务存活。
+     */
+    private val learnedAutoCapture: LearnedAutoCaptureUseCase? by lazy {
+        runCatching { deps.learnedAutoCapture() }
+            .onFailure { Log.w(TAG, "已学习页面自动记账初始化失败（旁路关闭）", it) }
+            .getOrNull()
+    }
 
     /** v1.4.8：息屏 / 亮屏广播——息屏时停掉主动扫描，避免锁屏放口袋里空转耗电。 */
     private val screenStateReceiver = object : BroadcastReceiver() {
@@ -212,14 +226,25 @@ class PaymentAccessibilityService : AccessibilityService() {
             return false
         }
         val inPayment = PaymentScreenRecognizer.isPaymentPackage(rawPkg)
-        lastPollInPayment = inPayment
-        if (!inPayment) {
+        // v1.5.0：用户手动识屏学过的页面所在 App 也参与轮询，否则非白名单 App
+        // 永远不会被读到，学习结果无法生效。只监控「已有页面被学习」的包名，不是全量监控。
+        val inLearnedPackage = ManualPageLearningCache.isWatchedPackage(rawPkg)
+        lastPollInPayment = inPayment || inLearnedPackage
+        if (!inPayment && !inLearnedPackage) {
             // v1.4.8（C-01）：离开支付包名时立即回 IDLE，避免跨应用残留证据。
             advanceArbiterLeave()
             return false
         }
-        lastPaymentPackage = rawPkg
-        lastPaymentPackageAt = now
+        if (inPayment) {
+            lastPaymentPackage = rawPkg
+            lastPaymentPackageAt = now
+        } else {
+            // 非支付的学习包名不参与支付状态机，清掉残留证据与包名回落，
+            // 避免 root 暂时为空时被误当成刚离开的支付 App。
+            lastPaymentPackage = ""
+            lastPaymentPackageAt = 0L
+            advanceArbiterLeave()
+        }
         val cls = runCatching { root?.className?.toString().orEmpty() }.getOrDefault("")
             .ifBlank {
                 windowRoots.mapNotNull {
@@ -246,6 +271,12 @@ class PaymentAccessibilityService : AccessibilityService() {
             )
             return false
         }
+        // v1.5.0：只被「学习页面」带入轮询的非支付 App，不进入支付状态机，
+        // 直接尝试已学习页面的自动记账；失败静默，不影响后续轮询。
+        if (!inPayment) {
+            processLearnedPageOnly(rawPkg, snapshot)
+            return snapshot.isNotBlank()
+        }
         // v1.3.35 D2：先用这一帧推进状态机（IDLE 只读文本不识别），
         // 状态为 ARMED / CAPTURING 时才进入识别链；未武装不触发截图 OCR / 提交。
         advanceArbiter(rawPkg, snapshot, now)
@@ -253,6 +284,9 @@ class PaymentAccessibilityService : AccessibilityService() {
             if (noEvidenceFrames % 20 == 0) {
                 logScreenThrottled("D2 未武装跳过识别 pkg=$rawPkg state=${arbiterState.name}")
             }
+            // v1.5.0：已学习页面不受支付状态机约束——用户是直接从订单页 / 通知
+            // 打开页面的，不一定经历过「收银台 → 结果页」流程，状态机可能停在 IDLE。
+            if (maybeLearnedAutoCapture(rawPkg, snapshot)) return snapshot.isNotBlank()
             // v1.3.38：IDLE 只挡「直接识别」，不再顺带挡死截图 OCR 兜底。
             // 自绘 / WebView 的微信转账·收款页、抖音订单页节点里没有文字，永远算不出
             // 凭据、永远停在 IDLE，而截图 OCR 是它们唯一的识别路径（见 mustFallbackToOcrInIdle）。
@@ -273,7 +307,54 @@ class PaymentAccessibilityService : AccessibilityService() {
         return snapshot.isNotBlank()
     }
 
-    /** v1.3.28：上一次真正跑过 OCR 的帧指纹与其时间，用于「同一屏不重复识别」。 */
+    /**
+     * v1.5.0：非支付 App 中「用户手动识屏学过」的页面。
+     *
+     * 只有页面指纹已学习才继续；暂停识屏 / 静默场景 / 通知栏展开一律不触发。
+     * 实际记账在 IO 线程的 [LearnedAutoCaptureUseCase] 内完成，失败静默，不弹表单。
+     */
+    private fun processLearnedPageOnly(rawPackage: String, text: String) {
+        if (text.isBlank()) return
+        val now = System.currentTimeMillis()
+        if (now - lastLearnedProcessAt < LEARNED_PROCESS_THROTTLE_MS) return
+        lastLearnedProcessAt = now
+        if (AutomationPause.isPaused(applicationContext)) return
+        if (PaymentSceneSilencer.shouldSilence(text)) return
+        if (ForegroundShadeGuard.shouldSkip(text)) return
+        val pkg = PaymentScreenRecognizer.normalizePackage(rawPackage)
+        if (pkg.isBlank()) return
+        val pageHash = PageFingerprint.of(pkg, text)
+        if (!ManualPageLearningCache.isLearned(pageHash)) return
+        val useCase = learnedAutoCapture ?: return
+        scope.launch { runCatching { useCase.tryCapture(pkg, text, now) } }
+    }
+
+    /**
+     * v1.5.0：支付 App 内被识别为 UNKNOWN、但其实是用户学过的页面。
+     *
+     * 返回 true 表示「这个页面由学习旁路接管」，调用方不再走截图 OCR 兜底，
+     * 避免同一屏既触发学习自动记账、又触发兜底 OCR 造成重复。
+     */
+    private fun maybeLearnedAutoCapture(packageName: String, text: String): Boolean {
+        if (text.isBlank()) return false
+        val pkg = PaymentScreenRecognizer.normalizePackage(packageName)
+        if (pkg.isBlank()) return false
+        // 先用包名集合挡一层，避免对完全没有学习页面的 App 每次轮询都算指纹
+        if (!ManualPageLearningCache.isWatchedPackage(pkg)) return false
+        val pageHash = PageFingerprint.of(pkg, text)
+        if (!ManualPageLearningCache.isLearned(pageHash)) return false
+        val useCase = learnedAutoCapture ?: return false
+        // 同一屏事件可能非常密集：只在节流窗口外真正跑一次分析与查库，
+        // 但本帧仍返回 true，避免又落回截图 OCR 兜底造成重复。
+        val now = System.currentTimeMillis()
+        if (now - lastLearnedProcessAt >= LEARNED_PROCESS_THROTTLE_MS) {
+            lastLearnedProcessAt = now
+            scope.launch { runCatching { useCase.tryCapture(pkg, text, now) } }
+        }
+        return true
+    }
+
+
     @Volatile private var lastShotDigest = 0L
     @Volatile private var lastShotDigestAt = 0L
     /** v1.3.28：最近一次确认「当前在支付应用里」的包名与时间。 */
@@ -282,6 +363,8 @@ class PaymentAccessibilityService : AccessibilityService() {
     /** v1.3.31：轮询自适应状态（由后台任务更新，主线程只读取决定下一次间隔）。 */
     @Volatile private var pollMisses = 0
     @Volatile private var lastPollInPayment = false
+    /** v1.5.0：非支付学习包的事件风暴节流，避免每个节点事件都跑一次分析与查库。 */
+    @Volatile private var lastLearnedProcessAt = 0L
 
     /** v1.4.7：SCENE 帧日志节流——状态变化必记，否则最多 1 秒一条。 */
     @Volatile private var lastSceneLogAt = 0L
@@ -405,6 +488,21 @@ class PaymentAccessibilityService : AccessibilityService() {
                 QuickGestureCache.updateCode(gestureEntryPoint.automationSettings().quickGesture.first())
             }
         }
+        // v1.5.0：把已学习页面指纹装进进程内缓存，轮询时才能识别「这个页面学过」。
+        // 读库失败只是本次连接没生效，下次连接会重试，绝不影响主链路。
+        scope.launch {
+            runCatching {
+                val dispatcher = runCatching { deps.ioDispatcher() }.getOrDefault(Dispatchers.IO)
+                withContext(dispatcher) {
+                    val pages = deps.manualCapturePageDao().learnedPages()
+                    ManualPageLearningCache.update(pages.map { it.pageHash to it.packageName })
+                    CaptureLog.i(
+                        applicationContext, "LEARN",
+                        "已装载学习页面 ${pages.size} 个 / 监控包 ${ManualPageLearningCache.watchedPackageCount()} 个"
+                    )
+                }
+            }.onFailure { Log.w(TAG, "装载已学习页面失败（自动触发暂不可用）", it) }
+        }
         // v1.4.1：此前 arbiterSensitivity 只有字段声明处的 BALANCED 初值，
         // 设置页写入 DataStore 后服务侧从不读取 —— 用户切「严格 / 宽松」完全无效。
         // 现在与手势开关共用同一个 DataStore 入口，改动即时生效。
@@ -483,12 +581,13 @@ class PaymentAccessibilityService : AccessibilityService() {
         // v1.3.13：在任何过滤之前记一条统计。
         // 用户「微信里没有任何反应、log 也没有」时，靠它区分「事件没到」和「事件到了被过滤」。
         val isPayment = PaymentScreenRecognizer.isPaymentPackage(rawPackage)
+        val isWatched = ManualPageLearningCache.isWatchedPackage(rawPackage)
         runCatching {
             com.azu.bookkeeper.core.AccessibilityEventStats.onEvent(
                 applicationContext, rawPackage, event.eventType, isPayment
             )
         }
-        if (!isPayment) return
+        if (!isPayment && !isWatched) return
         val packageName = PaymentScreenRecognizer.normalizePackage(rawPackage)
         val className = runCatching { event.className?.toString().orEmpty() }.getOrDefault("")
 
@@ -503,9 +602,17 @@ class PaymentAccessibilityService : AccessibilityService() {
             runCatching {
                 withContext(dispatcher) {
                     val text = readScreenText(parser, sourceNode)
+                    // v1.5.0：非支付但被学习过的 App 只走「已学习页面」旁路，
+                    // 不进入支付状态机，避免把普通页面误当支付场景。
+                    if (!isPayment) {
+                        processLearnedPageOnly(packageName, text)
+                        return@withContext
+                    }
                     // v1.3.35 D2：事件链路也必须过状态机，IDLE 下即使收到内容变化事件也不识别
                     advanceArbiter(packageName, text, System.currentTimeMillis())
                     if (!arbiterAllowsRecognition()) {
+                        // v1.5.0：已学习页面不依赖支付状态机（用户可能直接从订单页打开）
+                        if (maybeLearnedAutoCapture(packageName, text)) return@withContext
                         // v1.3.38：IDLE 不再顺带挡死截图 OCR 兜底，见 mustFallbackToOcrInIdle 注释。
                         if (mustFallbackToOcrInIdle(text, className)) {
                             scheduleScreenshotFallback(parser, packageName, className)
@@ -810,6 +917,13 @@ class PaymentAccessibilityService : AccessibilityService() {
                         parser, packageName, className, effectiveRecognition,
                         ScreenTextCollector.refine(packageName, text)
                     )
+                    return
+                }
+                // v1.5.0：用户手动识屏学过的页面——交给学习旁路，不再走截图 OCR 兜底。
+                // 这正好覆盖「白名单 App 里的非标准页面」（比如某银行自绘订单页）：
+                // 普通规则识别不了，但用户已经用行动表明这个页面值得记。
+                if (maybeLearnedAutoCapture(packageName, text)) {
+                    logScreenThrottled("已学习页面接管 pkg=$packageName")
                     return
                 }
                 // 文本稀疏（v1.3.0「只剩支付两字」的现场）或类名像结果页 → 有界重读
@@ -1460,6 +1574,8 @@ class PaymentAccessibilityService : AccessibilityService() {
         private const val ENTRY_LOG_INTERVAL_MS = 5_000L
         /** v1.3.25：事件不投递时的主动扫描间隔。2.5s 足够覆盖支付结果页停留时间。 */
         private const val SCREEN_POLL_INTERVAL_MS = 2_500L
+        /** v1.5.0：已学习页面的非支付 App 事件节流，避免每个节点事件都跑分析与查库。 */
+        private const val LEARNED_PROCESS_THROTTLE_MS = 800L
         /** v1.4.7：Pipeline 观察模式旁路节流——对识别零贡献；v1.4.8 放宽到 5 分钟。 */
         private const val PIPELINE_THROTTLE_MS = 300_000L
         private const val MAX_RETRY = 3
@@ -1557,7 +1673,7 @@ class PaymentAccessibilityService : AccessibilityService() {
          */
         private fun readVisibleSnapshot(service: PaymentAccessibilityService): ScreenTextSnapshot? {
             val windows = runCatching { service.getWindows() }.getOrNull().orEmpty()
-            val candidates = mutableListOf<Pair<AccessibilityWindowInfo, AccessibilityNodeInfo>>()
+            val candidates = mutableListOf<VisibleWindowPicker.Candidate>()
             for (w in windows) {
                 val type = runCatching { w.type }.getOrDefault(-1)
                 if (type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
@@ -1566,25 +1682,44 @@ class PaymentAccessibilityService : AccessibilityService() {
                 if (pkg.isBlank()) continue
                 if (ForegroundShadeGuard.isSystemUiPackage(pkg)) continue
                 if (pkg == service.packageName) continue
-                candidates.add(w to node)
+                val bounds = Rect()
+                val hasBounds = runCatching {
+                    w.getBoundsInScreen(bounds)
+                    !bounds.isEmpty
+                }.getOrDefault(false)
+                val text = ScreenTextCollector.refine(
+                    pkg,
+                    ScreenTextCollector.collectVisible(node, bounds.takeIf { hasBounds })
+                )
+                if (text.isBlank()) continue
+                candidates.add(
+                    VisibleWindowPicker.Candidate(
+                        packageName = pkg,
+                        isActive = runCatching { w.isActive }.getOrDefault(false),
+                        isFocused = runCatching { w.isFocused }.getOrDefault(false),
+                        text = text,
+                        layer = runCatching { w.layer }.getOrDefault(0)
+                    )
+                )
             }
-            val picked = candidates.firstOrNull { (w, _) ->
-                runCatching { w.isActive || w.isFocused }.getOrDefault(false)
-            } ?: candidates.firstOrNull() ?: return null
-            val (window, root) = picked
-            val pkg = windowPackage(root)
-            val bounds = Rect()
-            val hasBounds = runCatching {
-                window.getBoundsInScreen(bounds)
-                !bounds.isEmpty
-            }.getOrDefault(false)
-            val text = ScreenTextCollector.refine(
-                pkg,
-                ScreenTextCollector.collectVisible(root, bounds.takeIf { hasBounds })
+            // v1.5.0：不再「取第一个非 SystemUI 窗口」。通知栏展开时没有 active 应用窗口，
+            // 旧逻辑可能选中桌面 / 无关浮层；现在按交易证据与文本量排序，选最像目标页的那一个。
+            val picked = VisibleWindowPicker.pick(candidates) ?: return null
+            return ScreenTextSnapshot(
+                picked.packageName,
+                picked.text,
+                picked.text.lines().count { it.isNotBlank() }
             )
-            if (text.isBlank()) return null
-            return ScreenTextSnapshot(pkg, text, text.lines().count { it.isNotBlank() })
         }
+
+        /**
+         * v1.5.0：通知栏识屏在「面板还没收起」时的兜底探测——只读目标应用窗口的可见节点，
+         * 不读 SystemUI，也不推进识别状态机。返回真正的前台应用页面文本；读不到返回 null。
+         */
+        fun peekVisibleTargetPage(): ScreenTextSnapshot? = runCatching {
+            val service = instance ?: return@runCatching null
+            readVisibleSnapshot(service)
+        }.getOrNull()
 
         private fun windowPackage(node: AccessibilityNodeInfo): String =
             runCatching { node.packageName?.toString().orEmpty() }.getOrDefault("")
@@ -1634,4 +1769,8 @@ interface AccessibilityDepsEntryPoint {
     fun platformRegistryDao(): com.azu.bookkeeper.data.local.db.dao.PlatformRegistryDao
     fun pageSignatureDao(): com.azu.bookkeeper.data.local.db.dao.PageSignatureDao
     fun unknownPageDao(): com.azu.bookkeeper.data.local.db.dao.UnknownPageDao
+
+    // v1.5.0：手动识屏页面学习
+    fun manualCapturePageDao(): com.azu.bookkeeper.data.local.db.dao.ManualCapturePageDao
+    fun learnedAutoCapture(): LearnedAutoCaptureUseCase
 }

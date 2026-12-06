@@ -114,6 +114,27 @@ class AutoRecordUseCase @Inject constructor(
     private val hintedBillIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
 
     suspend fun findRecentDuplicate(amountFen: Long, merchant: String): DuplicateHint? {
+        val hit = findRecentDuplicateBill(amountFen, merchant) ?: return null
+        // 同一笔旧账单只提醒一次；金额不同、商户不同都算新的，不受影响
+        if (!hintedBillIds.add(hit.billId)) return null
+        return DuplicateHint(
+            billId = hit.billId,
+            amountFen = hit.amountFen,
+            remark = hit.remark,
+            billTime = hit.billTime
+        )
+    }
+
+    /**
+     * v1.5.0：只判断「近 24 小时是否已有同商户同金额」，**不消费**一次性提醒状态。
+     *
+     * 已学习页面的自动触发是静默旁路，不能占用主链路的「只提醒一次」额度，
+     * 否则同一笔被提示过一次后，后续再访问该页面会失去重复保护而重复入账。
+     */
+    suspend fun hasRecentDuplicate(amountFen: Long, merchant: String): Boolean =
+        findRecentDuplicateBill(amountFen, merchant) != null
+
+    private suspend fun findRecentDuplicateBill(amountFen: Long, merchant: String): Bill? {
         val name = merchant.normalizeRemark()
         // v1.3.2：金额无效 / 商户泛化 → 键退化，必须直接放行，不能判重复
         if (!DuplicateRules.isValidPair(amountFen, name)) return null
@@ -123,17 +144,9 @@ class AutoRecordUseCase @Inject constructor(
         val bills = runCatching {
             billRepository.findByTimeRange(bookId, now - DUPLICATE_WINDOW_MILLIS, now).getOrNull()
         }.getOrNull().orEmpty()
-        val hit = bills.filter { bill ->
+        return bills.filter { bill ->
             bill.amountFen == amountFen && DuplicateRules.merchantMatches(bill.remark, name)
-        }.maxByOrNull { it.billTime } ?: return null
-        // 同一笔旧账单只提醒一次；金额不同、商户不同都算新的，不受影响
-        if (!hintedBillIds.add(hit.billId)) return null
-        return DuplicateHint(
-            billId = hit.billId,
-            amountFen = hit.amountFen,
-            remark = hit.remark,
-            billTime = hit.billTime
-        )
+        }.maxByOrNull { it.billTime }
     }
 
     private suspend fun resolveBookId(): Long {

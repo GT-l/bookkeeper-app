@@ -11,6 +11,7 @@ import com.azu.bookkeeper.data.local.db.MIGRATION_1_2
 import com.azu.bookkeeper.data.local.db.MIGRATION_2_3
 import com.azu.bookkeeper.data.local.db.MIGRATION_3_4
 import com.azu.bookkeeper.data.local.db.MIGRATION_4_5
+import com.azu.bookkeeper.data.local.db.MIGRATION_5_6
 import com.azu.bookkeeper.data.local.db.dao.AccountDao
 import com.azu.bookkeeper.data.local.db.dao.AnnualBudgetDao
 import com.azu.bookkeeper.data.local.db.dao.BillDao
@@ -77,7 +78,13 @@ object DatabaseModule {
         BookkeeperDatabase::class.java,
         Constants.DATABASE_NAME
     ).openHelperFactory(factory)
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+        .addMigrations(
+            MIGRATION_1_2,
+            MIGRATION_2_3,
+            MIGRATION_3_4,
+            MIGRATION_4_5,
+            MIGRATION_5_6
+        )
         .build()
 
     @Provides
@@ -135,4 +142,8 @@ object DatabaseModule {
     // v1.4.2：误报反馈持久化
     @Provides
     fun provideRecognitionFeedbackDao(database: BookkeeperDatabase): com.azu.bookkeeper.data.local.db.dao.RecognitionFeedbackDao = database.recognitionFeedbackDao()
+
+    // v1.5.0：手动识屏页面学习
+    @Provides
+    fun provideManualCapturePageDao(database: BookkeeperDatabase): com.azu.bookkeeper.data.local.db.dao.ManualCapturePageDao = database.manualCapturePageDao()
 }

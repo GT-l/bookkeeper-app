@@ -3,14 +3,13 @@ package com.azu.bookkeeper.automation.verify
 import com.azu.bookkeeper.automation.capture.PaymentScene
 import com.azu.bookkeeper.automation.dedup.DuplicateDetector
 import com.azu.bookkeeper.automation.feedback.FeedbackAdaptionPolicy
-import com.azu.bookkeeper.automation.feedback.PageFingerprint
+import com.azu.bookkeeper.automation.feedback.PageFeedbackEvaluator
 import com.azu.bookkeeper.BuildConfig
 import com.azu.bookkeeper.core.Result
 import com.azu.bookkeeper.core.Money
 import com.azu.bookkeeper.core.normalizeRemark
 import com.azu.bookkeeper.data.local.datastore.AutomationSettingsDataStore
 import com.azu.bookkeeper.data.local.db.dao.CaptureDao
-import com.azu.bookkeeper.data.local.db.dao.RecognitionFeedbackDao
 import com.azu.bookkeeper.data.local.file.EncryptedFileDataSource
 import com.azu.bookkeeper.data.mapper.toCandidate
 import com.azu.bookkeeper.domain.model.Bill
@@ -64,7 +63,7 @@ class VerificationController @Inject constructor(
     private val dedup: DuplicateDetector,
     private val encryptedFiles: EncryptedFileDataSource,
     private val reportMisrecord: ReportMisrecordUseCase,
-    private val feedbackDao: RecognitionFeedbackDao
+    private val pageFeedback: PageFeedbackEvaluator
 ) {
 
     private val _requests = MutableSharedFlow<CaptureCandidate>(extraBufferCapacity = 16)
@@ -231,23 +230,8 @@ class VerificationController @Inject constructor(
      * 只读反馈明细，不修改任何状态；判定算法收敛在纯函数 [FeedbackAdaptionPolicy] 中。
      * SUPPRESS / REQUIRE_CONFIRM 都意味着「不再自动入账」，由调用方转人工校对。
      */
-    suspend fun pageAction(candidate: CaptureCandidate): FeedbackAdaptionPolicy.Action {
-        val hash = PageFingerprint.of(candidate.packageName, candidate.rawText)
-        val now = System.currentTimeMillis()
-        val records = runCatching {
-            feedbackDao.listByHash(hash).map { entity ->
-                FeedbackAdaptionPolicy.FeedbackRecord(
-                    pageHash = entity.pageHash,
-                    wrong = entity.feedbackType == "wrong",
-                    timeMs = entity.eventTime
-                )
-            }
-        }.getOrDefault(emptyList())
-        val stats = FeedbackAdaptionPolicy.fold(records, now)[hash]
-            ?.let { FeedbackAdaptionPolicy.expire(it, now) }
-            ?: FeedbackAdaptionPolicy.PageStats()
-        return FeedbackAdaptionPolicy.evaluate(stats, now)
-    }
+    suspend fun pageAction(candidate: CaptureCandidate): FeedbackAdaptionPolicy.Action =
+        pageFeedback.actionFor(candidate.packageName, candidate.rawText)
 
     /**
      * 退款页被门禁拦下：明确告诉用户为什么没有自动记，以及去哪登记。

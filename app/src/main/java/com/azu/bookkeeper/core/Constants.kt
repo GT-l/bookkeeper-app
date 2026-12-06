@@ -25,8 +25,12 @@ object Constants {
      *
      * v1.4.6 同样不涉及数据库结构：只调整通知栏识屏的等待策略，并为这条路径
      * 增加窗口级 / 节点级可见性过滤。
+     *
+     * v1.5.0 从 5 → 6：Migration_5_6 只新建 manual_capture_pages 表，
+     * 记录「用户手动识屏的页面指纹 + 次数」，用于学习后在原页面自动触发记账。
+     * 不改既有列、不重建表，账单与反馈数据完全不受影响。
      */
-    const val DATABASE_VERSION = 5
+    const val DATABASE_VERSION = 6
     const val DATABASE_KEY_PREF = "bk_db_key_prefs"
     const val DATABASE_KEY_ENTRY = "passphrase"
 

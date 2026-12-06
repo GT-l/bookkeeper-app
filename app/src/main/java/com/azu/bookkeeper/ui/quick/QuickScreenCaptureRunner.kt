@@ -1,9 +1,11 @@
 package com.azu.bookkeeper.ui.quick
 
+import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.widget.Toast
 import com.azu.bookkeeper.BuildConfig
 import com.azu.bookkeeper.automation.capture.ForegroundShadeGuard
+import com.azu.bookkeeper.automation.capture.PaymentScreenRecognizer
 import com.azu.bookkeeper.automation.capture.RefundPageGuard
 import com.azu.bookkeeper.automation.service.PaymentAccessibilityService
 import com.azu.bookkeeper.automation.verify.OverlayVerifyView
@@ -34,9 +36,12 @@ import javax.inject.Singleton
  * 2. 面板还在时提示「请上滑收起通知栏，收起后会自动识别」，收起后自动继续；
  * 3. 再给真实页面一点重绘时间，然后才开始读屏 / 截图与记账。
  *
- * v1.4.6：不尝试自动收起系统面板；读不到活动窗口或无障碍未连接时不再放行，
- * 而是继续等 / 明确失败，绝不把通知栏当成记账页面。
+ * v1.4.6：读不到活动窗口或无障碍未连接时不再放行，绝不把通知栏当成记账页面；
  * 这条路径只读目标应用活动窗口里的可见节点（visibleOnly）。
+ *
+ * v1.5.0：点动作后很多 ROM 不会自动收起面板。现在先尝试用无障碍返回键收起，
+ * 收起失败则直接探测面板后方的目标应用窗口；只有两者都不可行才提示用户上滑。
+ * 窗口选择也改为按交易证据排序，避免把桌面 / 无关浮层当成账单页。
  *
  * 关键点：全程没有新的 Activity 抢焦点，所以无障碍读到的 active window
  * 就是通知栏收起后回到前台的那个支付 / 账单页面。
@@ -62,11 +67,12 @@ class QuickScreenCaptureRunner @Inject constructor(
             }
             val service = PaymentAccessibilityService.current()
             if (service == null) {
-                // 没有无障碍就无法判断通知栏是否收起；按用户决定不硬读，直接提示
+                // 没有无障碍就无法判断通知栏状态、也读不到目标页面节点，直接提示并取消
                 toast("无障碍服务未连接，无法确认通知栏已收起；请先在设置 → 无障碍里打开少花点儿")
                 return@launch
             }
-            if (!awaitNotificationShadeDismissed(service)) {
+            toast("正在识别屏幕上这一笔…")
+            if (!awaitTargetPageReady(service)) {
                 toast("通知栏还没收起，已取消本次识屏；请上滑收起后再点")
                 return@launch
             }
@@ -88,19 +94,26 @@ class QuickScreenCaptureRunner @Inject constructor(
     }
 
     /**
-     * 等通知栏收起并让真实页面回到前台。
+     * v1.5.0：等目标页面可读。
      *
-     * 按用户决定不尝试自动收起系统面板：面板还在时提示一次「上滑收起后自动识别」，
-     * 然后继续等（最长 [SHADE_TIMEOUT_MS]）；收起后自动继续，无需再次点击。
+     * 通知面板展开时用户必须点一下按钮才能识屏，但很多 ROM 点通知动作**不会自动收起面板**，
+     * 旧版只能提示用户手动上滑，最长干等 12 秒，交互很别扭。现在分三步：
+     * 1. 确认面板仍在时，用无障碍 GLOBAL_ACTION_BACK 主动收起（只在 SystemUI 确认展开时发，
+     *    最多两次；收起后不会再误触返回键）；
+     * 2. 如果 ROM 拒绝/忽略返回键，就直接探测面板后面的目标应用窗口：
+     *    只要读到带交易证据的页面就继续识别，不再强制用户上滑；
+     * 3. 以上都不成立才提示用户上滑，并在 [SHADE_TIMEOUT_MS] 内继续等。
      *
-     * 读不到活动窗口 / 读不到窗口列表时**不再放行**：那段时间继续等面板收起，
-     * 超时直接失败，绝不把通知栏当成记账页面。
+     * 读不到活动窗口 / 读不到窗口列表时**不放行**：绝不把通知栏当成记账页面。
      */
-    private suspend fun awaitNotificationShadeDismissed(
+    private suspend fun awaitTargetPageReady(
         service: PaymentAccessibilityService
     ): Boolean {
         val deadline = System.currentTimeMillis() + SHADE_TIMEOUT_MS
+        var collapseAttempts = 0
         var prompted = false
+        // 先给系统一个「点击动作后自动收起」的机会，避免在收起动画里误发返回键
+        delay(INITIAL_SETTLE_MS)
         while (System.currentTimeMillis() < deadline) {
             when (shadeState(service)) {
                 false -> {
@@ -108,11 +121,35 @@ class QuickScreenCaptureRunner @Inject constructor(
                     delay(REDRAW_SETTLE_MS)
                     return true
                 }
-                else -> {
+                true -> {
+                    // v1.5.0：先尝试自动收起面板，失败再探测面板后的目标页。
+                    // 只有「活动窗口确实是 SystemUI」才发返回键——面板正在收起时
+                    // 活动窗口可能已切回应用，此时再发 BACK 会误退应用页面。
+                    if (collapseAttempts < MAX_COLLAPSE_ATTEMPTS && isShadeForeground(service)) {
+                        collapseAttempts++
+                        runCatching {
+                            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                        }
+                        delay(COLLAPSE_SETTLE_MS)
+                        continue
+                    }
+                    val behind = PaymentAccessibilityService.peekVisibleTargetPage()
+                    if (behind != null &&
+                        (ForegroundShadeGuard.hasPaymentEvidence(behind.text) ||
+                            PaymentScreenRecognizer.hasTransactionSignal(behind.text))
+                    ) {
+                        // 面板后面的页面就是用户要记的那一笔：直接识别，不再要求上滑
+                        delay(REDRAW_SETTLE_MS)
+                        return true
+                    }
                     if (!prompted) {
                         toast(SHADE_PROMPT)
                         prompted = true
                     }
+                    delay(POLL_INTERVAL_MS)
+                }
+                else -> {
+                    // 暂时读不到窗口：先等面板动画，不据此放行
                     delay(POLL_INTERVAL_MS)
                 }
             }
@@ -148,6 +185,14 @@ class QuickScreenCaptureRunner @Inject constructor(
         if (appWindowActive) return false
         if (!activePkg.isNullOrBlank()) return false
         return null
+    }
+
+    /** 只有活动窗口确实是 SystemUI 时才允许主动发返回键收起面板。 */
+    private fun isShadeForeground(service: PaymentAccessibilityService): Boolean {
+        val activePkg = runCatching {
+            service.rootInActiveWindow?.packageName?.toString()
+        }.getOrNull().orEmpty()
+        return ForegroundShadeGuard.isSystemUiPackage(activePkg)
     }
 
     /** 识别到金额后：高把握直接入账，否则打开预填表单；疑似重复也交给用户确认。 */
@@ -265,6 +310,12 @@ class QuickScreenCaptureRunner @Inject constructor(
         const val POLL_INTERVAL_MS = 200L
         /** 通知栏收起后给页面重绘的缓冲。 */
         const val REDRAW_SETTLE_MS = 250L
+        /** 面板展开时主动按返回键最多两次，避免在异常 ROM 上连续误触。 */
+        const val MAX_COLLAPSE_ATTEMPTS = 2
+        /** 点动作后先给系统自动收起面板的时间，避免在收起动画里误发返回键。 */
+        const val INITIAL_SETTLE_MS = 180L
+        /** 按下返回键后给系统收起动画的时间。 */
+        const val COLLAPSE_SETTLE_MS = 320L
         const val SHADE_PROMPT = "请上滑收起通知栏，收起后会自动识别"
     }
 }

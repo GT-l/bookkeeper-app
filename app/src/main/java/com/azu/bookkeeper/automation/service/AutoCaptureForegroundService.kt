@@ -1,8 +1,10 @@
 package com.azu.bookkeeper.automation.service
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -12,6 +14,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
@@ -150,6 +153,8 @@ class AutoCaptureForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                // 用户主动关闭：连低频自检一起取消，关了就别再反复拉起
+                cancelKeepAlive(applicationContext)
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -192,6 +197,8 @@ class AutoCaptureForegroundService : Service() {
                 runCatching { automationSettings.markServiceStarted(now) }
                     .onFailure { Timber.w(it, "markServiceStarted failed") }
             }
+            // v1.5.2：夜间被系统清后台后的兜底自检（15 分钟一次、不唤醒设备）
+            scheduleKeepAlive(applicationContext)
             // 常驻通知刷新为用户选中的样式与内容，失败保持默认文案，不影响服务
             refreshSummary()
             // v1.4.5：通知栏「识屏记账」由前台服务执行（不拉 Activity 抢焦点），
@@ -278,6 +285,38 @@ class AutoCaptureForegroundService : Service() {
         /** v1.4.8：通知摘要从每 4 轮 / 60 秒放宽到每 20 轮 / 5 分钟；账单变动有 refreshNow() 兜底。 */
         private const val SUMMARY_REFRESH_EVERY_N_TICKS = 20
         private const val STATE_WRITE_TIMEOUT_MS = 500L
+        /** v1.5.2：夜间被清后台后的兜底自检周期；ELAPSED_REALTIME 不唤醒设备，不增加待机耗电。 */
+        private const val KEEP_ALIVE_INTERVAL_MS = 15 * 60_000L
+        private const val KEEP_ALIVE_REQUEST_CODE = 2105
+
+        fun scheduleKeepAlive(context: Context) {
+            runCatching {
+                val app = context.applicationContext
+                val manager = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+                manager.setInexactRepeating(
+                    AlarmManager.ELAPSED_REALTIME,
+                    SystemClock.elapsedRealtime() + KEEP_ALIVE_INTERVAL_MS,
+                    KEEP_ALIVE_INTERVAL_MS,
+                    keepAlivePendingIntent(app)
+                )
+            }.onFailure { Timber.w(it, "schedule keep alive failed") }
+        }
+
+        fun cancelKeepAlive(context: Context) {
+            runCatching {
+                val app = context.applicationContext
+                val manager = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+                manager.cancel(keepAlivePendingIntent(app))
+            }.onFailure { Timber.w(it, "cancel keep alive failed") }
+        }
+
+        private fun keepAlivePendingIntent(context: Context): PendingIntent =
+            PendingIntent.getBroadcast(
+                context,
+                KEEP_ALIVE_REQUEST_CODE,
+                Intent(context, CaptureKeepAliveReceiver::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
 
         /**
          * 拉起服务；不向调用方抛异常，避免后台启动受限时把设置页 / Worker / 开机广播打崩。
@@ -546,6 +585,7 @@ class AutoCaptureForegroundService : Service() {
             val shouldDisable = settings.recordServiceStartFailure(nowMillis)
             if (shouldDisable) {
                 settings.setEnabled(false)
+                cancelKeepAlive(context.applicationContext)
                 showAutoDisabledNotice(context.applicationContext)
             }
             return shouldDisable

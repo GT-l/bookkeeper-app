@@ -178,7 +178,7 @@ private fun VerificationDialogContent(
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 // v1.4.3：还没入账也能标「记错了」，复用同一套负反馈
                 TextButton(onClick = onMisrecord) { Text("记错了") }
-                TextButton(onClick = onDiscard) { Text("忽略") }
+                TextButton(onClick = onDiscard) { Text("这次不记") }
             }
         }
     )

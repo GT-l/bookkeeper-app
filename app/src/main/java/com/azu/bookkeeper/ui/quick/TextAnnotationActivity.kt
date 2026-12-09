@@ -50,8 +50,9 @@ import kotlinx.coroutines.launch
 /**
  * v1.5.1：识屏文字逐行标注界面。
  *
- * 触发时机：
- * 1) 自动记账成功卡 / 校对卡点「记错了」→ 列出识别文字，让用户标哪行是金额/用途/备注、是支付还是收款；
+ * 触发时机（v1.5.2 改：从「记错了」挪到「编辑」）：
+ * 1) 自动记账成功卡点「改一下」→ 先列出识别文字让用户标哪行是金额/用途/备注、是支付还是收款，
+ *    保存后继续进入 BillEdit 编辑这笔；点「记错了」不再进本界面；
  * 2) 主动识屏「有文字但抽不到金额」→ 同样进入本界面，用户标完即可存为下次识别依据。
  *
  * 每行四个互斥单选：金额 / 用途 / 备注 / 不用。方向二选一：支付 / 收款。
@@ -66,6 +67,7 @@ class TextAnnotationActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         rawText = intent.getStringExtra(EXTRA_RAW_TEXT).orEmpty()
         packageName = intent.getStringExtra(EXTRA_PACKAGE_NAME).orEmpty()
+        billId = intent.getLongExtra(EXTRA_BILL_ID, 0L)
         if (rawText.isBlank()) {
             Toast.makeText(this, "没有识别到可标注的文字", Toast.LENGTH_SHORT).show()
             finish()
@@ -84,6 +86,9 @@ class TextAnnotationActivity : ComponentActivity() {
             }
         }
     }
+
+    /** >0 表示标注完还要继续编辑这笔已入账账单（v1.5.2「点编辑复用标注流程」）。 */
+    private var billId: Long = 0L
 
     private fun save(amount: String, purpose: String, remark: String, direction: String) {
         // 用户是显式点进来标注的，不受全局识屏暂停影响（暂停只拦自动识别）。
@@ -104,19 +109,37 @@ class TextAnnotationActivity : ComponentActivity() {
                 if (ok) "已记住这个页面的识别方式" else "保存失败，请重试",
                 Toast.LENGTH_SHORT
             ).show()
-            if (ok) finish()
+            if (ok) {
+                if (billId > 0L) {
+                    runCatching {
+                        startActivity(
+                            com.azu.bookkeeper.ui.navigation.AppEntryRouter.intentToBillEdit(
+                                this@TextAnnotationActivity, billId
+                            )
+                        )
+                    }
+                }
+                finish()
+            }
         }
     }
 
     companion object {
         const val EXTRA_RAW_TEXT = "extra_annotation_raw_text"
         const val EXTRA_PACKAGE_NAME = "extra_annotation_package_name"
+        const val EXTRA_BILL_ID = "extra_annotation_bill_id"
 
         fun intent(context: Context, rawText: String, packageName: String): Intent =
-            Intent(context, TextAnnotationActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra(EXTRA_RAW_TEXT, rawText)
-                .putExtra(EXTRA_PACKAGE_NAME, packageName)
+            intentForEdit(context, rawText, packageName, 0L)
+
+        /** 从成功卡「改一下」进入：标注保存后继续编辑 [billId] 这笔账单。 */
+        fun intentForEdit(
+            context: Context, rawText: String, packageName: String, billId: Long
+        ): Intent = Intent(context, TextAnnotationActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(EXTRA_RAW_TEXT, rawText)
+            .putExtra(EXTRA_PACKAGE_NAME, packageName)
+            .putExtra(EXTRA_BILL_ID, billId)
     }
 }
 

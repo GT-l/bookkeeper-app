@@ -25,6 +25,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.azu.bookkeeper.core.DateTimeUtils
 import com.azu.bookkeeper.core.Money
+import com.azu.bookkeeper.data.local.db.dao.RefundDao
+import com.azu.bookkeeper.data.local.db.dao.ReimbursementDao
 import com.azu.bookkeeper.domain.model.Bill
 import com.azu.bookkeeper.domain.repository.SettingsRepository
 import com.azu.bookkeeper.domain.usecase.bill.ObserveBillsUseCase
@@ -37,6 +39,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -53,7 +56,9 @@ import javax.inject.Inject
 class FinanceHubViewModel @Inject constructor(
     private val observeBills: ObserveBillsUseCase,
     private val settings: SettingsRepository,
-    private val register: BatchRegisterFinanceUseCase
+    private val register: BatchRegisterFinanceUseCase,
+    private val refundDao: RefundDao,
+    private val reimbursementDao: ReimbursementDao
 ) : ViewModel() {
 
     companion object {
@@ -75,16 +80,23 @@ class FinanceHubViewModel @Inject constructor(
         viewModelScope.launch {
             val bookId = settings.defaultBookId.first()
             if (bookId <= 0L) return@launch
-            observeBills(bookId, RECENT_LIMIT)
+            // v1.5.2：已经登记过退款 / 报销的原订单不再出现在最近三十条里。
+            // 三路 Flow 合并，登记成功后 DAO 流自动重发，列表立即刷新，不需要手动通知。
+            combine(
+                observeBills(bookId, RECENT_LIMIT),
+                refundDao.observeByBook(bookId),
+                reimbursementDao.observeByBook(bookId)
+            ) { rows, refunds, reimbursements ->
+                val registered = refunds.map { it.sourceBillId } +
+                    reimbursements.map { it.sourceBillId }
+                rows.filter { bill ->
+                    bill.amountFen > 0L && !bill.isAdjustment &&
+                        bill.billId !in registered
+                }
+            }
                 .catch { emit(emptyList()) }
-                .collect { rows ->
-                    _state.update {
-                        it.copy(
-                            bills = rows.filter { bill ->
-                                bill.amountFen > 0L && !bill.isAdjustment
-                            }
-                        )
-                    }
+                .collect { visible ->
+                    _state.update { it.copy(bills = visible) }
                 }
         }
     }

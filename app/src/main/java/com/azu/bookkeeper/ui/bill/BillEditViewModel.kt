@@ -204,6 +204,12 @@ class BillEditViewModel @Inject constructor(
         }
     }
 
+    /**
+     * v1.5.2：同一份识图结果同时给备注用——点一下只填备注，不动金额。
+     * 用户不用先改金额再回头手打备注。
+     */
+    fun applyAnnotationRemark(line: String) = _uiState.update { it.copy(remark = line) }
+
     fun setBillType(type: BillType) {
         _uiState.update { it.copy(billType = type, categoryId = 0L) }
         viewModelScope.launch {

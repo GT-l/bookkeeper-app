@@ -8,6 +8,10 @@ import com.azu.bookkeeper.automation.capture.ScreenTextCollector
 import com.azu.bookkeeper.automation.learning.ManualPageLearningUseCase
 import com.azu.bookkeeper.automation.learning.PageTextAnnotationUseCase
 import com.azu.bookkeeper.automation.learning.TextAnnotationPolicy
+import com.azu.bookkeeper.automation.permission.A11yAlertBus
+import com.azu.bookkeeper.automation.permission.AccessibilityAnomaly
+import com.azu.bookkeeper.automation.permission.PermissionGuide
+import com.azu.bookkeeper.automation.service.CaptureHealthNotifier
 import com.azu.bookkeeper.core.Money
 import com.azu.bookkeeper.automation.ocr.FieldExtractor
 import com.azu.bookkeeper.automation.ocr.OcrIpcClient
@@ -105,6 +109,7 @@ class LightweightCapture @Inject constructor(
     private val automationSettings: AutomationSettingsDataStore,
     private val manualPageLearning: ManualPageLearningUseCase,
     private val annotationUseCase: PageTextAnnotationUseCase,
+    private val permissionGuide: PermissionGuide,
     private val progress: CaptureProgressNotifier,
     @MainDispatcher private val mainDispatcher: CoroutineDispatcher,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
@@ -140,6 +145,35 @@ class LightweightCapture @Inject constructor(
         onResult: (CaptureOutcome) -> Unit
     ) {
         scope.launch {
+            // v1.5.2：用户主动识屏时先看无障碍系统开关。关着就直接提醒「功能已关闭」，
+            // 不再走到「截图也没成功 / 该页面无法自动记账」这种让人误判的提示。
+            // 这一步放在所有入口（摇一摇 / 通知栏 / 悬浮球）共用的管线起点，避免各入口漏检。
+            if (!permissionGuide.isAccessibilityEnabled()) {
+                val anomaly = AccessibilityAnomaly(
+                    title = "识屏功能已关闭",
+                    detail = "系统里的「少花点儿」无障碍服务处于关闭状态，识屏读不到页面内容。" +
+                        "这不是页面识别不了，是功能开关没开。",
+                    advice = "点「去开启」回到系统无障碍页面，把「少花点儿」打开后再识屏。",
+                    // 一分钟内同一个现场只提醒一次，避免连续摇动连弹。
+                    signature = "manual_capture_closed:${System.currentTimeMillis() / 60_000L}"
+                )
+                A11yAlertBus.publish(anomaly)
+                runCatching {
+                    CaptureHealthNotifier.notifyUnavailable(
+                        context, "识屏功能已关闭，请到系统无障碍里打开少花点儿"
+                    )
+                }
+                toast("识屏功能已关闭，请先到设置 → 无障碍打开少花点儿")
+                onResult(
+                    CaptureOutcome(
+                        amountFen = null,
+                        merchant = "",
+                        reason = CaptureFailReason.ACCESSIBILITY_NOT_CONNECTED,
+                        detail = "主动识屏时无障碍系统开关已关闭"
+                    )
+                )
+                return@launch
+            }
             // v1.3.22 问题二方案 D：读取可选解析调试开关（默认关）
             val parseTraceEnabled = runCatching {
                 automationSettings.parseTraceEnabled.first()
@@ -193,6 +227,12 @@ class LightweightCapture @Inject constructor(
                 captureType: CaptureType,
                 goodsWarning: Boolean = false
             ) {
+                // v1.5.2：金额 <= 0（OCR 把「-8.00」/「0.00」当金额）绝不自动记账。
+                // 调用方只在金额 > 0 时才走到这里，这里是最后一道防御。
+                if (amountFen <= 0L) {
+                    steps += DiagnosticStep("金额校验", false, "金额 $amountFen 分不属于有效扣款")
+                    return
+                }
                 // v1.3.29 真机日志：10:28 三次摇一摇都在「全部账单」列表页，
                 // 一屏同时有 -10.00 / -16.00 / -416.00，却各记了一笔（billId 88/89/90）。
                 // 列表页取哪一笔都是猜，直接拦掉，提示用户点开单笔账单详情。
@@ -324,7 +364,8 @@ class LightweightCapture @Inject constructor(
                         // v1.5.1：用用户上次标注兜底（金额/用途/方向）
                         val fields = applySavedAnnotation(rawText, pagePackage, extracted)
                         val amountFen = fields.amountFen
-                        if (amountFen != null) {
+                        // v1.5.2：异常金额（空 / 负数 / 0）不能直接成功，先落到截图重识别
+                        if (amountFen != null && amountFen > 0L) {
                             succeed(
                                 amountFen, fields.merchant, fields.goods, fields.confidence, rawText,
                                 CaptureType.ACCESSIBILITY_TEXT, fields.goodsWarning
@@ -333,7 +374,11 @@ class LightweightCapture @Inject constructor(
                         }
                         steps += DiagnosticStep(
                             "读屏提取", false,
-                            "节点文本里没有金额候选，前 40 字：${rawText.take(40)}"
+                            if (amountFen == null) {
+                                "节点文本里没有金额候选，前 40 字：${rawText.take(40)}"
+                            } else {
+                                "节点文本里金额异常（$amountFen 分），先截屏重识别"
+                            }
                         )
                     } else {
                         steps += DiagnosticStep("读屏节点", false, "当前页面没有可读文本（自绘页面/WebView 常见）")
@@ -415,7 +460,9 @@ class LightweightCapture @Inject constructor(
                         ocrExtracted
                     }
                     val amountFen = ocrFields.amountFen
-                    if (amountFen != null) {
+                    // v1.5.2：截屏重识后只有正数金额才算成功；负数 / 0 与上一步「抽不到」一样
+                    // 进人工标注确认，绝不让异常金额直接写进账本。
+                    if (amountFen != null && amountFen > 0L) {
                         // 统一用抽取置信度做分流依据（OCR 引擎置信度只反映字符清晰度，不代表字段抽对）
                         succeed(
                             amountFen, ocrFields.merchant, ocrFields.goods, ocrFields.confidence, rawText,
@@ -423,11 +470,14 @@ class LightweightCapture @Inject constructor(
                         )
                         return@launch
                     }
-                    // v1.5.1：有文字但抽不到金额 → 标记 needAnnotation，交给上层拉逐行标注界面
+                    // 有文字但抽不到 / 抽到异常金额 → 标记 needAnnotation，交给上层拉逐行标注界面确认
                     fail(
                         CaptureFailReason.EXTRACT_EMPTY,
-                        "截图 OCR 完成但没找到金额（当前页可能不是支付结果页）" +
-                            "｜原文=${ScreenTextCollector.preview(rawText)}",
+                        (if (amountFen == null) {
+                            "截图 OCR 完成但没找到金额（当前页可能不是支付结果页）"
+                        } else {
+                            "截图重识别后金额仍异常（$amountFen 分），请确认这一页"
+                        }) + "｜原文=${ScreenTextCollector.preview(rawText)}",
                         rawText,
                         needAnnotation = true
                     )

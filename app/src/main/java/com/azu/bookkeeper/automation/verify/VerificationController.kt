@@ -162,8 +162,22 @@ class VerificationController @Inject constructor(
         runCatching { overlay.showSuccess(amountFen, remark, onMisrecord, onEdit) }
     }
 
-    /** 跳编辑界面：带 billId 直接编辑已入账的这笔，识别文字备选由 BillEdit 按页面指纹查出。 */
+    /**
+     * v1.5.2：点「改一下」才走逐行标注——先教它这一页每行是什么，再进编辑表单改这笔。
+     * 没有识别原文（手动记账等）时没有可标注内容，直接进编辑表单。
+     *
+     * 用户明确要求：「记错了」就是记错了，不要再弹筛选；筛选流程只挂在「编辑」上。
+     */
     private fun openEditor(candidate: CaptureCandidate, billId: Long) {
+        if (candidate.rawText.isNotBlank()) {
+            openAnnotation(candidate, billId)
+            return
+        }
+        openBillEdit(billId)
+    }
+
+    /** 直接打开已入账账单的编辑表单（无原文可标注时的兜底，也是标注保存后的下一跳）。 */
+    private fun openBillEdit(billId: Long) {
         runCatching {
             context.startActivity(
                 com.azu.bookkeeper.ui.navigation.AppEntryRouter.intentToBillEdit(context, billId)
@@ -171,12 +185,17 @@ class VerificationController @Inject constructor(
         }.onFailure { Timber.w(it, "跳转编辑界面失败 billId=%d", billId) }
     }
 
-    /** 拉起逐行标注界面：把识别到的原文给用户标注，作为下次识别依据 + 配置文件样本。 */
-    private fun openAnnotation(candidate: CaptureCandidate) {
+    /**
+     * 拉起逐行标注界面：把识别到的原文给用户标注，作为下次识别依据 + 配置文件样本。
+     * [billId] > 0 时标注保存完继续跳编辑表单（v1.5.2「点编辑复用标注流程」）。
+     */
+    private fun openAnnotation(candidate: CaptureCandidate, billId: Long = 0L) {
         if (candidate.rawText.isBlank()) return
         runCatching {
             context.startActivity(
-                TextAnnotationActivity.intent(context, candidate.rawText, candidate.packageName)
+                TextAnnotationActivity.intentForEdit(
+                    context, candidate.rawText, candidate.packageName, billId
+                )
             )
         }.onFailure { Timber.w(it, "拉起文字标注界面失败 eventId=%d", candidate.eventId) }
     }
@@ -217,8 +236,6 @@ class VerificationController @Inject constructor(
                         note = "已在本地学习，不会上传",
                         autoDismissMs = 4_000L
                     )
-                    // v1.5.1：未入账的确认卡「记错了」同样进入逐行标注
-                    openAnnotation(candidate)
                 }
                 is Result.Error -> overlay.showInfo(
                     title = "这次不记了",
@@ -243,14 +260,13 @@ class VerificationController @Inject constructor(
             )
             when (result) {
                 is Result.Success -> {
+                    // v1.5.2：点「记错了」就是记错了，不再弹逐行标注筛选。
                     overlay.showInfo(
                         title = "已删掉这笔，也记下了",
                         detail = "这个页面再识别时会更谨慎，不用去账本里翻了",
                         note = "反馈会逐步收敛识别规则",
                         autoDismissMs = 4_000L
                     )
-                    // v1.5.1：让用户顺手教它这一页每行是什么，标注结果写入配置文件
-                    openAnnotation(candidate)
                 }
                 is Result.Error -> overlay.showInfo(
                     title = "删除没成功",

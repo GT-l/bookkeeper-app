@@ -67,8 +67,17 @@ class QuickScreenCaptureRunner @Inject constructor(
             }
             val service = PaymentAccessibilityService.current()
             if (service == null) {
-                // 没有无障碍就无法判断通知栏状态、也读不到目标页面节点，直接提示并取消
-                toast("无障碍服务未连接，无法确认通知栏已收起；请先在设置 → 无障碍里打开少花点儿")
+                // v1.5.2：主动识屏时先说清楚是「功能关闭」，不是「这个页面识别不了」。
+                // 通知栏这条路径必须有无障碍才能判断面板状态，没有就直接中止并提醒。
+                com.azu.bookkeeper.automation.permission.A11yAlertBus.publish(
+                    com.azu.bookkeeper.automation.permission.AccessibilityAnomaly(
+                        title = "识屏功能已关闭",
+                        detail = "系统里的「少花点儿」无障碍服务没有连接，主动识屏无法读取页面。",
+                        advice = "点「去开启」回到系统无障碍页面打开少花点儿，再点通知栏的识屏按钮。",
+                        signature = "notification_capture_closed:${System.currentTimeMillis() / 60_000L}"
+                    )
+                )
+                toast("识屏功能已关闭，请到系统无障碍里打开少花点儿")
                 return@launch
             }
             toast("正在识别屏幕上这一笔…")
@@ -260,12 +269,28 @@ class QuickScreenCaptureRunner @Inject constructor(
                     overlay.showSuccess(
                         amount,
                         outcome.remark,
-                        onMisrecord = { deleteRecordedMisrecord(outcome, billId) }
+                        onMisrecord = { deleteRecordedMisrecord(outcome, billId) },
+                        // v1.5.2：成功卡新增「改一下」——先标注识别文字，再进编辑表单
+                        onEdit = { openAnnotationThenEdit(outcome.rawText, outcome.packageName, billId) }
                     )
                 }
             } else {
                 openForm(amount, outcome.remark)
             }
+        }
+    }
+
+    /** 成功卡「改一下」：复用逐行标注流程，标注保存后继续编辑这笔（无原文直跳编辑）。 */
+    private fun openAnnotationThenEdit(rawText: String, packageName: String, billId: Long) {
+        val intent = if (rawText.isNotBlank()) {
+            TextAnnotationActivity.intentForEdit(context, rawText, packageName, billId)
+        } else {
+            com.azu.bookkeeper.ui.navigation.AppEntryRouter.intentToBillEdit(context, billId)
+        }
+        // 显式 <Unit>：Kotlin 对 Unit-returning lambda 的 runCatching<T> 推断有问题
+        runCatching<Unit> {
+            context.startActivity(intent)
+            Unit
         }
     }
 

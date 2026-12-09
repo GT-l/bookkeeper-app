@@ -105,7 +105,7 @@
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
-        <!-- v1.5.1：识屏文字逐行标注（记错了 / 有文字但抽不到金额时打开） -->
+        <!-- v1.5.2：识屏文字逐行标注（点「改一下」/ 有文字但抽不到金额时打开） -->
         <activity
             android:name=".ui.quick.TextAnnotationActivity"
             android:exported="false"
@@ -199,8 +199,15 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
+
+        <!-- v1.5.2：夜间被系统清后台后的低频自检（ELAPSED_REALTIME，不唤醒设备） -->
+        <receiver
+            android:name=".automation.service.CaptureKeepAliveReceiver"
+            android:exported="false" />
 
         <!-- T6：银行扣款短信捕获广播（实现类在 T6 落地，此处先声明） -->
         <receiver

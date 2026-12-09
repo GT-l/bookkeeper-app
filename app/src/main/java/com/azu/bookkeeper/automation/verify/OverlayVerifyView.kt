@@ -40,7 +40,7 @@ import javax.inject.Singleton
  * 三种形态：
  * 1. [showSuccess]  高置信度已自动入账 → 「记下啦 · ¥xx」+ 暖心短句，3 秒自动消失；
  * 2. [showInfo]     确定重复已跳过等纯提示 → 3 秒自动消失，无按钮；
- * 3. [showConfirm]  低置信度 / 疑似重复 → 「要记下这一笔吗？」+ 记一笔 / 忽略，12 秒自动忽略。
+ * 3. [showConfirm]  低置信度 / 疑似重复 → 「要记下这一笔吗？」+ 记一笔 / 这次不记，7 秒自动收起。
  *
  * v1.3.4 视觉：仿咔皮记账的治愈奶油风——奶油白底、大圆角、同款小猪存钱罐 IP 形象、
  * 草莓粉金额、胶囊按钮。关键约束不变：
@@ -114,6 +114,8 @@ class OverlayVerifyView @Inject constructor(
         misrecordLabel = if (onMisrecord != null) "记错了" else null,
         onMisrecord = { onMisrecord?.invoke() },
         onDiscard = {},
+        // v1.5.2：成功卡的这个按钮只是「收到」，不是「忽略这次记账」——文案必须说人话
+        discardLabel = "知道了",
         autoDismissMs = if (onMisrecord != null || onEdit != null) CORRECTION_VISIBLE_MS else SUCCESS_VISIBLE_MS
     )
 
@@ -147,6 +149,8 @@ class OverlayVerifyView @Inject constructor(
         onMisrecord: () -> Unit = {},
         onDiscard: () -> Unit = {},
         note: String = "",
+        /** v1.5.2：弃用歧义的「忽略」，默认明确为「这次不记」。 */
+        discardLabel: String = "这次不记",
         autoDismissMs: Long = CONFIRM_VISIBLE_MS
     ): Boolean {
         if (!canShow()) return false
@@ -293,7 +297,7 @@ class OverlayVerifyView @Inject constructor(
                     misrecordLabel?.takeIf { it.isNotBlank() }?.let {
                         actions.addView(pill(it, false, onMisrecord))
                     }
-                    actions.addView(pill("忽略", false, onDiscard))
+                    actions.addView(pill(discardLabel, false, onDiscard))
                     card.addView(actions)
                 }
                 container.addView(card)
@@ -369,10 +373,10 @@ class OverlayVerifyView @Inject constructor(
     }
 
     private companion object {
-        const val SUCCESS_VISIBLE_MS = 3_200L
-        /** 带「记错了」按钮的卡片多留几秒，用户才来得及点（v1.4.2）。 */
-        const val CORRECTION_VISIBLE_MS = 8_000L
-        const val INFO_VISIBLE_MS = 3_200L
-        const val CONFIRM_VISIBLE_MS = 12_000L
+        /** v1.5.2：用户反馈卡片留存过长，整体收短；带按钮的卡片留 5 秒够点。 */
+        const val SUCCESS_VISIBLE_MS = 2_600L
+        const val CORRECTION_VISIBLE_MS = 5_000L
+        const val INFO_VISIBLE_MS = 2_600L
+        const val CONFIRM_VISIBLE_MS = 7_000L
     }
 }

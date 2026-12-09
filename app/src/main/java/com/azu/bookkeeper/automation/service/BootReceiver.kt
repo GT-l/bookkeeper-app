@@ -41,9 +41,13 @@ class BootReceiver : BroadcastReceiver() {
 
     private fun handle(context: Context, intent: Intent) {
         val action = intent.action ?: return
+        // v1.5.2：补 USER_UNLOCKED / 部分 ROM 的 QUICKBOOT_POWERON，
+        // 覆盖「开机时还在锁屏、BOOT_COMPLETED 被省电策略压掉」导致服务没起来的情况。
         if (action != Intent.ACTION_BOOT_COMPLETED &&
             action != Intent.ACTION_LOCKED_BOOT_COMPLETED &&
-            action != Intent.ACTION_MY_PACKAGE_REPLACED
+            action != Intent.ACTION_MY_PACKAGE_REPLACED &&
+            action != Intent.ACTION_USER_UNLOCKED &&
+            action != "android.intent.action.QUICKBOOT_POWERON"
         ) return
 
         // v1.3.34：覆盖安装完成 → 标记「更新后复查无障碍」。部分 ROM 会在升级后
@@ -69,7 +73,10 @@ class BootReceiver : BroadcastReceiver() {
                 if (!automationSettings.canStartService(System.currentTimeMillis())) return@launch
                 if (automationSettings.serviceRunning.first()) return@launch
                 val appContext = context.applicationContext
-                if (!AutoCaptureForegroundService.start(appContext)) {
+                if (AutoCaptureForegroundService.start(appContext)) {
+                    // v1.5.2：开机/解锁恢复后也挂上低频自检，覆盖夜间被杀的空窗
+                    AutoCaptureForegroundService.scheduleKeepAlive(appContext)
+                } else {
                     AutoCaptureForegroundService.handleStartFailure(appContext, automationSettings)
                 }
                 // v1.3.40：开机后前台服务刚起，守护检查还在等 15s 周期；

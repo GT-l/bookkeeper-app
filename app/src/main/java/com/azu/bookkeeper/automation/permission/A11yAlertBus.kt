@@ -32,4 +32,22 @@ object A11yAlertBus {
     fun publish(anomaly: AccessibilityAnomaly) {
         _events.tryEmit(anomaly)
     }
+
+    /**
+     * v1.5.2：用户已经处理完（点「去开启」/「知道了」）后清掉 replay。
+     *
+     * 旧实现 replay=1 会把「系统开关关着」的旧事件一直留着，用户从系统设置回来
+     * （开关已经是开的，甚至 Activity 重建重新订阅）又被弹一次——这就是用户说的
+     * 「打开发现功能是开启的，却还提醒关闭」。用一条哨兵事件覆盖 replay 即可，
+     * 展示方识别 [CLEAR_SIGNATURE] 后跳过。
+     */
+    fun clear() {
+        _events.tryEmit(
+            AccessibilityAnomaly(
+                title = "", detail = "", advice = "", signature = CLEAR_SIGNATURE
+            )
+        )
+    }
+
+    const val CLEAR_SIGNATURE = "__a11y_alert_cleared__"
 }

@@ -168,6 +168,22 @@ class MainActivity : FragmentActivity() {
                     var a11yAnomaly by remember { mutableStateOf<AccessibilityAnomaly?>(null) }
                     LaunchedEffect(Unit) {
                         A11yAlertBus.events.collect { anomaly ->
+                            // v1.5.2：清空哨兵 —— 用户已经处理过，不能因为 replay 再弹一次
+                            if (anomaly.signature == A11yAlertBus.CLEAR_SIGNATURE) {
+                                a11yAnomaly = null
+                                return@collect
+                            }
+                            // 展示前复核系统实时开关。守护检测到关闭 → 用户去设置页打开 →
+                            // 回来时事件还在（replay / 未消费完），此时开关已是开，必须丢弃误报。
+                            if (permissionGuide.isAccessibilityEnabled()) {
+                                a11yAnomaly = null
+                                runCatching {
+                                    com.azu.bookkeeper.automation.service.CaptureHealthNotifier.clear(
+                                        this@MainActivity
+                                    )
+                                }
+                                return@collect
+                            }
                             a11yAnomaly = anomaly
                             // 真正展示后才去重 / 计数，避免检测的竞争消费问题
                             runCatching { AccessibilityHealth.markReported(this@MainActivity, anomaly) }
@@ -175,7 +191,10 @@ class MainActivity : FragmentActivity() {
                     }
                     a11yAnomaly?.let { anomaly ->
                         AlertDialog(
-                            onDismissRequest = { a11yAnomaly = null },
+                            onDismissRequest = {
+                                a11yAnomaly = null
+                                A11yAlertBus.clear()
+                            },
                             title = { Text(anomaly.title) },
                             text = {
                                 Text(
@@ -186,13 +205,17 @@ class MainActivity : FragmentActivity() {
                             confirmButton = {
                                 TextButton(onClick = {
                                     a11yAnomaly = null
+                                    A11yAlertBus.clear()
                                     runCatching {
                                         startActivity(permissionGuide.accessibilitySettingsIntent())
                                     }
                                 }) { Text("去开启") }
                             },
                             dismissButton = {
-                                TextButton(onClick = { a11yAnomaly = null }) { Text("知道了") }
+                                TextButton(onClick = {
+                                    a11yAnomaly = null
+                                    A11yAlertBus.clear()
+                                }) { Text("知道了") }
                             }
                         )
                     }

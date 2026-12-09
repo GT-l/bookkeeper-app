@@ -79,6 +79,19 @@ class A11yWatchdogService : android.app.Service() {
                 val fails = prefs.getInt(KEY_RESTORE_FAILS, 0)
                 if (restored) {
                     prefs.edit().putInt(KEY_RESTORE_FAILS, 0).apply()
+                    // v1.5.2：自动恢复成功要撤掉误报通知 + 清掉待弹事件，
+                    // 并让用户知道「被系统关掉过、已经自动恢复」，不再一头雾水。
+                    CaptureHealthNotifier.clear(app)
+                    A11yAlertBus.clear()
+                    if (prefs.getLong(KEY_LAST_PROMPT, 0L) > 0L) {
+                        prefs.edit().putLong(KEY_LAST_PROMPT, 0L).apply()
+                        runCatching {
+                            android.widget.Toast.makeText(
+                                app, "无障碍被系统关掉过，已自动恢复，识屏可以继续用",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
                     CaptureLog.forceInfo(app, "A11Y", "守护检查：无障碍授权恢复成功")
                 } else {
                     val next = fails + 1
@@ -137,6 +150,13 @@ class A11yWatchdogService : android.app.Service() {
             title: String,
             detail: String
         ) {
+            // v1.5.2：发布前复核一次实时开关。检测 → 标记 → 弹窗之间用户可能刚从系统设置
+            // 回来把开关打开，此时必须撤销本次误报，不能让用户看到「已是开启还提醒关闭」。
+            if (guide.isAccessibilityEnabled()) {
+                CaptureHealthNotifier.clear(app)
+                CaptureLog.forceInfo(app, "A11Y", "守护展示前复核：系统开关已开启，丢弃本次关闭提示")
+                return
+            }
             val anomaly = AccessibilityAnomaly(
                 title = title,
                 detail = detail,

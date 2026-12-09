@@ -222,6 +222,24 @@ class ShakeQuickAddService : Service() {
             showTapFallbackNotification(QuickCaptureRequest(entry = QuickEntry.SYSTEM_GESTURE))
             return
         }
+        // v1.5.2：先查无障碍系统开关。以前这里会先去引导录屏授权，用户以为
+        // 「识屏坏了要授权截屏」，真实原因是无障碍被关掉了——优先说清楚功能已关闭。
+        val a11yOn = runCatching {
+            entryPoint.permissionGuide().isAccessibilityEnabled()
+        }.getOrDefault(true)
+        if (!a11yOn) {
+            com.azu.bookkeeper.automation.permission.A11yAlertBus.publish(
+                com.azu.bookkeeper.automation.permission.AccessibilityAnomaly(
+                    title = "识屏功能已关闭",
+                    detail = "系统里的「少花点儿」无障碍服务处于关闭状态，摇一摇识屏读不到页面内容。",
+                    advice = "点「去开启」回到系统无障碍页面打开少花点儿，再摇一次即可。",
+                    signature = "shake_capture_closed:${System.currentTimeMillis() / 60_000L}"
+                )
+            )
+            Toast.makeText(applicationContext, "识屏功能已关闭，请先到设置 → 无障碍打开少花点儿", Toast.LENGTH_SHORT).show()
+            releaseHandlingLater(1_500L)
+            return
+        }
         if (capture.needsAuthorization()) {
             requestCaptureAuthorization(capture)
             return
@@ -379,7 +397,9 @@ class ShakeQuickAddService : Service() {
                     entryPoint.overlayVerify().showSuccess(
                         amount,
                         outcome.remark,
-                        onMisrecord = { reportRecordedMisrecord(outcome, billId) }
+                        onMisrecord = { reportRecordedMisrecord(outcome, billId) },
+                        // v1.5.2：成功卡新增「改一下」，复用逐行标注 → 编辑表单
+                        onEdit = { openAnnotationThenEdit(outcome.rawText, outcome.packageName, billId) }
                     )
                 }
                 com.azu.bookkeeper.core.CaptureLog.i(
@@ -451,6 +471,19 @@ class ShakeQuickAddService : Service() {
                 )
             }
         }
+    }
+
+    /** 成功卡「改一下」：复用逐行标注流程，标注保存后继续编辑这笔（无原文直跳编辑）。 */
+    private fun openAnnotationThenEdit(rawText: String, packageName: String, billId: Long) {
+        val intent = if (rawText.isNotBlank()) {
+            TextAnnotationActivity.intentForEdit(applicationContext, rawText, packageName, billId)
+        } else {
+            com.azu.bookkeeper.ui.navigation.AppEntryRouter.intentToBillEdit(
+                applicationContext, billId
+            )
+        }
+        runCatching { startActivity(intent) }
+            .onFailure { Timber.w(it, "跳转编辑界面失败 billId=%d", billId) }
     }
 
     /** v1.4.3：自动记账成功卡点「记错了」——删除这笔账单并写负反馈。 */
@@ -828,6 +861,7 @@ class ShakeQuickAddService : Service() {
 @InstallIn(SingletonComponent::class)
 interface ShakeActionEntryPoint {
     fun automationSettings(): AutomationSettingsDataStore
+    fun permissionGuide(): com.azu.bookkeeper.automation.permission.PermissionGuide
     fun lightweightCapture(): LightweightCapture
     fun captureProgress(): CaptureProgressNotifier
     fun autoRecord(): com.azu.bookkeeper.domain.usecase.bill.AutoRecordUseCase

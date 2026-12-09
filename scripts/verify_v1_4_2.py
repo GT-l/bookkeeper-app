@@ -49,10 +49,10 @@ db = read("app/src/main/java/com/azu/bookkeeper/data/local/db/BookkeeperDatabase
 db_module = read("app/src/main/java/com/azu/bookkeeper/core/di/DatabaseModule.kt")
 migrations_kt = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migrations.kt")
 
-check("T-VER-01 versionCode 57", "versionCode = 57" in gradle)
-check("T-VER-02 versionName 1.5.1", 'versionName = "1.5.1"' in gradle)
-check("T-VER-03 Release tag v1.5.1", "tag_name: v1.5.1" in workflow)
-check("T-VER-04 Release name 1.5.1", "少花点儿 v1.5.1" in workflow)
+check("T-VER-01 versionCode 58", "versionCode = 58" in gradle)
+check("T-VER-02 versionName 1.5.2", 'versionName = "1.5.2"' in gradle)
+check("T-VER-03 Release tag v1.5.2", "tag_name: v1.5.2" in workflow)
+check("T-VER-04 Release name 1.5.2", "少花点儿 v1.5.2" in workflow)
 check("T-VER-05 DATABASE_VERSION 7", "DATABASE_VERSION = 7" in constants)
 check("T-VER-06 Migration 2→3 存在", os.path.isfile(
     "app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_2_3.kt"))

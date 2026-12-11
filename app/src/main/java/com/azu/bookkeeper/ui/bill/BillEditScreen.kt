@@ -343,13 +343,19 @@ fun BillEditScreen(
                     .padding(top = 20.dp)
             )
 
-            // v1.5.2：同一份识图结果也给备注一处，点一下只填备注、不改金额
+            // v1.5.3：备注处的识图结果支持多选——点几条拼几条，再点一次取消。
             if (state.annotationLines.isNotEmpty()) {
                 AnnotationLineGrid(
                     lines = state.annotationLines,
-                    savedLines = listOf(state.savedRemarkLine),
-                    title = "识别到的文字，点一下填到备注：",
-                    onPick = viewModel::applyAnnotationRemark
+                    savedLines = state.selectedRemarkLines,
+                    title = "识别到的文字，可多选拼成备注（再点取消）：",
+                    onPick = viewModel::toggleRemarkAnnotationLine
+                )
+                Text(
+                    text = "当前备注由 ${state.selectedRemarkLines.size} 条识别文字组成；直接改上面的输入框会清空多选。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp)
                 )
             }
 

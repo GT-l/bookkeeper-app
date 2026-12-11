@@ -101,6 +101,19 @@ interface BillDao {
     @Query("SELECT * FROM bills WHERE bill_id = :billId")
     suspend fun findById(billId: Long): BillEntity?
 
+    /**
+     * v1.5.3：按用户用途标签回查最近一次用过的分类。
+     * tag_ids_json 形如 [1,2]，用三组精确前缀 / 中缀 / 后缀模式匹配，避免 1 命中 11。
+     */
+    @Query(
+        "SELECT category_id FROM bills WHERE book_id = :bookId AND category_id > 0 " +
+            "AND (tag_ids_json LIKE '%[' || :tagId || ',%' " +
+            "OR tag_ids_json LIKE '%,' || :tagId || ',%' " +
+            "OR tag_ids_json LIKE '%,' || :tagId || ']') " +
+            "ORDER BY bill_time DESC LIMIT 1"
+    )
+    suspend fun findRecentCategoryIdByTag(bookId: Long, tagId: Long): Long?
+
     /** 常驻通知简略信息：某账本区间内支出合计（分）。 */
     @Query(
         "SELECT COALESCE(SUM(amount_fen), 0) FROM bills " +

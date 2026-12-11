@@ -17,6 +17,8 @@ data class CaptureCandidate(
     val merchant: String = "",
     val billTime: Long? = null,
     val categoryId: Long? = null,
+    /** v1.5.3：用途标签匹配结果，写单时原样带到 Bill.tagIds。 */
+    val tagIds: List<Long> = emptyList(),
     val accountId: Long? = null,
     val imagePath: String = "",
     val ocrConfidence: Float = 0f,

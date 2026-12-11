@@ -2,6 +2,7 @@ package com.azu.bookkeeper.automation.capture
 
 import com.azu.bookkeeper.automation.classify.AccountFallbackPolicy
 import com.azu.bookkeeper.automation.classify.ClassificationRuleEngine
+import com.azu.bookkeeper.automation.classify.PurposeTagResolver
 import com.azu.bookkeeper.automation.dedup.CaptureEventPruner
 import com.azu.bookkeeper.automation.dedup.DuplicateDetector
 import com.azu.bookkeeper.automation.dedup.DuplicateRules
@@ -10,6 +11,7 @@ import com.azu.bookkeeper.automation.dedup.SamePageGuard
 import com.azu.bookkeeper.automation.dedup.SuspectedDuplicatePolicy
 import com.azu.bookkeeper.automation.feedback.FeedbackAdaptionPolicy
 import com.azu.bookkeeper.automation.feedback.PageFingerprint
+import com.azu.bookkeeper.automation.learning.PageTextAnnotationUseCase
 import com.azu.bookkeeper.automation.ocr.ConfidenceCalculator
 import com.azu.bookkeeper.automation.ocr.ExtractedFields
 import com.azu.bookkeeper.automation.ocr.FieldExtractor
@@ -38,12 +40,14 @@ import com.azu.bookkeeper.domain.model.CaptureCandidate
 import com.azu.bookkeeper.domain.model.CaptureEventStatus
 import com.azu.bookkeeper.domain.model.CaptureType
 import com.azu.bookkeeper.domain.model.CategoryKind
+import com.azu.bookkeeper.domain.model.Tag
 import com.azu.bookkeeper.domain.model.VerifyStatus
 import com.azu.bookkeeper.domain.repository.AccountRepository
 import com.azu.bookkeeper.domain.repository.BillRepository
 import com.azu.bookkeeper.domain.repository.BookRepository
 import com.azu.bookkeeper.domain.repository.CategoryRepository
 import com.azu.bookkeeper.domain.repository.SettingsRepository
+import com.azu.bookkeeper.domain.repository.TagRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -76,6 +80,8 @@ class CaptureCoordinator @Inject constructor(
     private val categoryRepository: CategoryRepository,
     private val accountRepository: AccountRepository,
     private val settings: SettingsRepository,
+    private val tagRepository: TagRepository,
+    private val annotations: PageTextAnnotationUseCase,
     private val automationSettings: AutomationSettingsDataStore,
     private val encryptedFiles: EncryptedFileDataSource,
     private val json: Json,
@@ -254,6 +260,16 @@ class CaptureCoordinator @Inject constructor(
         )
         val ruleHit = if (smsAccountId > 0L) baseRuleHit.copy(accountId = smsAccountId) else baseRuleHit
 
+        // v1.5.3：订单用途识别。先认用户在标注页选过的标签，再认用户自己建的标签名；
+        // 关键词规则命中时分类仍以规则为准，标签只补「未知用途」的缺口并随账单落库。
+        val purposeTagName = if (event.packageName.isBlank() || event.rawText.isBlank()) "" else runCatching {
+            annotations.findForPage(event.packageName, event.rawText)?.purposeTagName.orEmpty()
+        }.getOrDefault("")
+        val purposeTags = runCatching { tagRepository.observeByBook(bookId).first() }
+            .getOrDefault(emptyList())
+        val purposeText = listOf(fields.merchant, displayRemark, event.rawText).joinToString("\n")
+        val purposeTag = PurposeTagResolver.match(purposeTags, purposeText, purposeTagName)
+
         // 5) 六因子置信度：文本源（读屏/通知/短信）OCR 因子取 1.0
         // v1.3.0：页面识别明确为「支付成功页」时给加成——读屏链路已用 className /
         // 完成态文案确认了页面类型，比只看 OCR 六因子更可靠。加成不绕过 QA F-02 的
@@ -330,10 +346,17 @@ class CaptureCoordinator @Inject constructor(
             merchant = displayRemark,
             billTime = fields.billTime,
             categoryId = ruleHit.categoryId.takeIf { it > 0L }
+                ?: purposeTag?.let {
+                    categoryIdForPurposeTag(
+                        bookId, it,
+                        if (billType == BillType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE
+                    )
+                }.takeIf { it != null && it > 0L }
                 ?: fallbackCategoryId(
                     bookId,
                     if (billType == BillType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE
                 ).takeIf { it > 0L },
+            tagIds = purposeTag?.let { listOf(it.tagId) } ?: emptyList(),
             accountId = resolvedAccountId,
             imagePath = event.imagePath,
             ocrConfidence = ocrResult?.confidence ?: 1f,
@@ -507,6 +530,28 @@ class CaptureCoordinator @Inject constructor(
     }
 
     /**
+     * v1.5.3：用途标签 → 分类。先用标签名对齐用户自建分类，再用同标签历史账单的分类。
+     * 任一环节失败都返回 0，让上层继续走默认 / 其他分类兜底。
+     */
+    private suspend fun categoryIdForPurposeTag(
+        bookId: Long,
+        tag: Tag,
+        kind: CategoryKind
+    ): Long {
+        val categories = runCatching { categoryRepository.observeByBook(bookId, kind).first() }
+            .getOrDefault(emptyList())
+        if (categories.isEmpty()) return 0L
+        val byName = PurposeTagResolver.categoryIdByName(
+            tag.name, categories.map { it.categoryId to it.name }
+        )
+        if (byName != null && categories.any { it.categoryId == byName }) return byName
+        val fromHistory = runCatching {
+            billRepository.findRecentCategoryIdByTag(bookId, tag.tagId).getOrNull()
+        }.getOrNull() ?: 0L
+        return fromHistory.takeIf { it > 0L && categories.any { category -> category.categoryId == it } } ?: 0L
+    }
+
+    /**
      * 统计近 24 小时内同账本 + 同商户（写库时统一归一化）+ 同金额的账单条数。
      *
      * 商户为空或金额非正时无从判断重复程度，返回 0（保持原有「确定重复 → 丢弃」语义）。
@@ -541,6 +586,7 @@ class CaptureCoordinator @Inject constructor(
             billType = candidate.billType,
             amountFen = candidate.amountFen ?: 0L,
             categoryId = candidate.categoryId ?: 0L,
+            tagIds = candidate.tagIds,
             accountFrom = candidate.accountId ?: 0L,
             billTime = candidate.billTime ?: now,
             remark = candidate.merchant,

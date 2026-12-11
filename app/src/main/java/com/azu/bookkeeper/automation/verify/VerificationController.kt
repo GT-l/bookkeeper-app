@@ -479,6 +479,7 @@ class VerificationController @Inject constructor(
             billType = candidate.billType,
             amountFen = amountFen,
             categoryId = categoryId,
+            tagIds = candidate.tagIds,
             accountFrom = decision.accountId ?: candidate.accountId ?: 0L,
             billTime = candidate.billTime ?: now,
             remark = decision.merchant.ifBlank { candidate.merchant },

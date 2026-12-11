@@ -24,6 +24,9 @@ data class TextAnnotationSample(
     val purposeLine: String,
     val remarkLine: String,
     val direction: String,
+    /** v1.5.3：用户选的用途标签（App 内标签名 / ID），供算法侧对齐标签体系。 */
+    val purposeTagName: String = "",
+    val purposeTagId: Long = 0L,
     val annotationCount: Int,
     val updatedAt: Long,
     val appVersion: String
@@ -32,7 +35,7 @@ data class TextAnnotationSample(
 /** 整个配置文件的顶层结构，带元信息便于算法侧甄别来源与版本。 */
 @Serializable
 data class TextAnnotationConfig(
-    val schemaVersion: Int = 1,
+    val schemaVersion: Int = 2,
     val exportedAt: Long,
     val appVersion: String,
     val pages: List<TextAnnotationSample>
@@ -70,6 +73,8 @@ class PageTextAnnotationUseCase @Inject constructor(
         purposeLine: String,
         remarkLine: String,
         direction: String,
+        purposeTagId: Long = 0L,
+        purposeTagName: String = "",
         nowMs: Long = System.currentTimeMillis()
     ): Boolean = withContext(ioDispatcher) {
         val pkg = packageName.trim()
@@ -93,6 +98,8 @@ class PageTextAnnotationUseCase @Inject constructor(
             purposeLine = normalizedPurpose,
             remarkLine = normalizedRemark,
             direction = normalizedDirection,
+            purposeTagId = purposeTagId.coerceAtLeast(0L),
+            purposeTagName = purposeTagName.trim(),
             annotationCount = (existing?.annotationCount ?: 0) + 1,
             firstSeenAt = existing?.firstSeenAt?.takeIf { it > 0L } ?: nowMs,
             updatedAt = nowMs,
@@ -115,6 +122,8 @@ class PageTextAnnotationUseCase @Inject constructor(
                     purposeLine = it.purposeLine,
                     remarkLine = it.remarkLine,
                     direction = it.direction,
+                    purposeTagName = it.purposeTagName,
+                    purposeTagId = it.purposeTagId,
                     annotationCount = it.annotationCount,
                     updatedAt = it.updatedAt,
                     appVersion = it.appVersion

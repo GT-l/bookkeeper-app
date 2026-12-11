@@ -5,7 +5,9 @@ import com.azu.bookkeeper.core.DateTimeUtils
 import com.azu.bookkeeper.core.Result
 import com.azu.bookkeeper.core.composeRemark
 import com.azu.bookkeeper.automation.capture.RefundPageGuard
+import com.azu.bookkeeper.automation.classify.PurposeTagResolver
 import com.azu.bookkeeper.automation.dedup.DuplicateRules
+import com.azu.bookkeeper.automation.learning.PageTextAnnotationUseCase
 import com.azu.bookkeeper.core.getOrNull
 import com.azu.bookkeeper.core.normalizeRemark
 import com.azu.bookkeeper.domain.model.Bill
@@ -13,12 +15,14 @@ import com.azu.bookkeeper.domain.model.BillSource
 import com.azu.bookkeeper.domain.model.BillType
 import com.azu.bookkeeper.domain.model.CaptureType
 import com.azu.bookkeeper.domain.model.CategoryKind
+import com.azu.bookkeeper.domain.model.Tag
 import com.azu.bookkeeper.domain.model.VerifyStatus
 import com.azu.bookkeeper.domain.repository.AccountRepository
 import com.azu.bookkeeper.domain.repository.BillRepository
 import com.azu.bookkeeper.domain.repository.BookRepository
 import com.azu.bookkeeper.domain.repository.CategoryRepository
 import com.azu.bookkeeper.domain.repository.SettingsRepository
+import com.azu.bookkeeper.domain.repository.TagRepository
 import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -45,7 +49,9 @@ class AutoRecordUseCase @Inject constructor(
     private val categoryRepository: CategoryRepository,
     private val accountRepository: AccountRepository,
     private val billRepository: BillRepository,
-    private val addBill: AddBillUseCase
+    private val addBill: AddBillUseCase,
+    private val tagRepository: TagRepository,
+    private val annotations: PageTextAnnotationUseCase
 ) {
 
     suspend operator fun invoke(
@@ -80,7 +86,10 @@ class AutoRecordUseCase @Inject constructor(
                 AppError.Validation(code = "E_VALID_002", userMessage = "请先创建一个账本")
             )
         }
-        val categoryId = resolveCategoryId(bookId, merchant)
+        // v1.5.3：用途匹配优先用标注页选过的标签，其次匹配用户自己建的标签名。
+        // 匹配不到时行为与旧版完全一致（关键词 → 默认分类 → 其他）。
+        val purposeTag = resolvePurposeTag(bookId, sourcePackage, rawText, merchant, goods)
+        val categoryId = resolveCategoryId(bookId, merchant, goods, rawText, purposeTag)
         val accountId = resolveAccountId(bookId)
 
         val bill = Bill(
@@ -88,6 +97,7 @@ class AutoRecordUseCase @Inject constructor(
             billType = billType,
             amountFen = amountFen,
             categoryId = categoryId,
+            tagIds = purposeTag?.let { listOf(it.tagId) } ?: emptyList(),
             accountFrom = accountId,
             billTime = DateTimeUtils.nowMillis(),
             remark = composeRemark(merchant, goods),
@@ -158,7 +168,30 @@ class AutoRecordUseCase @Inject constructor(
             .getOrDefault(0L)
     }
 
-    private suspend fun resolveCategoryId(bookId: Long, merchant: String): Long {
+    private suspend fun resolvePurposeTag(
+        bookId: Long,
+        sourcePackage: String,
+        rawText: String,
+        merchant: String,
+        goods: String
+    ): Tag? {
+        val tags = runCatching { tagRepository.observeByBook(bookId).first() }
+            .getOrDefault(emptyList())
+        if (tags.isEmpty()) return null
+        val preferred = if (sourcePackage.isBlank() || rawText.isBlank()) "" else runCatching {
+            annotations.findForPage(sourcePackage, rawText)?.purposeTagName.orEmpty()
+        }.getOrDefault("")
+        val text = listOf(merchant, goods, rawText).joinToString("\n")
+        return PurposeTagResolver.match(tags, text, preferred)
+    }
+
+    private suspend fun resolveCategoryId(
+        bookId: Long,
+        merchant: String,
+        goods: String,
+        rawText: String,
+        purposeTag: Tag?
+    ): Long {
         var categories = runCatching {
             categoryRepository.observeByBook(bookId, CategoryKind.EXPENSE).first()
         }.getOrDefault(emptyList())
@@ -168,14 +201,30 @@ class AutoRecordUseCase @Inject constructor(
                 categoryRepository.observeByBook(bookId, CategoryKind.EXPENSE).first()
             }.getOrDefault(emptyList())
         }
-        // 1) 商户关键词 → 分类名
-        guessCategoryName(merchant)?.let { guess ->
+        // 1) v1.5.3：用途标签 → 用户同标签账单最近用过的分类（最贴近用户自己的口径）
+        if (purposeTag != null) {
+            val byName = PurposeTagResolver.categoryIdByName(
+                purposeTag.name, categories.map { it.categoryId to it.name }
+            )
+            if (byName != null && categories.any { it.categoryId == byName }) return byName
+            val fromHistory = runCatching {
+                billRepository.findRecentCategoryIdByTag(bookId, purposeTag.tagId).getOrNull()
+            }.getOrNull()
+            if (fromHistory != null && fromHistory > 0L && categories.any { it.categoryId == fromHistory }) {
+                return fromHistory
+            }
+        }
+        // 2) v1.5.3：商户 / 商品 / 页面原文一起做关键词归类。
+        // 旧版只看 merchant，订单页常把「瑞幸咖啡 · 生椰拿铁」写在商品行而商户为空，
+        // 结果直接落「其他」。现在三处文本都参与，仍只按用户已有分类名粗匹配。
+        val categoryText = listOf(merchant, goods, rawText).joinToString("\n")
+        guessCategoryName(categoryText)?.let { guess ->
             categories.firstOrNull { it.name.contains(guess) }?.let { return it.categoryId }
         }
-        // 2) 用户设置的默认支出分类
+        // 3) 用户设置的默认支出分类
         val preferred = runCatching { settings.defaultExpenseCategoryId.first() }.getOrDefault(0L)
         categories.firstOrNull { it.categoryId == preferred }?.let { return it.categoryId }
-        // 3) 「其他」→ 第一个
+        // 4) 「其他」→ 第一个
         return categories.firstOrNull { it.name.contains("其他") }?.categoryId
             ?: categories.firstOrNull()?.categoryId
             ?: 0L
@@ -210,9 +259,13 @@ class AutoRecordUseCase @Inject constructor(
 
         val CATERING = listOf(
             "餐", "饭", "食", "咖啡", "奶茶", "茶", "火锅", "烧烤", "面", "粉", "饺",
-            "肯德基", "麦当劳", "星巴克", "瑞幸", "汉堡", "寿司", "烘焙", "小吃"
+            "肯德基", "麦当劳", "星巴克", "瑞幸", "蜜雪", "喜茶", "奈雪", "汉堡", "寿司",
+            "烘焙", "小吃", "外卖", "饿了么", "美团外卖"
         )
-        val SHOPPING = listOf("超市", "便利", "商场", "百货", "购物", "旗舰店", "专营店", "店")
+        val SHOPPING = listOf(
+            "超市", "便利", "商场", "百货", "购物", "旗舰店", "专营店", "店",
+            "淘宝", "天猫", "京东", "拼多多", "唯品会"
+        )
         val TRANSPORT = listOf("滴滴", "打车", "出租", "地铁", "公交", "高铁", "火车", "加油", "停车", "航空", "机票")
         val FUN = listOf("电影", "游戏", "娱乐", "KTV", "音乐", "视频", "网吧", "剧本", "密室")
         val MEDICAL = listOf("药", "医院", "诊所", "体检", "口腔", "眼科")

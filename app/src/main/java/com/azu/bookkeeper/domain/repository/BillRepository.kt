@@ -84,6 +84,12 @@ interface BillRepository {
 
     suspend fun findByTimeRange(bookId: Long, startMillis: Long, endMillis: Long): Result<List<Bill>>
 
+    /**
+     * v1.5.3：按用途标签回查最近用过的分类，供识屏自动归类。
+     * 无历史时返回 null，调用方继续走关键词 / 默认分类兜底。
+     */
+    suspend fun findRecentCategoryIdByTag(bookId: Long, tagId: Long): Result<Long?>
+
     suspend fun sumByCategory(
         bookId: Long,
         type: BillType,

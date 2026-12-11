@@ -90,7 +90,11 @@ class BillEditViewModel @Inject constructor(
         val savedAmountLine: String = "",
         val savedPurposeLine: String = "",
         val savedRemarkLine: String = "",
-        val savedDirection: String = ""
+        val savedDirection: String = "",
+        /** v1.5.3：备注处识屏文字可多选，选中顺序就是拼接顺序。 */
+        val selectedRemarkLines: List<String> = emptyList(),
+        /** v1.5.3：标注页选中的用户用途标签，用来和 App 内标签对齐。 */
+        val savedPurposeTagName: String = ""
     )
 
     private val _uiState = MutableStateFlow(UiState(billTime = DateTimeUtils.nowMillis()))
@@ -176,12 +180,24 @@ class BillEditViewModel @Inject constructor(
                     annotationUseCase.findForPage(existing?.sourcePackage.orEmpty(), recognizedRaw)
                 }.getOrNull()
                 _uiState.update { state ->
+                    val lines = TextAnnotationPolicy.splitLines(recognizedRaw)
+                    val savedRemark = saved?.remarkLine.orEmpty()
                     state.copy(
-                        annotationLines = TextAnnotationPolicy.splitLines(recognizedRaw),
+                        annotationLines = lines,
                         savedAmountLine = saved?.amountLine.orEmpty(),
                         savedPurposeLine = saved?.purposeLine.orEmpty(),
-                        savedRemarkLine = saved?.remarkLine.orEmpty(),
-                        savedDirection = saved?.direction.orEmpty()
+                        savedRemarkLine = savedRemark,
+                        savedDirection = saved?.direction.orEmpty(),
+                        savedPurposeTagName = saved?.purposeTagName.orEmpty(),
+                        // 上次标注的备注行若就在本次识别结果里，默认选中，用户可继续加选。
+                        selectedRemarkLines = if (savedRemark.isNotBlank() && savedRemark in lines &&
+                            state.remark == savedRemark
+                        ) listOf(savedRemark) else emptyList(),
+                        // 标注时选的用途标签：账单还没打标签时自动带上，和 App 内标签口径对齐。
+                        tagIds = if (state.tagIds.isEmpty() && !saved?.purposeTagName.isNullOrBlank()) {
+                            state.tags.firstOrNull { it.name == saved?.purposeTagName?.trim() }
+                                ?.let { listOf(it.tagId) } ?: emptyList()
+                        } else state.tagIds
                     )
                 }
             }
@@ -205,10 +221,23 @@ class BillEditViewModel @Inject constructor(
     }
 
     /**
-     * v1.5.2：同一份识图结果同时给备注用——点一下只填备注，不动金额。
-     * 用户不用先改金额再回头手打备注。
+     * v1.5.3：备注处的识图结果改为多选。按需点多条，选中顺序就是备注拼接顺序；
+     * 再点一次取消该条，全部取消后备注清空。金额框不受影响。
      */
-    fun applyAnnotationRemark(line: String) = _uiState.update { it.copy(remark = line) }
+    fun toggleRemarkAnnotationLine(line: String) = _uiState.update { state ->
+        val next = if (line in state.selectedRemarkLines) {
+            state.selectedRemarkLines - line
+        } else {
+            state.selectedRemarkLines + line
+        }
+        state.copy(
+            selectedRemarkLines = next,
+            remark = next.joinToString(" · ")
+        )
+    }
+
+    /** 兼容旧调用名；语义已改为「点选 / 取消一条备注候选」。 */
+    fun applyAnnotationRemark(line: String) = toggleRemarkAnnotationLine(line)
 
     fun setBillType(type: BillType) {
         _uiState.update { it.copy(billType = type, categoryId = 0L) }
@@ -247,7 +276,10 @@ class BillEditViewModel @Inject constructor(
 
     fun setBillTime(time: Long) = _uiState.update { it.copy(billTime = time) }
 
-    fun setRemark(text: String) = _uiState.update { it.copy(remark = text) }
+    /** 用户手输备注时解除识图多选态，避免下一次点选覆盖手输内容。 */
+    fun setRemark(text: String) = _uiState.update {
+        it.copy(remark = text, selectedRemarkLines = emptyList())
+    }
 
     fun toggleTag(tagId: Long) = _uiState.update { state ->
         val next = if (tagId in state.tagIds) state.tagIds - tagId else state.tagIds + tagId

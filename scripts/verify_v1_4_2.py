@@ -49,11 +49,18 @@ db = read("app/src/main/java/com/azu/bookkeeper/data/local/db/BookkeeperDatabase
 db_module = read("app/src/main/java/com/azu/bookkeeper/core/di/DatabaseModule.kt")
 migrations_kt = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migrations.kt")
 
-check("T-VER-01 versionCode 58", "versionCode = 58" in gradle)
-check("T-VER-02 versionName 1.5.2", 'versionName = "1.5.2"' in gradle)
-check("T-VER-03 Release tag v1.5.2", "tag_name: v1.5.2" in workflow)
-check("T-VER-04 Release name 1.5.2", "少花点儿 v1.5.2" in workflow)
-check("T-VER-05 DATABASE_VERSION 7", "DATABASE_VERSION = 7" in constants)
+check("T-VER-01 versionCode 59", "versionCode = 59" in gradle)
+check("T-VER-02 versionName 1.5.3", 'versionName = "1.5.3"' in gradle)
+check("T-VER-03 Release tag v1.5.3", "tag_name: v1.5.3" in workflow)
+check("T-VER-04 Release name 1.5.3", "少花点儿 v1.5.3" in workflow)
+check("T-VER-05 DATABASE_VERSION 8", "DATABASE_VERSION = 8" in constants)
+check("T-VER-11 Migration 7→8 存在", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_7_8.kt"))
+m78 = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_7_8.kt")
+check("T-VER-12 Migration 7→8 只加用途标签两列",
+      "ADD COLUMN purpose_tag_id" in m78 and "ADD COLUMN purpose_tag_name" in m78
+      and "DROP TABLE" not in m78)
+check("T-VER-13 Migration 7→8 已注册", "MIGRATION_7_8" in db_module)
 check("T-VER-06 Migration 2→3 存在", os.path.isfile(
     "app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_2_3.kt"))
 check("T-VER-07 Migration 4→5 存在", os.path.isfile(
@@ -600,6 +607,38 @@ for name, path in [
 ]:
     check(f"{name} {os.path.basename(path)} 存在", os.path.isfile(path))
 
+
+# ============================================================
+# v1.5.3：备注多选 / 用途标签匹配 / 关于页与文档同步
+# ============================================================
+annotation_entity = read("app/src/main/java/com/azu/bookkeeper/data/local/db/entity/PageTextAnnotationEntity.kt")
+annotation_activity = read("app/src/main/java/com/azu/bookkeeper/ui/quick/TextAnnotationActivity.kt")
+bill_edit_vm = read("app/src/main/java/com/azu/bookkeeper/ui/bill/BillEditViewModel.kt")
+about = read("app/src/main/java/com/azu/bookkeeper/ui/settings/AboutScreen.kt")
+readme = read("README.md")
+check("T-153-ANNOT-01 标注实体带用途标签列",
+      "purpose_tag_id" in annotation_entity and "purpose_tag_name" in annotation_entity)
+check("T-153-ANNOT-02 标注页列出并新建用途标签",
+      "tagRepository.observeByBook" in annotation_activity
+      and "tagRepository.getOrCreate" in annotation_activity
+      and "添加用途" in annotation_activity)
+check("T-153-REMARK-01 备注识图结果多选",
+      "toggleRemarkAnnotationLine" in bill_edit_vm
+      and "joinToString(\" · \")" in bill_edit_vm)
+check("T-153-PURPOSE-01 用途匹配纯函数存在", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/automation/classify/PurposeTagResolver.kt"))
+check("T-153-PURPOSE-02 自动入账链路消费用途标签",
+      "PurposeTagResolver.match" in read(
+          "app/src/main/java/com/azu/bookkeeper/domain/usecase/bill/AutoRecordUseCase.kt")
+      and "PurposeTagResolver.match" in read(
+          "app/src/main/java/com/azu/bookkeeper/automation/capture/CaptureCoordinator.kt"))
+check("T-153-DOC-01 关于页标到 v1.5.3",
+      "v1.5.3 · 最新" in about and "v1.4.2 · 最新" not in about)
+check("T-153-DOC-02 README 标到 v1.5.3",
+      "当前版本 **v1.5.3**" in readme and "versionCode 59" in readme)
+check("T-153-DOC-03 README 静态门禁命令已更新",
+      "python3 scripts/verify_v1_4_2.py" in readme
+      and "python3 scripts/verify_v1_3_39.py" not in readme)
 
 # ============================================================
 # 汇总

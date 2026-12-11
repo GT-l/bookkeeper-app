@@ -218,6 +218,10 @@ class BillRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun findRecentCategoryIdByTag(bookId: Long, tagId: Long): Result<Long?> = safeResult {
+        withContext(ioDispatcher) { billDao.findRecentCategoryIdByTag(bookId, tagId) }
+    }
+
     override suspend fun sumByCategory(
         bookId: Long,
         type: BillType,

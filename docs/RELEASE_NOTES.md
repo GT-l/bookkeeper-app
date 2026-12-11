@@ -1,6 +1,15 @@
-# 少花点儿 · 个人记账 App — Debug APK v1.0.0
+# 少花点儿 · 个人记账 App — Release v1.5.3
 
 一款**完全本地离线**的 Android 原生记账应用。Kotlin + Jetpack Compose 编写，支持手动记账与四路自动捕获，数据经 SQLCipher 加密存储在本地，不联网、不上传、不收集任何个人信息。
+
+> 本文是功能全景；每版实际变更以 GitHub Releases 正文和 App「关于」页为准。当前 tag `v1.5.3`，versionCode 59，数据库版本 8。旧版本 v1.0.0 的 debug 说明已失效。
+
+## v1.5.3 变更
+
+- 编辑备注时识屏文字可多选，点选顺序即拼接顺序。
+- 订单用途识别接入用户自建用途标签：标注优先 → 标签名匹配 → 同标签历史分类 → 关键词 → 默认 / 其他。
+- 标注页显示当前账本的用途标签，可现场新建并选中；选中结果写进标注导出（schemaVersion 2）。
+- 关于页 / README / Release 正文同步当前版本；Migration 7→8 只加两列，旧数据不动。
 
 ---
 
@@ -10,7 +19,7 @@
 |---|---|
 | 安装包 | `bookkeeper-debug.apk`（约 86 MB） |
 | 系统要求 | Android 8.0（API 26）及以上 |
-| 签名 | Debug 调试签名（个人自用足够，可覆盖安装旧版） |
+| 签名 | v1.3.39 起为 release 构建 + 固定密钥签名（与旧包同证书，可覆盖安装，账单不丢） |
 | 网络 | 核心功能完全离线，无需联网 |
 
 **两种安装方式（任选其一）：**
@@ -94,7 +103,7 @@ App Shortcut、桌面小组件（Glance）、悬浮球、前台服务通知，�
 
 ## 📝 已知限制与注意事项
 
-- 这是 **Debug 构建**，未做混淆与正式签名，包体较大（约 86 MB，含调试符号）；个人自用无碍
+- 发布包是 **Release 构建**（`debuggable=false`，固定密钥签名，R8 未开启）；资产名仍叫 `bookkeeper-debug.apk` 是为了让 App 内检查更新能找到附件，内容不是 debug 包
 - 四路自动捕获依赖用户主动授予对应权限，且不同厂商 ROM 的后台保活策略不同，实际效果因机型而异
 - 部分机型（尤其国产定制 ROM）即使已授予全部权限，系统仍可能拒绝悬浮窗显示、后台常驻或通知常驻；这是厂商 ROM 的额外限制，本 App 无法绕过。此时请改用「记一笔」快捷补记，或换用通知/读屏等其他通道。
 - XLSX 导入目前使用 POI DOM 方式 + 10 MB 文件上限，超大文件的真流式（SAX）解析列入二期
@@ -106,7 +115,7 @@ App Shortcut、桌面小组件（Glance）、悬浮球、前台服务通知，�
 
 - **构建方式**：GitHub Actions 云端自动构建（`.github/workflows/android.yml`）
 - **触发条件**：每次 push 到 `main` 分支或手动 workflow_dispatch
-- **验证情况**：`assembleDebug` 与 `testDebugUnitTest`（96 个用例）在 CI 中均真实执行通过
+- **验证情况**：CI 每次执行 `assembleRelease`、`testReleaseUnitTest` 与静态一致性检查；具体用例数以关联 Actions run 的 artifact 名为准
 - **源码与文档**：<https://github.com/GT-l/bookkeeper-app>（含 README、完整 PRD、架构设计、QA 报告及 10 轮 CI 构建日志）
 
 ---

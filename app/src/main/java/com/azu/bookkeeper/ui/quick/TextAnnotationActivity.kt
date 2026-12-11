@@ -14,21 +14,27 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +44,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.azu.bookkeeper.automation.learning.PageTextAnnotationUseCase
 import com.azu.bookkeeper.automation.learning.TextAnnotationPolicy
+import com.azu.bookkeeper.core.getOrNull
+import com.azu.bookkeeper.domain.model.Tag
+import com.azu.bookkeeper.domain.repository.BookRepository
+import com.azu.bookkeeper.domain.repository.SettingsRepository
+import com.azu.bookkeeper.domain.repository.TagRepository
 import com.azu.bookkeeper.ui.common.CuteOutlinedButton
 import com.azu.bookkeeper.ui.common.CutePrimaryButton
 import com.azu.bookkeeper.ui.theme.BookkeeperTheme
@@ -45,7 +56,10 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * v1.5.1：识屏文字逐行标注界面。
@@ -55,13 +69,14 @@ import kotlinx.coroutines.launch
  *    保存后继续进入 BillEdit 编辑这笔；点「记错了」不再进本界面；
  * 2) 主动识屏「有文字但抽不到金额」→ 同样进入本界面，用户标完即可存为下次识别依据。
  *
- * 每行四个互斥单选：金额 / 用途 / 备注 / 不用。方向二选一：支付 / 收款。
- * 保存后写 page_text_annotations（含原文），供下次同页面识别与配置文件导出。
+ * v1.5.3：新增「用途标签」选择区。列出用户在本 App 里建的标签，可现场新建；
+ * 选中的标签随标注落库，下次同页面识屏用它匹配账本里的用途标签，避免一律归「其他」。
  */
 class TextAnnotationActivity : ComponentActivity() {
 
     private var rawText: String = ""
     private var packageName: String = ""
+    private var billId: Long = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -73,13 +88,24 @@ class TextAnnotationActivity : ComponentActivity() {
             finish()
             return
         }
+        val entry = runCatching {
+            EntryPointAccessors.fromApplication(application, TextAnnotationEntryPoint::class.java)
+        }.getOrNull()
+        if (entry == null) {
+            Toast.makeText(this, "标注组件加载失败", Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
         val lines = TextAnnotationPolicy.splitLines(rawText)
         setContent {
             BookkeeperTheme {
                 AnnotationScreen(
                     lines = lines,
-                    onSave = { amount, purpose, remark, direction ->
-                        save(amount, purpose, remark, direction)
+                    tagRepository = entry.tagRepository(),
+                    settings = entry.settingsRepository(),
+                    books = entry.bookRepository(),
+                    onSave = { amount, purpose, remark, direction, purposeTagId, purposeTagName ->
+                        save(amount, purpose, remark, direction, purposeTagId, purposeTagName)
                     },
                     onSkip = { finish() }
                 )
@@ -87,23 +113,28 @@ class TextAnnotationActivity : ComponentActivity() {
         }
     }
 
-    /** >0 表示标注完还要继续编辑这笔已入账账单（v1.5.2「点编辑复用标注流程」）。 */
-    private var billId: Long = 0L
-
-    private fun save(amount: String, purpose: String, remark: String, direction: String) {
+    private fun save(
+        amount: String,
+        purpose: String,
+        remark: String,
+        direction: String,
+        purposeTagId: Long,
+        purposeTagName: String
+    ) {
         // 用户是显式点进来标注的，不受全局识屏暂停影响（暂停只拦自动识别）。
-        val entry = runCatching {
-            EntryPointAccessors.fromApplication(
-                application, TextAnnotationEntryPoint::class.java
-            )
+        val useCase = runCatching {
+            EntryPointAccessors.fromApplication(application, TextAnnotationEntryPoint::class.java)
+                .annotationUseCase()
         }.getOrNull()
-        val useCase = runCatching { entry?.annotationUseCase() }.getOrNull()
         if (useCase == null) {
             Toast.makeText(this, "标注组件加载失败", Toast.LENGTH_SHORT).show()
             return
         }
         lifecycleScope.launch {
-            val ok = useCase.save(packageName, rawText, amount, purpose, remark, direction)
+            val ok = useCase.save(
+                packageName, rawText, amount, purpose, remark, direction,
+                purposeTagId, purposeTagName
+            )
             Toast.makeText(
                 this@TextAnnotationActivity,
                 if (ok) "已记住这个页面的识别方式" else "保存失败，请重试",
@@ -147,6 +178,9 @@ class TextAnnotationActivity : ComponentActivity() {
 @InstallIn(SingletonComponent::class)
 interface TextAnnotationEntryPoint {
     fun annotationUseCase(): PageTextAnnotationUseCase
+    fun tagRepository(): TagRepository
+    fun settingsRepository(): SettingsRepository
+    fun bookRepository(): BookRepository
 }
 
 private enum class LineRole { NONE, AMOUNT, PURPOSE, REMARK }
@@ -155,16 +189,36 @@ private enum class LineRole { NONE, AMOUNT, PURPOSE, REMARK }
 @Composable
 private fun AnnotationScreen(
     lines: List<String>,
-    onSave: (String, String, String, String) -> Unit,
+    tagRepository: TagRepository,
+    settings: SettingsRepository,
+    books: BookRepository,
+    onSave: (String, String, String, String, Long, String) -> Unit,
     onSkip: () -> Unit
 ) {
     val roles = remember(lines) { mutableStateMapOf<Int, LineRole>() }
     var direction by remember { mutableStateOf(TextAnnotationPolicy.DIRECTION_EXPENSE) }
+    var bookId by remember { mutableLongStateOf(0L) }
+    var tags by remember { mutableStateOf(emptyList<Tag>()) }
+    var selectedPurposeTagId by remember { mutableLongStateOf(0L) }
+    var showAddPurpose by remember { mutableStateOf(false) }
+    var newPurposeName by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    // 用途标签取默认账本里的用户自建标签；加载失败不阻断逐行标注。
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        val resolvedBookId = withContext(Dispatchers.IO) {
+            settings.defaultBookId.first().takeIf { it > 0L }
+                ?: books.findDefault().getOrNull()?.bookId
+                ?: 0L
+        }
+        bookId = resolvedBookId
+        if (resolvedBookId > 0L) {
+            tags = withContext(Dispatchers.IO) { tagRepository.observeByBook(resolvedBookId).first() }
+        }
+    }
 
     Scaffold(
-        topBar = {
-            TopAppBar(title = { Text("教它认这一页") })
-        }
+        topBar = { TopAppBar(title = { Text("教它认这一页") }) }
     ) { padding ->
         Column(
             modifier = Modifier
@@ -196,9 +250,7 @@ private fun AnnotationScreen(
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyMedium
                     )
-                    RoleChips(selected = role) { newRole ->
-                        roles[index] = newRole
-                    }
+                    RoleChips(selected = role) { newRole -> roles[index] = newRole }
                 }
             }
             Text("2. 这笔是支付还是收款？", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -214,6 +266,33 @@ private fun AnnotationScreen(
                     label = { Text("收款（收到钱）") }
                 )
             }
+            Text("3. 这笔算什么用途？", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                "下面是你在这个 App 里建的用途标签。选一个，下次同类订单会优先归到这里。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (tags.isEmpty()) {
+                Text(
+                    text = "还没有用途标签。点「添加用途」建一个，比如「咖啡」「打车」。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(tags, key = { it.tagId }) { tag ->
+                        FilterChip(
+                            selected = selectedPurposeTagId == tag.tagId,
+                            onClick = {
+                                selectedPurposeTagId = if (selectedPurposeTagId == tag.tagId) 0L else tag.tagId
+                            },
+                            label = { Text(tag.name) }
+                        )
+                    }
+                }
+            }
+            CuteOutlinedButton(onClick = { showAddPurpose = true }) { Text("＋ 添加用途") }
+
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 CutePrimaryButton(
                     onClick = {
@@ -223,7 +302,8 @@ private fun AnnotationScreen(
                             ?.key?.let { lines.getOrNull(it) }.orEmpty()
                         val remark = roles.entries.firstOrNull { it.value == LineRole.REMARK }
                             ?.key?.let { lines.getOrNull(it) }.orEmpty()
-                        onSave(amount, purpose, remark, direction)
+                        val purposeName = tags.firstOrNull { it.tagId == selectedPurposeTagId }?.name.orEmpty()
+                        onSave(amount, purpose, remark, direction, selectedPurposeTagId, purposeName)
                     },
                     modifier = Modifier.weight(1f)
                 ) { Text("记住这个页面") }
@@ -232,6 +312,42 @@ private fun AnnotationScreen(
                 }
             }
         }
+    }
+
+    if (showAddPurpose) {
+        AlertDialog(
+            onDismissRequest = { showAddPurpose = false },
+            title = { Text("添加用途") },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = newPurposeName,
+                    onValueChange = { newPurposeName = it },
+                    label = { Text("用途名称") },
+                    placeholder = { Text("例如：咖啡、打车、宠物") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = newPurposeName.isNotBlank() && bookId > 0L,
+                    onClick = {
+                        val name = newPurposeName.trim()
+                        scope.launch {
+                            val id = withContext(Dispatchers.IO) {
+                                tagRepository.getOrCreate(bookId, name).getOrNull()
+                            }
+                            if (id != null) {
+                                selectedPurposeTagId = id
+                                tags = tags + Tag(tagId = id, bookId = bookId, name = name)
+                                newPurposeName = ""
+                                showAddPurpose = false
+                            }
+                        }
+                    }
+                ) { Text("添加并选中") }
+            },
+            dismissButton = { TextButton(onClick = { showAddPurpose = false }) { Text("取消") } }
+        )
     }
 }
 

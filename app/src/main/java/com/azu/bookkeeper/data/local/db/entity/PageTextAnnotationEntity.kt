@@ -51,6 +51,16 @@ data class PageTextAnnotationEntity(
     @ColumnInfo(name = "remark_line")
     val remarkLine: String = "",
 
+    /**
+     * v1.5.3：用户在标注页选的「用途标签」（App 内已有标签），0 / 空串表示未选。
+     * 下次识屏用它和账单标签做精确匹配，避免用途识别不出时一律落「其他」。
+     */
+    @ColumnInfo(name = "purpose_tag_id", defaultValue = "0")
+    val purposeTagId: Long = 0L,
+
+    @ColumnInfo(name = "purpose_tag_name", defaultValue = "''")
+    val purposeTagName: String = "",
+
     /** "EXPENSE"（支付）/ "INCOME"（收款）；空串表示用户还没确认方向。 */
     @ColumnInfo(name = "direction")
     val direction: String = "",

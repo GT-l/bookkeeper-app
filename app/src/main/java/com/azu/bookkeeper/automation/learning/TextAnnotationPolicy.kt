@@ -14,6 +14,9 @@ object TextAnnotationPolicy {
     /** 用户选择要标注的字段。 */
     enum class Field { AMOUNT, PURPOSE, REMARK }
 
+    /** v1.5.4：金额候选里的数字 token（可带负号）；不用字符类，避开 ICU 解析差异。 */
+    private val AMOUNT_TOKEN = com.azu.bookkeeper.core.SafeRegex.of("-?\\d+(?:\\.\\d+)?")
+
     const val DIRECTION_EXPENSE = "EXPENSE"
     const val DIRECTION_INCOME = "INCOME"
 
@@ -31,6 +34,33 @@ object TextAnnotationPolicy {
     /** 逐行展示用的文本列表：保留原始顺序，去掉纯空行，不裁剪非空行内容。 */
     fun splitLines(rawText: String): List<String> =
         rawText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+
+    /**
+     * v1.5.4：金额候选行的「纯数值」——去掉 `¥￥`、`-`、`＋`、逗号、「元」和空白，
+     * 只留第一个数字（含小数）。识别成 `-5.95` 的行会给出 `5.95`，点击即可填入金额；
+     * 没有数字 / 数字非正时返回 null，调用方据此把该行排除出金额候选。
+     *
+     * 用显式字符替换而不是带 `\\s` 的字符类：Android 17 ICU 对后者解析不一致，会崩类初始化。
+     */
+    fun amountDigits(line: String): String? {
+        if (line.isBlank()) return null
+        // 先剥掉「日期 / 时间 / 单号」这类本来就不该当金额的整行，避免把 2026-12-07 抽成金额
+        if (DATE_OR_ID_LINE.containsMatchIn(line)) return null
+        var s = line.trim()
+        for (ch in SIGN_SYMBOLS) s = s.replace(ch.toString(), "")
+        s = s.replace("元", "").replace("，", "").replace(",", "")
+        s = s.replace("\u00A0", "").replace("\t", "").replace(" ", "")
+        val match = AMOUNT_TOKEN.find(s) ?: return null
+        val digits = match.value.trim('.')
+        if (digits.isEmpty()) return null
+        val value = digits.toDoubleOrNull() ?: return null
+        return if (value > 0.0) digits else null
+    }
+
+    private val SIGN_SYMBOLS = charArrayOf('¥', '￥', '-', '−', '＋', '+')
+    private val DATE_OR_ID_LINE = com.azu.bookkeeper.core.SafeRegex.of(
+        "\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}|\\d{1,2}:\\d{2}|\\d{6,}"
+    )
 
     /** 方向归一化：只接受两种合法值，其余返回空串。 */
     fun normalizeDirection(direction: String): String = when (direction.trim().uppercase()) {

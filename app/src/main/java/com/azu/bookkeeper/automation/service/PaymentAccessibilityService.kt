@@ -25,6 +25,7 @@ import com.azu.bookkeeper.automation.capture.AccessibilityCaptureParser
 import com.azu.bookkeeper.automation.capture.CaptureChannels
 import com.azu.bookkeeper.automation.capture.CaptureCoordinator
 import com.azu.bookkeeper.automation.capture.BillDirection
+import com.azu.bookkeeper.automation.capture.DouyinVideoFeedGuard
 import com.azu.bookkeeper.automation.capture.PaymentScreen
 import com.azu.bookkeeper.automation.capture.PaymentScene
 import com.azu.bookkeeper.automation.capture.PaymentScreenRecognizer
@@ -44,6 +45,8 @@ import com.azu.bookkeeper.automation.capture.WechatNonPaymentPageGuard
 import com.azu.bookkeeper.automation.capture.WechatPayFinalPageResolver
 import com.azu.bookkeeper.automation.capture.VisibleWindowPicker
 import com.azu.bookkeeper.automation.feedback.PageFingerprint
+import com.azu.bookkeeper.automation.learning.AdjacentPagePolicy
+import com.azu.bookkeeper.automation.learning.AdjacentPageTracker
 import com.azu.bookkeeper.automation.learning.LearnedAutoCaptureUseCase
 import com.azu.bookkeeper.automation.learning.ManualPageLearningCache
 import com.azu.bookkeeper.core.AutomationPause
@@ -271,6 +274,11 @@ class PaymentAccessibilityService : AccessibilityService() {
             )
             return false
         }
+        // v1.5.4：记录当前屏，供下一屏主动识屏 / 已学习页面联判取「上级页」指纹。
+        // 重复轮询同一屏不会推进，切到下一屏才会记成新的上级页。
+        if (snapshot.isNotBlank()) {
+            AdjacentPageTracker.observe(rawPkg, snapshot, now)
+        }
         // v1.5.0：只被「学习页面」带入轮询的非支付 App，不进入支付状态机，
         // 直接尝试已学习页面的自动记账；失败静默，不影响后续轮询。
         if (!inPayment) {
@@ -324,9 +332,14 @@ class PaymentAccessibilityService : AccessibilityService() {
         val pkg = PaymentScreenRecognizer.normalizePackage(rawPackage)
         if (pkg.isBlank()) return
         val pageHash = PageFingerprint.of(pkg, text)
-        if (!ManualPageLearningCache.isLearned(pageHash)) return
+        // v1.5.4：当前页 + 上级页联合指纹；老的单页学习样本仍兼容。
+        val parentHash = AdjacentPageTracker.parentHash(pkg, text, now)
+        val jointHash = AdjacentPagePolicy.jointHash(parentHash, pageHash)
+        if (!ManualPageLearningCache.isLearned(jointHash) &&
+            !ManualPageLearningCache.isLearned(pageHash)
+        ) return
         val useCase = learnedAutoCapture ?: return
-        scope.launch { runCatching { useCase.tryCapture(pkg, text, now) } }
+        scope.launch { runCatching { useCase.tryCapture(pkg, text, parentHash, now) } }
     }
 
     /**
@@ -341,15 +354,20 @@ class PaymentAccessibilityService : AccessibilityService() {
         if (pkg.isBlank()) return false
         // 先用包名集合挡一层，避免对完全没有学习页面的 App 每次轮询都算指纹
         if (!ManualPageLearningCache.isWatchedPackage(pkg)) return false
+        val now = System.currentTimeMillis()
         val pageHash = PageFingerprint.of(pkg, text)
-        if (!ManualPageLearningCache.isLearned(pageHash)) return false
+        // v1.5.4：联判——上级页 + 当前页联合指纹命中才算学过；老的单页样本兼容。
+        val parentHash = AdjacentPageTracker.parentHash(pkg, text, now)
+        val jointHash = AdjacentPagePolicy.jointHash(parentHash, pageHash)
+        if (!ManualPageLearningCache.isLearned(jointHash) &&
+            !ManualPageLearningCache.isLearned(pageHash)
+        ) return false
         val useCase = learnedAutoCapture ?: return false
         // 同一屏事件可能非常密集：只在节流窗口外真正跑一次分析与查库，
         // 但本帧仍返回 true，避免又落回截图 OCR 兜底造成重复。
-        val now = System.currentTimeMillis()
         if (now - lastLearnedProcessAt >= LEARNED_PROCESS_THROTTLE_MS) {
             lastLearnedProcessAt = now
-            scope.launch { runCatching { useCase.tryCapture(pkg, text, now) } }
+            scope.launch { runCatching { useCase.tryCapture(pkg, text, parentHash, now) } }
         }
         return true
     }
@@ -779,6 +797,11 @@ class PaymentAccessibilityService : AccessibilityService() {
          *  节点本身就是空的，重读多少次都一样，直接交给截图兜底（另有 15s 节流）。 */
         fromPoll: Boolean = false
     ) {
+        // v1.5.4：无障碍事件路径也记录当前屏（覆盖「非支付 / 未学习」包），
+        // 保证用户从任意上一屏进入当前页时，主动识屏能取到上级页指纹。
+        if (text.isNotBlank()) {
+            AdjacentPageTracker.observe(packageName, text)
+        }
         // v1.3.26：不再对空文本早退。微信账单页节点本来就是空的，
         // 早退会让主动扫描永远空转（真机：扫描已启动但零识别）。
         // 空文本交给 UNKNOWN 分支触发截图 OCR 兜底。
@@ -812,6 +835,16 @@ class PaymentAccessibilityService : AccessibilityService() {
             logScreenThrottled(
                 "微信非交易页面跳过 pkg=$packageName cls=$className " +
                     "reason=${nonPayment.reason} preview=${ScreenTextCollector.preview(text)}"
+            )
+            return
+        }
+        // v1.5.4：抖音推荐 / 关注 / 同城等视频流页面——别人晒的订单截图带「实付 / 订单号」，
+        // 冻结词表会判 SUCCESS。视频结构判据优先于文本凭据，整轮跳过，不自动记账。
+        val douyinFeed = DouyinVideoFeedGuard.evaluate(packageName, text)
+        if (douyinFeed.skip) {
+            logScreenThrottled(
+                "抖音视频流跳过 pkg=$packageName cls=$className " +
+                    "reason=${douyinFeed.reason} preview=${ScreenTextCollector.preview(text)}"
             )
             return
         }
@@ -1015,6 +1048,11 @@ class PaymentAccessibilityService : AccessibilityService() {
         ocrLines: List<com.azu.bookkeeper.automation.ocr.OcrLine> = emptyList()
     ) {
         if (text.isBlank()) return
+        // v1.5.4：提交前最后一道抖音视频流门禁——重读 / OCR 期间用户可能滑到下一屏视频。
+        if (DouyinVideoFeedGuard.shouldSkip(packageName, text)) {
+            logScreenThrottled("抖音视频流提交前拦下 pkg=$packageName preview=${ScreenTextCollector.preview(text)}")
+            return
+        }
         // v1.3.34：异步兜底——暂停可能在截图 / 重读排队后发生，提交前再读一次状态，
         // 保证「按了暂停就一笔都不落」，包括已经进入 OCR 回调的那一帧。
         if (com.azu.bookkeeper.core.AutomationPause.isPaused(applicationContext)) return
@@ -1248,6 +1286,16 @@ class PaymentAccessibilityService : AccessibilityService() {
                     com.azu.bookkeeper.core.CaptureLog.w(
                         applicationContext, "SCREEN",
                         "截图 OCR 命中微信非交易页面，跳过 reason=${ocrNonPayment.reason} " +
+                            "preview=${ScreenTextCollector.preview(ocrText)}"
+                    )
+                    return@runCatching
+                }
+                // v1.5.4：OCR 也可能拍到抖音视频流里的别人订单截图，结构门禁与节点链路同口径
+                val ocrDouyinFeed = DouyinVideoFeedGuard.evaluate(packageName, ocrText)
+                if (ocrDouyinFeed.skip) {
+                    com.azu.bookkeeper.core.CaptureLog.w(
+                        applicationContext, "SCREEN",
+                        "截图 OCR 命中抖音视频流，跳过 reason=${ocrDouyinFeed.reason} " +
                             "preview=${ScreenTextCollector.preview(ocrText)}"
                     )
                     return@runCatching

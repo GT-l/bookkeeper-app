@@ -52,8 +52,9 @@ data class PageTextAnnotationEntity(
     val remarkLine: String = "",
 
     /**
-     * v1.5.3：用户在标注页选的「用途标签」（App 内已有标签），0 / 空串表示未选。
-     * 下次识屏用它和账单标签做精确匹配，避免用途识别不出时一律落「其他」。
+     * v1.5.3 列名沿用（不重建表）；v1.5.4 语义改为「用户选的 App 现有用途（分类）」。
+     * 0 / 空串表示未选。下次识屏若页面没有可提示词归类，直接用这个分类，避免落「其他」。
+     * 列名保持 purpose_tag_* 只为数据库兼容，存的是 categoryId / category.name。
      */
     @ColumnInfo(name = "purpose_tag_id", defaultValue = "0")
     val purposeTagId: Long = 0L,

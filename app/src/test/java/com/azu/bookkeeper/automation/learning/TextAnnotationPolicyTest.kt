@@ -45,6 +45,22 @@ class TextAnnotationPolicyTest {
     }
 
     @Test
+    fun `amountDigits 负数去符号只留数字`() {
+        assertEquals("5.95", TextAnnotationPolicy.amountDigits("-5.95"))
+        assertEquals("5.95", TextAnnotationPolicy.amountDigits("−¥5.95元"))
+        assertEquals("21.60", TextAnnotationPolicy.amountDigits("¥21.60"))
+        assertEquals("1234.50", TextAnnotationPolicy.amountDigits("-1,234.50"))
+    }
+
+    @Test
+    fun `amountDigits 拒绝日期单号与非正金额`() {
+        assertEquals(null, TextAnnotationPolicy.amountDigits("交易时间 2026-12-07 10:00"))
+        assertEquals(null, TextAnnotationPolicy.amountDigits("订单号 6931881234567890123"))
+        assertEquals(null, TextAnnotationPolicy.amountDigits("-0.00"))
+        assertEquals(null, TextAnnotationPolicy.amountDigits("支付成功"))
+    }
+
+    @Test
     fun `isUsable 任一项非空即可用`() {
         assertTrue(TextAnnotationPolicy.isUsable("¥21.60", "", "", ""))
         assertTrue(TextAnnotationPolicy.isUsable("", "", "", TextAnnotationPolicy.DIRECTION_INCOME))

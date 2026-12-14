@@ -49,10 +49,10 @@ db = read("app/src/main/java/com/azu/bookkeeper/data/local/db/BookkeeperDatabase
 db_module = read("app/src/main/java/com/azu/bookkeeper/core/di/DatabaseModule.kt")
 migrations_kt = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migrations.kt")
 
-check("T-VER-01 versionCode 59", "versionCode = 59" in gradle)
-check("T-VER-02 versionName 1.5.3", 'versionName = "1.5.3"' in gradle)
-check("T-VER-03 Release tag v1.5.3", "tag_name: v1.5.3" in workflow)
-check("T-VER-04 Release name 1.5.3", "少花点儿 v1.5.3" in workflow)
+check("T-VER-01 versionCode 60", "versionCode = 60" in gradle)
+check("T-VER-02 versionName 1.5.4", 'versionName = "1.5.4"' in gradle)
+check("T-VER-03 Release tag v1.5.4", "tag_name: v1.5.4" in workflow)
+check("T-VER-04 Release name 1.5.4", "少花点儿 v1.5.4" in workflow)
 check("T-VER-05 DATABASE_VERSION 8", "DATABASE_VERSION = 8" in constants)
 check("T-VER-11 Migration 7→8 存在", os.path.isfile(
     "app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_7_8.kt"))
@@ -618,9 +618,9 @@ about = read("app/src/main/java/com/azu/bookkeeper/ui/settings/AboutScreen.kt")
 readme = read("README.md")
 check("T-153-ANNOT-01 标注实体带用途标签列",
       "purpose_tag_id" in annotation_entity and "purpose_tag_name" in annotation_entity)
-check("T-153-ANNOT-02 标注页列出并新建用途标签",
-      "tagRepository.observeByBook" in annotation_activity
-      and "tagRepository.getOrCreate" in annotation_activity
+check("T-154-ANNOT-02 标注页列出并新建软件现有用途（分类）",
+      "categoryRepository.observeByBook" in annotation_activity
+      and "categoryRepository.insert" in annotation_activity
       and "添加用途" in annotation_activity)
 check("T-153-REMARK-01 备注识图结果多选",
       "toggleRemarkAnnotationLine" in bill_edit_vm
@@ -632,13 +632,56 @@ check("T-153-PURPOSE-02 自动入账链路消费用途标签",
           "app/src/main/java/com/azu/bookkeeper/domain/usecase/bill/AutoRecordUseCase.kt")
       and "PurposeTagResolver.match" in read(
           "app/src/main/java/com/azu/bookkeeper/automation/capture/CaptureCoordinator.kt"))
-check("T-153-DOC-01 关于页标到 v1.5.3",
-      "v1.5.3 · 最新" in about and "v1.4.2 · 最新" not in about)
-check("T-153-DOC-02 README 标到 v1.5.3",
-      "当前版本 **v1.5.3**" in readme and "versionCode 59" in readme)
+check("T-153-DOC-01 关于页标到 v1.5.4",
+      "v1.5.4 · 最新" in about and "v1.4.2 · 最新" not in about)
+check("T-153-DOC-02 README 标到 v1.5.4",
+      "当前版本 **v1.5.4**" in readme and "versionCode 60" in readme)
 check("T-153-DOC-03 README 静态门禁命令已更新",
       "python3 scripts/verify_v1_4_2.py" in readme
       and "python3 scripts/verify_v1_3_39.py" not in readme)
+
+# ============================================================
+# v1.5.4：标注用途改分类 / 静默杀死复查 / 金额去符号 / 相邻页联判 / 抖音视频门禁
+# ============================================================
+check("T-154-GUARD-01 抖音视频流门禁纯函数存在", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/automation/capture/DouyinVideoFeedGuard.kt"))
+dy_guard = read("app/src/main/java/com/azu/bookkeeper/automation/capture/DouyinVideoFeedGuard.kt")
+check("T-154-GUARD-02 视频结构判据优先于订单凭据",
+      "feedTabs >= 2" in dy_guard and "hasOrderEvidence(text)" in dy_guard
+      and "PaymentScreenRecognizer.DOUYIN" in dy_guard)
+check("T-154-GUARD-03 三条链路都接了抖音门禁",
+      "DouyinVideoFeedGuard" in a11y_service
+      and "DouyinVideoFeedGuard" in read(
+          "app/src/main/java/com/azu/bookkeeper/domain/usecase/bill/AutoRecordUseCase.kt")
+      and "DouyinVideoFeedGuard" in light)
+check("T-154-GUARD-04 抖音门禁单测存在", os.path.isfile(
+    "app/src/test/java/com/azu/bookkeeper/automation/capture/DouyinVideoFeedGuardTest.kt"))
+
+check("T-154-AMT-01 金额候选只保留数值",
+      "fun amountDigits" in read(
+          "app/src/main/java/com/azu/bookkeeper/automation/learning/TextAnnotationPolicy.kt")
+      and "amountCandidates" in bill_edit_vm and "applyAmountCandidate" in bill_edit_vm)
+check("T-154-AMT-02 金额候选 chip 用纯数值",
+      "state.amountCandidates" in read("app/src/main/java/com/azu/bookkeeper/ui/bill/BillEditScreen.kt"))
+
+check("T-154-ADJ-01 相邻页联判纯函数存在", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/automation/learning/AdjacentPagePolicy.kt"))
+check("T-154-ADJ-02 跟踪器记录当前页与上级页",
+      "fun observe" in read("app/src/main/java/com/azu/bookkeeper/automation/learning/AdjacentPageTracker.kt")
+      and "AdjacentPageTracker" in a11y_service and "AdjacentPageTracker" in light)
+check("T-154-ADJ-03 联判单测存在", os.path.isfile(
+    "app/src/test/java/com/azu/bookkeeper/automation/learning/AdjacentPagePolicyTest.kt"))
+
+check("T-154-LIVE-01 进程存活心跳存在", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/core/ProcessLivenessGuard.kt"))
+check("T-154-LIVE-02 冷启动复查接线",
+      "ProcessLivenessGuard.onColdStart" in read("app/src/main/java/com/azu/bookkeeper/BookkeeperApp.kt")
+      and "ProcessLivenessGuard.consumeKillNotice" in main)
+check("T-154-LIVE-03 心跳写入前台服务",
+      "ProcessLivenessGuard.beat" in read(
+          "app/src/main/java/com/azu/bookkeeper/automation/service/AutoCaptureForegroundService.kt"))
+check("T-154-LIVE-04 心跳单测存在", os.path.isfile(
+    "app/src/test/java/com/azu/bookkeeper/core/ProcessLivenessGuardTest.kt"))
 
 # ============================================================
 # 汇总

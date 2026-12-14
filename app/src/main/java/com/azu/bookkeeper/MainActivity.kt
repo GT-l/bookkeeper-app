@@ -160,6 +160,45 @@ class MainActivity : FragmentActivity() {
                         )
                     }
 
+                    // v1.5.4：冷启动若发现「自动化开着但心跳超时」= 被系统静默杀死，
+                    // 当场复查无障碍并明确告知，不再要求用户强杀再进一次。
+                    var killRecoveredAt by remember { mutableStateOf<Long?>(null) }
+                    LaunchedEffect(Unit) {
+                        val lastBeat = runCatching {
+                            com.azu.bookkeeper.core.ProcessLivenessGuard.consumeKillNotice(this@MainActivity)
+                        }.getOrNull()
+                        if (lastBeat != null) {
+                            // 当场复查：服务在后台被杀时无障碍常被一起撤销，这里立刻跑一次。
+                            runCatching {
+                                com.azu.bookkeeper.automation.service.A11yWatchdogService.checkNow(this@MainActivity)
+                            }
+                            val anomaly = runCatching {
+                                com.azu.bookkeeper.automation.permission.AccessibilityHealth.detect(
+                                    this@MainActivity, permissionGuide
+                                )
+                            }.getOrNull()
+                            if (anomaly != null) A11yAlertBus.publish(anomaly)
+                            killRecoveredAt = lastBeat
+                        }
+                    }
+                    killRecoveredAt?.let { beatAt ->
+                        AlertDialog(
+                            onDismissRequest = { killRecoveredAt = null },
+                            title = { Text("后台被系统清理过，已自动恢复") },
+                            text = {
+                                Text(
+                                    "识屏服务在后台被系统结束过，App 已重新启动它并当场复查了无障碍。" +
+                                        "如果无障碍开关被系统一并关掉，下面会再提示你开启。" +
+                                        "\n\n最后一次存活：${com.azu.bookkeeper.core.DateTimeUtils.format(beatAt)}",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { killRecoveredAt = null }) { Text("知道了") }
+                            }
+                        )
+                    }
+
                     // v1.4.7：无障碍关闭提示——全局事件总线订阅。
                     // 旧实现只在「设置页 / 自检页」打开时才检测并弹窗，用户在别的 App 付款时
                     // 发现识屏失效，根本不会来这两页；守护的 Overlay 提示又因服务关闭时

@@ -70,6 +70,9 @@ class BookkeeperApp : Application(), Configuration.Provider {
         // Hilt 组件已在 super.onCreate() 里建好，这里提前返回不影响 EntryPointAccessors。
         if (!com.azu.bookkeeper.core.CrashGuard.isMainProcess(this)) return
         // 无障碍守护已并入自动记账前台服务（每 15 秒检查），不再单独占一条常驻通知。
+        // v1.5.4：冷启动检测「自动化开着但心跳已超时」= 夜间被系统静默杀死，
+        // 标记待复查，MainActivity 启动时会当场复查无障碍并给出明确提示。
+        runCatching { com.azu.bookkeeper.core.ProcessLivenessGuard.onColdStart(this) }
         // 截屏通道对账：上次调用没收尾（进程被杀）→ 自动熔断该通道，避免反复闪退
         runCatching { com.azu.bookkeeper.core.CaptureBreakerStore.reconcile(this) }
         // v1.3.34：更新完成后静默删除下载的 APK（覆盖安装已生效，90MB 安装包不再有用）。

@@ -86,6 +86,8 @@ class BillEditViewModel @Inject constructor(
         val duplicateHandled: Boolean = false,
         /** v1.5.1：识屏原文逐行备选，点击即填入对应字段。 */
         val annotationLines: List<String> = emptyList(),
+        /** v1.5.4：金额候选只保留纯数值（负数去符号），负数行点击不会再被判非法值。 */
+        val amountCandidates: List<String> = emptyList(),
         /** v1.5.1：该页面上次的用户标注（金额/用途/备注/方向），用于回填高亮。 */
         val savedAmountLine: String = "",
         val savedPurposeLine: String = "",
@@ -93,8 +95,9 @@ class BillEditViewModel @Inject constructor(
         val savedDirection: String = "",
         /** v1.5.3：备注处识屏文字可多选，选中顺序就是拼接顺序。 */
         val selectedRemarkLines: List<String> = emptyList(),
-        /** v1.5.3：标注页选中的用户用途标签，用来和 App 内标签对齐。 */
-        val savedPurposeTagName: String = ""
+        /** v1.5.3 沿用；v1.5.4：标注页选中的是软件现有用途（分类），这里存分类 id / 名称。 */
+        val savedPurposeTagName: String = "",
+        val savedPurposeCategoryId: Long = 0L
     )
 
     private val _uiState = MutableStateFlow(UiState(billTime = DateTimeUtils.nowMillis()))
@@ -182,18 +185,30 @@ class BillEditViewModel @Inject constructor(
                 _uiState.update { state ->
                     val lines = TextAnnotationPolicy.splitLines(recognizedRaw)
                     val savedRemark = saved?.remarkLine.orEmpty()
+                    // v1.5.4：金额候选只留数值。`-5.95` 这类负数行在这里就剥成 `5.95`，
+                    // 避免点选时走 applyAnnotationLine 的 toDoubleOrNull()>0 判失败而误落到备注。
+                    val amounts = lines.mapNotNull { TextAnnotationPolicy.amountDigits(it) }.distinct()
                     state.copy(
                         annotationLines = lines,
+                        amountCandidates = amounts,
                         savedAmountLine = saved?.amountLine.orEmpty(),
                         savedPurposeLine = saved?.purposeLine.orEmpty(),
                         savedRemarkLine = savedRemark,
                         savedDirection = saved?.direction.orEmpty(),
                         savedPurposeTagName = saved?.purposeTagName.orEmpty(),
+                        savedPurposeCategoryId = saved?.purposeTagId ?: 0L,
                         // 上次标注的备注行若就在本次识别结果里，默认选中，用户可继续加选。
                         selectedRemarkLines = if (savedRemark.isNotBlank() && savedRemark in lines &&
                             state.remark == savedRemark
                         ) listOf(savedRemark) else emptyList(),
-                        // 标注时选的用途标签：账单还没打标签时自动带上，和 App 内标签口径对齐。
+                        // 标注时选的用途是「软件现有分类」：账单还没选分类且该分类仍存在时直接带上。
+                        categoryId = if (state.categoryId <= 0L) {
+                            val annotated = saved?.purposeTagId ?: 0L
+                            if (annotated > 0L && state.categories.any { it.categoryId == annotated }) {
+                                annotated
+                            } else state.categoryId
+                        } else state.categoryId,
+                        // 兼容 v1.5.3 旧样本：那时存的是标签名，仍能回填到标签。
                         tagIds = if (state.tagIds.isEmpty() && !saved?.purposeTagName.isNullOrBlank()) {
                             state.tags.firstOrNull { it.name == saved?.purposeTagName?.trim() }
                                 ?.let { listOf(it.tagId) } ?: emptyList()
@@ -204,19 +219,25 @@ class BillEditViewModel @Inject constructor(
         }
     }
 
-    /** 点击识别文字备选：金额行填入金额框（去货币符号/逗号），用途行填备注。 */
+    /**
+     * 点击识别文字备选：金额行填入金额框，其余行填备注。
+     * v1.5.4：金额解析统一走 [TextAnnotationPolicy.amountDigits]——负数去符号、货币符号/逗号/元字剥离，
+     * 所以 `-5.95` 不再被判成非法值而错误地落到备注框。
+     */
     fun applyAnnotationLine(line: String) {
-        // 字符类里禁用 \s（Android 17 ICU 会抛 PatternSyntaxException）；用显式空白集合 + SafeRegex
-        val amount = com.azu.bookkeeper.core.SafeRegex.of("[¥￥, \\t\\n\\r]")
-            .replace(line, "")
-            .let { it.substringBefore("元").trim() }
-            .toDoubleOrNull()
-        if (amount != null && amount > 0) {
-            _uiState.update {
-                it.copy(amountText = com.azu.bookkeeper.core.Money.format((amount * 100).toLong(), withSymbol = false))
-            }
+        val digits = TextAnnotationPolicy.amountDigits(line)
+        if (digits != null) {
+            applyAmountCandidate(digits)
         } else {
             _uiState.update { it.copy(remark = line) }
+        }
+    }
+
+    /** v1.5.4：金额候选 chip 点击——chip 上已经是纯数字，直接解析成 fen 填入。 */
+    fun applyAmountCandidate(value: String) {
+        val fen = Money.parse(value)
+        if (fen != null && fen > 0L) {
+            _uiState.update { it.copy(amountText = Money.format(fen, withSymbol = false)) }
         }
     }
 

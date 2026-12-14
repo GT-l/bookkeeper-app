@@ -45,10 +45,11 @@ import androidx.lifecycle.lifecycleScope
 import com.azu.bookkeeper.automation.learning.PageTextAnnotationUseCase
 import com.azu.bookkeeper.automation.learning.TextAnnotationPolicy
 import com.azu.bookkeeper.core.getOrNull
-import com.azu.bookkeeper.domain.model.Tag
+import com.azu.bookkeeper.domain.model.Category
+import com.azu.bookkeeper.domain.model.CategoryKind
 import com.azu.bookkeeper.domain.repository.BookRepository
+import com.azu.bookkeeper.domain.repository.CategoryRepository
 import com.azu.bookkeeper.domain.repository.SettingsRepository
-import com.azu.bookkeeper.domain.repository.TagRepository
 import com.azu.bookkeeper.ui.common.CuteOutlinedButton
 import com.azu.bookkeeper.ui.common.CutePrimaryButton
 import com.azu.bookkeeper.ui.theme.BookkeeperTheme
@@ -69,8 +70,9 @@ import kotlinx.coroutines.withContext
  *    保存后继续进入 BillEdit 编辑这笔；点「记错了」不再进本界面；
  * 2) 主动识屏「有文字但抽不到金额」→ 同样进入本界面，用户标完即可存为下次识别依据。
  *
- * v1.5.3：新增「用途标签」选择区。列出用户在本 App 里建的标签，可现场新建；
- * 选中的标签随标注落库，下次同页面识屏用它匹配账本里的用途标签，避免一律归「其他」。
+ * v1.5.4：用途选择区改为「软件里现有的用途（分类 Category）」——不是用户自建标签。
+ * 列出当前账本已有的支出分类，可现场「添加用途」直接建一个分类；
+ * 选中的分类随标注落库，下次同页面识屏若没有可匹配的提示词，直接用它归类，避免落「其他」。
  */
 class TextAnnotationActivity : ComponentActivity() {
 
@@ -101,7 +103,7 @@ class TextAnnotationActivity : ComponentActivity() {
             BookkeeperTheme {
                 AnnotationScreen(
                     lines = lines,
-                    tagRepository = entry.tagRepository(),
+                    categoryRepository = entry.categoryRepository(),
                     settings = entry.settingsRepository(),
                     books = entry.bookRepository(),
                     onSave = { amount, purpose, remark, direction, purposeTagId, purposeTagName ->
@@ -178,7 +180,7 @@ class TextAnnotationActivity : ComponentActivity() {
 @InstallIn(SingletonComponent::class)
 interface TextAnnotationEntryPoint {
     fun annotationUseCase(): PageTextAnnotationUseCase
-    fun tagRepository(): TagRepository
+    fun categoryRepository(): CategoryRepository
     fun settingsRepository(): SettingsRepository
     fun bookRepository(): BookRepository
 }
@@ -189,7 +191,7 @@ private enum class LineRole { NONE, AMOUNT, PURPOSE, REMARK }
 @Composable
 private fun AnnotationScreen(
     lines: List<String>,
-    tagRepository: TagRepository,
+    categoryRepository: CategoryRepository,
     settings: SettingsRepository,
     books: BookRepository,
     onSave: (String, String, String, String, Long, String) -> Unit,
@@ -198,13 +200,13 @@ private fun AnnotationScreen(
     val roles = remember(lines) { mutableStateMapOf<Int, LineRole>() }
     var direction by remember { mutableStateOf(TextAnnotationPolicy.DIRECTION_EXPENSE) }
     var bookId by remember { mutableLongStateOf(0L) }
-    var tags by remember { mutableStateOf(emptyList<Tag>()) }
-    var selectedPurposeTagId by remember { mutableLongStateOf(0L) }
+    var categories by remember { mutableStateOf(emptyList<Category>()) }
+    var selectedPurposeId by remember { mutableLongStateOf(0L) }
     var showAddPurpose by remember { mutableStateOf(false) }
     var newPurposeName by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
-    // 用途标签取默认账本里的用户自建标签；加载失败不阻断逐行标注。
+    // v1.5.4：用途取默认账本里**已有的分类**，不是用户自建标签；加载失败不阻断逐行标注。
     androidx.compose.runtime.LaunchedEffect(Unit) {
         val resolvedBookId = withContext(Dispatchers.IO) {
             settings.defaultBookId.first().takeIf { it > 0L }
@@ -213,7 +215,9 @@ private fun AnnotationScreen(
         }
         bookId = resolvedBookId
         if (resolvedBookId > 0L) {
-            tags = withContext(Dispatchers.IO) { tagRepository.observeByBook(resolvedBookId).first() }
+            categories = withContext(Dispatchers.IO) {
+                categoryRepository.observeByBook(resolvedBookId, CategoryKind.EXPENSE).first()
+            }
         }
     }
 
@@ -268,25 +272,25 @@ private fun AnnotationScreen(
             }
             Text("3. 这笔算什么用途？", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(
-                "下面是你在这个 App 里建的用途标签。选一个，下次同类订单会优先归到这里。",
+                "下面是软件里现有的用途（分类）。页面认不出用途时，就按你选的这个归类。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            if (tags.isEmpty()) {
+            if (categories.isEmpty()) {
                 Text(
-                    text = "还没有用途标签。点「添加用途」建一个，比如「咖啡」「打车」。",
+                    text = "还没有用途分类。点「添加用途」建一个，比如「咖啡」「打车」。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(tags, key = { it.tagId }) { tag ->
+                    items(categories, key = { it.categoryId }) { category ->
                         FilterChip(
-                            selected = selectedPurposeTagId == tag.tagId,
+                            selected = selectedPurposeId == category.categoryId,
                             onClick = {
-                                selectedPurposeTagId = if (selectedPurposeTagId == tag.tagId) 0L else tag.tagId
+                                selectedPurposeId = if (selectedPurposeId == category.categoryId) 0L else category.categoryId
                             },
-                            label = { Text(tag.name) }
+                            label = { Text(category.name) }
                         )
                     }
                 }
@@ -302,8 +306,8 @@ private fun AnnotationScreen(
                             ?.key?.let { lines.getOrNull(it) }.orEmpty()
                         val remark = roles.entries.firstOrNull { it.value == LineRole.REMARK }
                             ?.key?.let { lines.getOrNull(it) }.orEmpty()
-                        val purposeName = tags.firstOrNull { it.tagId == selectedPurposeTagId }?.name.orEmpty()
-                        onSave(amount, purpose, remark, direction, selectedPurposeTagId, purposeName)
+                        val purposeName = categories.firstOrNull { it.categoryId == selectedPurposeId }?.name.orEmpty()
+                        onSave(amount, purpose, remark, direction, selectedPurposeId, purposeName)
                     },
                     modifier = Modifier.weight(1f)
                 ) { Text("记住这个页面") }
@@ -333,12 +337,17 @@ private fun AnnotationScreen(
                     onClick = {
                         val name = newPurposeName.trim()
                         scope.launch {
+                            // v1.5.4：在软件现有的分类体系里新建用途，而不是建一个用户标签。
                             val id = withContext(Dispatchers.IO) {
-                                tagRepository.getOrCreate(bookId, name).getOrNull()
+                                categoryRepository.insert(
+                                    Category(bookId = bookId, kind = CategoryKind.EXPENSE, name = name)
+                                ).getOrNull()
                             }
                             if (id != null) {
-                                selectedPurposeTagId = id
-                                tags = tags + Tag(tagId = id, bookId = bookId, name = name)
+                                selectedPurposeId = id
+                                categories = categories + Category(
+                                    categoryId = id, bookId = bookId, kind = CategoryKind.EXPENSE, name = name
+                                )
                                 newPurposeName = ""
                                 showAddPurpose = false
                             }

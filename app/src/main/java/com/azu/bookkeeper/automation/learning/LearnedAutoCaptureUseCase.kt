@@ -2,6 +2,7 @@ package com.azu.bookkeeper.automation.learning
 
 import android.content.Context
 import com.azu.bookkeeper.BuildConfig
+import com.azu.bookkeeper.automation.capture.DouyinVideoFeedGuard
 import com.azu.bookkeeper.automation.capture.PaymentScreenRecognizer
 import com.azu.bookkeeper.automation.capture.RefundPageGuard
 import com.azu.bookkeeper.automation.feedback.FeedbackAdaptionPolicy
@@ -74,18 +75,35 @@ class LearnedAutoCaptureUseCase @Inject constructor(
     suspend fun tryCapture(
         packageName: String,
         rawText: String,
+        parentHash: String = "",
         nowMs: Long = System.currentTimeMillis()
     ): Boolean = withContext(ioDispatcher) {
         val pkg = PaymentScreenRecognizer.normalizePackage(packageName)
         if (pkg.isBlank() || rawText.isBlank()) return@withContext false
         if (AutomationPause.isPaused(context)) return@withContext false
 
-        val pageHash = PageFingerprint.of(pkg, rawText)
-        if (!ManualPageLearningCache.isLearned(pageHash)) return@withContext false
+        val currentHash = PageFingerprint.of(pkg, rawText)
+        // v1.5.4：联判——上级页 + 当前页联合指纹命中才算学过；再校验大部分内容行一致。
+        val jointHash = AdjacentPagePolicy.jointHash(parentHash, currentHash)
+        val jointLearned = if (parentHash.isNotBlank()) {
+            ManualPageLearningCache.isLearned(jointHash)
+        } else {
+            ManualPageLearningCache.isLearned(currentHash)
+        }
+        val contentMatch = AdjacentPagePolicy.contentMatchRatio(
+            AdjacentPageTracker.sampleText(jointHash).ifBlank { AdjacentPageTracker.sampleText(currentHash) },
+            rawText
+        )
+        if (!AdjacentPagePolicy.shouldAutoStart(jointLearned, currentHash, contentMatch)) {
+            return@withContext false
+        }
+        val pageHash = jointHash
 
         // 列表页 / 退款页取哪一笔都是猜；退款另走退款管理
         if (UiChromeText.isBillListPage(rawText)) return@withContext false
         if (RefundPageGuard.shouldSkipAutoRecord(rawText)) return@withContext false
+        // v1.5.4：抖音视频流里别人的订单截图即使「学过这门页面」也不能自动记账
+        if (DouyinVideoFeedGuard.shouldSkip(pkg, rawText)) return@withContext false
 
         // 用户在这个页面点过「记错了」/ 需要确认 → 停止自动触发，交回手动入口
         val feedbackAction = runCatching { pageFeedback.actionFor(pkg, rawText, nowMs) }

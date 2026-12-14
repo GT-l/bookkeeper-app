@@ -4,7 +4,10 @@ import android.content.Context
 import android.widget.Toast
 import com.azu.bookkeeper.automation.capture.PaymentScreenRecognizer
 import com.azu.bookkeeper.automation.capture.RefundPageGuard
+import com.azu.bookkeeper.automation.feedback.PageFingerprint
 import com.azu.bookkeeper.automation.capture.ScreenTextCollector
+import com.azu.bookkeeper.automation.learning.AdjacentPagePolicy
+import com.azu.bookkeeper.automation.learning.AdjacentPageTracker
 import com.azu.bookkeeper.automation.learning.ManualPageLearningUseCase
 import com.azu.bookkeeper.automation.learning.PageTextAnnotationUseCase
 import com.azu.bookkeeper.automation.learning.TextAnnotationPolicy
@@ -251,6 +254,11 @@ class LightweightCapture @Inject constructor(
                     fail(CaptureFailReason.NOT_SINGLE_BILL, "识别到退款页面，请用退款管理登记", rawText)
                     return
                 }
+                // v1.5.4：主动识屏读到抖音视频流（别人的订单截图）也不当自己的账。
+                if (com.azu.bookkeeper.automation.capture.DouyinVideoFeedGuard.shouldSkip(pagePackage, rawText)) {
+                    fail(CaptureFailReason.NOT_SINGLE_BILL, "这是抖音视频里的订单，不是你的账单", rawText)
+                    return
+                }
                 // v1.3.19：按页面文本判收入/支出（收款、到账类页面不再被记成支出）
                 // v1.5.1：用户上次在该页面标注的方向优先，作为「下次识别依据」
                 val billType = when {
@@ -271,7 +279,15 @@ class LightweightCapture @Inject constructor(
                     pagePackage.isNotBlank() &&
                     (confidence >= AUTO_LEARN_CONFIDENCE || usableMerchant)
                 ) {
-                    runCatching { manualPageLearning.record(pagePackage, rawText) }
+                    // v1.5.4：用「上级页 + 当前页」联合指纹学习，避免「新订单」这种通用页
+                    // 把不同入口当成同一页；上级页缺失时退化为单页指纹（兼容旧行为）。
+                    val parentHash = AdjacentPageTracker.parentHash(pagePackage, rawText)
+                    // 联合键 → 样本原文：联判时用它做「大部分内容行一致」的比对。
+                    val jointHash = AdjacentPagePolicy.jointHash(
+                        parentHash, PageFingerprint.of(pagePackage, rawText)
+                    )
+                    AdjacentPageTracker.rememberSample(jointHash, rawText)
+                    runCatching { manualPageLearning.record(pagePackage, rawText, parentHash) }
                         .onFailure { Timber.w(it, "记录手动识屏页面失败") }
                 }
                 steps += DiagnosticStep(

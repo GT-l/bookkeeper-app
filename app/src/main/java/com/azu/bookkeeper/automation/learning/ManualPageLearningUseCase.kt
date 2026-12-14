@@ -29,11 +29,14 @@ class ManualPageLearningUseCase @Inject constructor(
     suspend fun record(
         packageName: String,
         rawText: String,
+        parentHash: String = "",
         nowMs: Long = System.currentTimeMillis()
     ): Boolean = withContext(ioDispatcher) {
         val pkg = PaymentScreenRecognizer.normalizePackage(packageName)
         if (pkg.isBlank() || rawText.isBlank()) return@withContext false
-        val hash = PageFingerprint.of(pkg, rawText)
+        // v1.5.4：用「上级页 + 当前页」联合指纹作为学习键；上级页缺失时退化为单页指纹。
+        val currentHash = PageFingerprint.of(pkg, rawText)
+        val hash = AdjacentPagePolicy.jointHash(parentHash, currentHash)
         val existing = runCatching { dao.findByHash(hash) }.getOrNull()
         val previous = existing?.let {
             ManualPageLearningPolicy.Snapshot(

@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import com.azu.bookkeeper.ui.navigation.Screen
 import com.azu.bookkeeper.core.DateTimeUtils
+import com.azu.bookkeeper.automation.learning.TextAnnotationPolicy
 import com.azu.bookkeeper.domain.model.BillType
 import com.azu.bookkeeper.domain.model.CycleType
 import com.azu.bookkeeper.ui.common.CuteAmountField
@@ -144,14 +145,15 @@ fun BillEditScreen(
             )
 
             // v1.5.2：识图结果改成两列网格全展示，不用一行一行横向划着找
-            if (state.annotationLines.isNotEmpty()) {
+            // v1.5.4：金额候选只显示纯数值（负数已去符号），点一下直接填入，不再判非法值
+            if (state.amountCandidates.isNotEmpty()) {
                 AnnotationLineGrid(
-                    lines = state.annotationLines,
+                    lines = state.amountCandidates,
                     savedLines = listOf(
-                        state.savedAmountLine, state.savedPurposeLine, state.savedRemarkLine
+                        TextAnnotationPolicy.amountDigits(state.savedAmountLine).orEmpty()
                     ),
-                    title = "识别到的文字，点一下填到金额：",
-                    onPick = viewModel::applyAnnotationLine
+                    title = "识别到的金额，点一下填入：",
+                    onPick = viewModel::applyAmountCandidate
                 )
             }
 

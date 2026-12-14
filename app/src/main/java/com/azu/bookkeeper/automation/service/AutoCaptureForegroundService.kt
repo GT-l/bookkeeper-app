@@ -26,6 +26,7 @@ import com.azu.bookkeeper.automation.verify.VerificationNotifier
 import com.azu.bookkeeper.core.Constants
 import com.azu.bookkeeper.core.DateTimeUtils
 import com.azu.bookkeeper.core.Money
+import com.azu.bookkeeper.core.ProcessLivenessGuard
 import com.azu.bookkeeper.data.local.datastore.AutomationSettingsDataStore
 import com.azu.bookkeeper.data.local.datastore.NotificationDisplayPrefs
 import com.azu.bookkeeper.data.local.datastore.NotificationDisplaySettings
@@ -127,6 +128,10 @@ class AutoCaptureForegroundService : Service() {
             // 与 B-01 的读屏空转叠加是待机耗电的另一来源。
             if (isScreenInteractive()) {
                 val tick = maintenanceTicks++
+                // v1.5.4：进程存活心跳——夜间被系统静默杀死后，冷启动能据此判定并当场复查。
+                if (tick % (ProcessLivenessGuard.BEAT_INTERVAL_MS / MAINTENANCE_INTERVAL_MS) == 0L) {
+                    ProcessLivenessGuard.beat(applicationContext)
+                }
                 scope.launch(Dispatchers.IO) {
                     runCatching { A11yWatchdogService.checkNow(applicationContext) }
                     if (tick % SUMMARY_REFRESH_EVERY_N_TICKS == 0) {
@@ -154,6 +159,8 @@ class AutoCaptureForegroundService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 // 用户主动关闭：连低频自检一起取消，关了就别再反复拉起
+                // v1.5.4：主动停用不算「被系统杀死」，清掉存活心跳。
+                ProcessLivenessGuard.setEnabled(applicationContext, false)
                 cancelKeepAlive(applicationContext)
                 stopSelf()
                 return START_NOT_STICKY
@@ -192,6 +199,9 @@ class AutoCaptureForegroundService : Service() {
             }
             val now = System.currentTimeMillis()
             startedSuccessfully = true
+            // v1.5.4：服务真正进入前台 = 自动化在跑，开启存活心跳（冷启动据此判断是否被系统杀过）。
+            ProcessLivenessGuard.setEnabled(applicationContext, true)
+            ProcessLivenessGuard.beat(applicationContext, now)
             // 协程内异常必须自己兜住：未捕获异常会直接让进程崩溃（服务场景尤甚）
             scope.launch {
                 runCatching { automationSettings.markServiceStarted(now) }
@@ -585,6 +595,7 @@ class AutoCaptureForegroundService : Service() {
             val shouldDisable = settings.recordServiceStartFailure(nowMillis)
             if (shouldDisable) {
                 settings.setEnabled(false)
+                ProcessLivenessGuard.setEnabled(context.applicationContext, false)
                 cancelKeepAlive(context.applicationContext)
                 showAutoDisabledNotice(context.applicationContext)
             }

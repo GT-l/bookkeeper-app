@@ -4,6 +4,7 @@ import com.azu.bookkeeper.core.AppError
 import com.azu.bookkeeper.core.DateTimeUtils
 import com.azu.bookkeeper.core.Result
 import com.azu.bookkeeper.core.composeRemark
+import com.azu.bookkeeper.automation.capture.DouyinVideoFeedGuard
 import com.azu.bookkeeper.automation.capture.RefundPageGuard
 import com.azu.bookkeeper.automation.classify.PurposeTagResolver
 import com.azu.bookkeeper.automation.dedup.DuplicateRules
@@ -80,6 +81,13 @@ class AutoRecordUseCase @Inject constructor(
                 AppError.Validation(code = "E_AUTO_REFUND", userMessage = "识别到退款页面，请用资金往来 → 退款管理登记")
             )
         }
+        // v1.5.4：所有自动入账的最后一道兜底——抖音视频流（别人晒的订单截图）绝不自动记账。
+        // 通知栏一键识屏 / 摇一摇 / 已学习页面旁路都汇聚到这里，漏判在上游也不会落成错误账单。
+        if (rawText.isNotBlank() && DouyinVideoFeedGuard.shouldSkip(sourcePackage, rawText)) {
+            return Result.Error(
+                AppError.Validation(code = "E_AUTO_DOUYIN_FEED", userMessage = "识别到抖音视频页面，不作为你的订单记账")
+            )
+        }
         val bookId = resolveBookId()
         if (bookId <= 0L) {
             return Result.Error(
@@ -89,7 +97,13 @@ class AutoRecordUseCase @Inject constructor(
         // v1.5.3：用途匹配优先用标注页选过的标签，其次匹配用户自己建的标签名。
         // 匹配不到时行为与旧版完全一致（关键词 → 默认分类 → 其他）。
         val purposeTag = resolvePurposeTag(bookId, sourcePackage, rawText, merchant, goods)
-        val categoryId = resolveCategoryId(bookId, merchant, goods, rawText, purposeTag)
+        // v1.5.4：标注页选的「软件现有用途（分类）」——页面没有提示词时直接用它归类。
+        val annotatedCategoryId = if (sourcePackage.isBlank() || rawText.isBlank()) 0L else runCatching {
+            annotations.findForPage(sourcePackage, rawText)?.purposeTagId ?: 0L
+        }.getOrDefault(0L)
+        val categoryId = resolveCategoryId(
+            bookId, merchant, goods, rawText, purposeTag, annotatedCategoryId
+        )
         val accountId = resolveAccountId(bookId)
 
         val bill = Bill(
@@ -190,7 +204,8 @@ class AutoRecordUseCase @Inject constructor(
         merchant: String,
         goods: String,
         rawText: String,
-        purposeTag: Tag?
+        purposeTag: Tag?,
+        annotatedCategoryId: Long = 0L
     ): Long {
         var categories = runCatching {
             categoryRepository.observeByBook(bookId, CategoryKind.EXPENSE).first()
@@ -201,7 +216,12 @@ class AutoRecordUseCase @Inject constructor(
                 categoryRepository.observeByBook(bookId, CategoryKind.EXPENSE).first()
             }.getOrDefault(emptyList())
         }
-        // 1) v1.5.3：用途标签 → 用户同标签账单最近用过的分类（最贴近用户自己的口径）
+        // 1) v1.5.4：页面没有提示词可代表用途时，直接用标注页选的「软件现有用途（分类）」。
+        //    这是用户明确教过这一页的结果，优先级高于标签 / 关键词推断。
+        if (annotatedCategoryId > 0L && categories.any { it.categoryId == annotatedCategoryId }) {
+            return annotatedCategoryId
+        }
+        // 2) v1.5.3：用途标签 → 用户同标签账单最近用过的分类（最贴近用户自己的口径）
         if (purposeTag != null) {
             val byName = PurposeTagResolver.categoryIdByName(
                 purposeTag.name, categories.map { it.categoryId to it.name }

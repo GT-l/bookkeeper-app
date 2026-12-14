@@ -135,6 +135,14 @@ class CaptureCoordinator @Inject constructor(
             Timber.d("internal transfer skipped eventId=%d scene=%s", event.eventId, event.sceneType)
             return@withContext
         }
+
+        // v1.5.4：抖音视频流门禁——别人晒的订单截图带「实付 / 订单号」，冻结词表会判 SUCCESS，
+        // 但用户在刷视频不是在付款。这里在写库前整轮拦掉，不发通知、不建单。
+        if (DouyinVideoFeedGuard.shouldSkip(event.packageName, event.rawText)) {
+            captureDao.markStatus(event.eventId, CaptureEventStatus.DISCARDED.code)
+            Timber.d("douyin video feed skipped eventId=%d pkg=%s", event.eventId, event.packageName)
+            return@withContext
+        }
         val accounts = accountRepository.observeAll(bookId).first()
         val threshold = automationSettings.ocrThreshold.first()
 
@@ -260,15 +268,18 @@ class CaptureCoordinator @Inject constructor(
         )
         val ruleHit = if (smsAccountId > 0L) baseRuleHit.copy(accountId = smsAccountId) else baseRuleHit
 
-        // v1.5.3：订单用途识别。先认用户在标注页选过的标签，再认用户自己建的标签名；
-        // 关键词规则命中时分类仍以规则为准，标签只补「未知用途」的缺口并随账单落库。
-        val purposeTagName = if (event.packageName.isBlank() || event.rawText.isBlank()) "" else runCatching {
-            annotations.findForPage(event.packageName, event.rawText)?.purposeTagName.orEmpty()
-        }.getOrDefault("")
+        // v1.5.4：订单用途识别。标注页选的用途现在是「软件里现有的分类」，
+        // 页面没有提示词可归类时直接用它；仍保留标签匹配作为「已知标签名」的补充。
+        // v1.5.4：页面没有提示词时，优先用标注页选过的分类（按 id 直接用），
+        // 关键词规则命中时仍以规则为准；这一步只补「未知用途」的缺口。
+        val savedAnnotation = if (event.packageName.isBlank() || event.rawText.isBlank()) null else runCatching {
+            annotations.findForPage(event.packageName, event.rawText)
+        }.getOrNull()
+        val annotatedCategoryId = savedAnnotation?.purposeTagId?.takeIf { it > 0L } ?: 0L
         val purposeTags = runCatching { tagRepository.observeByBook(bookId).first() }
             .getOrDefault(emptyList())
         val purposeText = listOf(fields.merchant, displayRemark, event.rawText).joinToString("\n")
-        val purposeTag = PurposeTagResolver.match(purposeTags, purposeText, purposeTagName)
+        val purposeTag = PurposeTagResolver.match(purposeTags, purposeText, savedAnnotation?.purposeTagName.orEmpty())
 
         // 5) 六因子置信度：文本源（读屏/通知/短信）OCR 因子取 1.0
         // v1.3.0：页面识别明确为「支付成功页」时给加成——读屏链路已用 className /
@@ -345,7 +356,8 @@ class CaptureCoordinator @Inject constructor(
             billType = billType,
             merchant = displayRemark,
             billTime = fields.billTime,
-            categoryId = ruleHit.categoryId.takeIf { it > 0L }
+            categoryId = annotatedCategoryId.takeIf { it > 0L } // v1.5.4：标注页选的现有用途优先
+                ?: ruleHit.categoryId.takeIf { it > 0L }
                 ?: purposeTag?.let {
                     categoryIdForPurposeTag(
                         bookId, it,

@@ -10,13 +10,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -26,6 +31,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +49,9 @@ import com.azu.bookkeeper.core.Money
 import com.azu.bookkeeper.domain.model.BillType
 import com.azu.bookkeeper.domain.usecase.stats.StatsGranularity
 import com.azu.bookkeeper.ui.common.AppTopBar
+import com.azu.bookkeeper.ui.common.CuteOutlinedButton
+import com.azu.bookkeeper.ui.common.CutePrimaryButton
+import com.azu.bookkeeper.ui.common.CuteTextField
 import com.azu.bookkeeper.ui.common.EmptyState
 import com.azu.bookkeeper.ui.common.SoftCard
 import com.azu.bookkeeper.ui.home.BillRow
@@ -96,7 +107,11 @@ fun StatisticsScreen(
                 )
             }
         ) { padding ->
-            if (state.drillBills.isEmpty()) {
+            if (state.isOtherExpenseDrill) {
+                Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                    OtherExpenseDrillList(state = state, viewModel = viewModel, navController = navController)
+                }
+            } else if (state.drillBills.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize().padding(padding)) {
                     EmptyState("该条件下没有账单")
                 }
@@ -247,6 +262,293 @@ fun StatisticsScreen(
                 }
             }
         }
+    }
+}
+
+/**
+ * v1.5.5：其他支出（未识别用途）明细页。
+ * 顶部「自动分类」用当前学到的页面标注 / 历史同类 / 关键词规则 / 分类名重新识别，
+ * 结果逐条可取消，确认后应用并记住标注；下方剩余账单可多选后批量加到同一个用途，
+ * 支持现场新建本账本还没有的用途（分类）。
+ */
+@Composable
+private fun OtherExpenseDrillList(
+    state: StatisticsViewModel.UiState,
+    viewModel: StatisticsViewModel,
+    navController: NavController
+) {
+    val r = state.reclassify
+    val remaining = state.remainingBills
+    val selectedRemaining = remaining.filter { it.billId in r.selectedIds }
+    val acceptedCount = r.suggestions.count { it.accepted }
+    val allRemainingSelected = remaining.isNotEmpty() && remaining.all { it.billId in r.selectedIds }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)
+    ) {
+        item {
+            SoftCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "这些账单还没识别出用途。先用已学的页面标注、历史同类和规则自动判断，确认后应用；不对的可以单条取消。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CutePrimaryButton(
+                            onClick = viewModel::runAutoClassify,
+                            enabled = !r.running && !r.busy && state.drillBills.isNotEmpty()
+                        ) {
+                            Text(
+                                when {
+                                    r.running -> "识别中…"
+                                    r.ran -> "重新自动分类"
+                                    else -> "自动分类"
+                                }
+                            )
+                        }
+                        Text(
+                            "${state.drillBills.size} 笔其他支出",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    r.message?.let { message ->
+                        Text(
+                            message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    if (r.suggestions.isNotEmpty()) {
+                        Text(
+                            "识别结果（取消勾选 = 不采纳这条）",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+
+        if (r.suggestions.isNotEmpty()) {
+            items(items = r.suggestions, key = { "sg-${it.billId}" }) { item ->
+                SoftCard(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    flat = true
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = item.accepted,
+                            onCheckedChange = { viewModel.toggleSuggestion(item.billId) }
+                        )
+                        Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                            Text(
+                                item.remark.ifBlank { "未填写备注" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                "${Money.format(item.amountFen)} · ${DateTimeUtils.format(item.billTime, "MM-dd HH:mm")}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "识别为「${item.categoryName}」 · ${item.reason}" + if (item.accepted) "" else " · 已取消",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (item.accepted) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CutePrimaryButton(
+                        onClick = viewModel::applyAcceptedSuggestions,
+                        enabled = acceptedCount > 0 && !r.busy,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (r.busy) "处理中…" else "应用已确认的 $acceptedCount 笔")
+                    }
+                    CuteOutlinedButton(
+                        onClick = viewModel::cancelAllSuggestions,
+                        enabled = !r.busy && r.suggestions.any { it.accepted }
+                    ) {
+                        Text("全部取消")
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "待归类 ${remaining.size} 笔",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                if (remaining.isNotEmpty()) {
+                    TextButton(onClick = viewModel::toggleSelectAllRemaining) {
+                        Text(if (allRemainingSelected) "取消全选" else "全选")
+                    }
+                }
+            }
+        }
+
+        if (remaining.isNotEmpty()) {
+            item {
+                CutePrimaryButton(
+                    onClick = viewModel::openPurposePicker,
+                    enabled = selectedRemaining.isNotEmpty() && !r.busy,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        if (selectedRemaining.isEmpty()) "添加到同一用途"
+                        else "添加到同一用途（已选 ${selectedRemaining.size} 笔）"
+                    )
+                }
+            }
+            items(items = remaining, key = { "rm-${it.billId}" }) { bill ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = bill.billId in r.selectedIds,
+                        onCheckedChange = { viewModel.toggleRemainingBill(bill.billId) }
+                    )
+                    BillRow(
+                        bill = bill,
+                        onClick = { navController.navigate(Screen.billDetail(bill.billId)) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        } else if (state.drillBills.isEmpty()) {
+            item {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "该条件下没有账单",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else if (r.suggestions.isEmpty() && r.ran && !r.running) {
+            item {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "这些账单已全部处理完",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+
+    if (r.showPurposePicker) {
+        PurposePickerDialog(state = state, viewModel = viewModel)
+    }
+}
+
+@Composable
+private fun PurposePickerDialog(
+    state: StatisticsViewModel.UiState,
+    viewModel: StatisticsViewModel
+) {
+    var showCreate by remember { mutableStateOf(false) }
+    var newName by remember { mutableStateOf("") }
+    val currentId = state.drill?.categoryId ?: -1L
+    val choices = state.expenseCategories.filter { it.categoryId != currentId }
+
+    if (showCreate) {
+        AlertDialog(
+            onDismissRequest = { showCreate = false },
+            title = { Text("新建用途分类") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "软件里还没有这个用途。新建后会把勾选的 ${state.reclassify.selectedIds.size} 笔都归到它，并记住这次标注。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    CuteTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        label = "用途名称",
+                        placeholder = "例如：咖啡、宠物、打车",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = newName.isNotBlank(),
+                    onClick = {
+                        val name = newName.trim()
+                        showCreate = false
+                        newName = ""
+                        viewModel.createAndApplyPurpose(name)
+                    }
+                ) { Text("新建并归类") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreate = false }) { Text("返回") }
+            }
+        )
+    } else {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissPurposePicker,
+            title = { Text("添加到同一用途") },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    CuteOutlinedButton(
+                        onClick = { showCreate = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("＋ 新建用途") }
+                    choices.forEach { category ->
+                        TextButton(
+                            onClick = { viewModel.applyBatchPurpose(category.categoryId, category.name) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(category.name) }
+                    }
+                    if (choices.isEmpty()) {
+                        Text(
+                            "还没有可用的支出分类，点上面新建一个。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::dismissPurposePicker) { Text("取消") }
+            }
+        )
     }
 }
 

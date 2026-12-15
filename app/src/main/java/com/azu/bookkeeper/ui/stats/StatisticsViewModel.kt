@@ -13,6 +13,7 @@ import com.azu.bookkeeper.core.getOrDefault
 import com.azu.bookkeeper.core.getOrNull
 import com.azu.bookkeeper.domain.model.Bill
 import com.azu.bookkeeper.domain.model.BillType
+import com.azu.bookkeeper.domain.model.Category
 import com.azu.bookkeeper.domain.model.CategoryKind
 import com.azu.bookkeeper.domain.model.StatisticsBundle
 import com.azu.bookkeeper.domain.repository.BillRepository
@@ -20,6 +21,7 @@ import com.azu.bookkeeper.domain.repository.BookRepository
 import com.azu.bookkeeper.domain.repository.CategoryRepository
 import com.azu.bookkeeper.domain.repository.SettingsRepository
 import com.azu.bookkeeper.domain.repository.TagRepository
+import com.azu.bookkeeper.domain.usecase.bill.PurposeReclassifyUseCase
 import com.azu.bookkeeper.domain.usecase.stats.GetStatisticsUseCase
 import com.azu.bookkeeper.domain.usecase.stats.StatsGranularity
 import com.azu.bookkeeper.ui.stats.component.TrendMode
@@ -37,6 +39,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+
+/** 「其他支出」默认分类名：统计下钻到这里时开启自动分类工具。 */
+private const val OTHER_EXPENSE_NAME = "其他支出"
 
 /** 统计时间范围。 */
 enum class StatsRange(val label: String) {
@@ -62,6 +67,29 @@ data class StatsDrillDown(
     val endMillis: Long = Long.MAX_VALUE
 )
 
+/** 其他支出界面「自动分类」的一条建议；accepted=false 表示用户取消了这条识别。 */
+data class ReclassifySuggestion(
+    val billId: Long,
+    val remark: String,
+    val amountFen: Long,
+    val billTime: Long,
+    val categoryId: Long,
+    val categoryName: String,
+    val reason: String,
+    val accepted: Boolean = true
+)
+
+/** 其他支出界面的自动分类 / 快速添加状态。 */
+data class ReclassifyState(
+    val running: Boolean = false,
+    val ran: Boolean = false,
+    val suggestions: List<ReclassifySuggestion> = emptyList(),
+    val selectedIds: Set<Long> = emptySet(),
+    val busy: Boolean = false,
+    val showPurposePicker: Boolean = false,
+    val message: String? = null
+)
+
 /** 统计页状态源；转账与余额调整一律不计入收支统计。 */
 @HiltViewModel
 class StatisticsViewModel @Inject constructor(
@@ -71,7 +99,8 @@ class StatisticsViewModel @Inject constructor(
     private val bookRepository: BookRepository,
     private val categoryRepository: CategoryRepository,
     private val tagRepository: TagRepository,
-    private val settings: SettingsRepository
+    private val settings: SettingsRepository,
+    private val purposeReclassify: PurposeReclassifyUseCase
 ) : ViewModel() {
 
     data class UiState(
@@ -85,15 +114,33 @@ class StatisticsViewModel @Inject constructor(
         val customEnd: Long = DateTimeUtils.endOfMonth(DateTimeUtils.nowMillis()),
         val bundle: StatisticsBundle = StatisticsBundle(),
         val categoryNames: Map<Long, String> = emptyMap(),
+        val expenseCategories: List<Category> = emptyList(),
         val tagNames: Map<Long, String> = emptyMap(),
         val bills: List<Bill> = emptyList(),
         val drill: StatsDrillDown? = null,
         val drillBills: List<Bill> = emptyList(),
+        val reclassify: ReclassifyState = ReclassifyState(),
         val captureRequest: Long = 0L,
         val message: String? = null
     ) {
         val bounds: Pair<Long, Long>
             get() = rangeBounds(range, customStart, customEnd)
+
+        /** 当前下钻是否就是「支出 · 其他支出」（或未分类 categoryId=0）：只有这里显示自动分类工具。 */
+        val isOtherExpenseDrill: Boolean
+            get() {
+                val target = drill ?: return false
+                if (target.type != BillType.EXPENSE) return false
+                val id = target.categoryId ?: return false
+                return id == 0L || categoryNames[id] == OTHER_EXPENSE_NAME
+            }
+
+        /** 当前列表里还没被自动分类建议覆盖（或建议被取消）的账单：供多选快速添加用途。 */
+        val remainingBills: List<Bill>
+            get() {
+                val acceptedIds = reclassify.suggestions.filter { it.accepted }.map { it.billId }.toSet()
+                return drillBills.filter { it.billId !in acceptedIds }
+            }
 
         fun withCustomRange(start: Long, end: Long): UiState = copy(
             customStart = start,
@@ -131,7 +178,8 @@ class StatisticsViewModel @Inject constructor(
                             bundle = StatisticsBundle(),
                             bills = emptyList(),
                             drill = null,
-                            drillBills = emptyList()
+                            drillBills = emptyList(),
+                            reclassify = ReclassifyState()
                         )
                     }
                 }
@@ -158,12 +206,16 @@ class StatisticsViewModel @Inject constructor(
             StatsRange.WEEK -> StatsGranularity.DAY
             else -> StatsGranularity.DAY
         }
-        _uiState.update { it.copy(range = range, granularity = granularity, drill = null, drillBills = emptyList()) }
+        _uiState.update { it.copy(range = range, granularity = granularity, drill = null, drillBills = emptyList(), reclassify = ReclassifyState()) }
         scheduleLoad()
     }
 
     fun setCustomRange(startMillis: Long, endMillis: Long) {
-        _uiState.update { it.withCustomRange(startMillis, endMillis).copy(drill = null, drillBills = emptyList()) }
+        _uiState.update {
+            it.withCustomRange(startMillis, endMillis).copy(
+                drill = null, drillBills = emptyList(), reclassify = ReclassifyState()
+            )
+        }
         scheduleLoad()
     }
 
@@ -237,11 +289,264 @@ class StatisticsViewModel @Inject constructor(
         drill(StatsDrillDown("时间 · ${DateTimeUtils.format(point.bucketStart, "yyyy-MM-dd")}", startMillis = point.bucketStart, endMillis = end))
     }
 
-    fun closeDrill() = _uiState.update { it.copy(drill = null, drillBills = emptyList()) }
+    fun closeDrill() = _uiState.update {
+        it.copy(drill = null, drillBills = emptyList(), reclassify = ReclassifyState())
+    }
 
     fun dismissMessage() = _uiState.update { it.copy(message = null) }
 
+    // ---------- v1.5.5：其他支出界面的自动分类 + 快速添加用途 ----------
+
+    /** 用当前学到的算法重新识别当前其他支出列表里的用途，输出可逐条取消的建议。 */
+    fun runAutoClassify() {
+        val state = _uiState.value
+        val target = state.drill ?: return
+        if (!state.isOtherExpenseDrill || state.reclassify.running || state.reclassify.busy) return
+        val bills = state.drillBills
+        if (bills.isEmpty()) {
+            _uiState.update {
+                it.copy(reclassify = it.reclassify.copy(message = "当前列表没有其他支出账单"))
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                reclassify = it.reclassify.copy(
+                    running = true,
+                    ran = true,
+                    suggestions = emptyList(),
+                    selectedIds = emptySet(),
+                    message = null
+                )
+            )
+        }
+        viewModelScope.launch {
+            val suggestions = runCatching {
+                purposeReclassify.suggest(state.bookId, bills, target.categoryId ?: 0L)
+            }.getOrNull().orEmpty()
+            _uiState.update { current ->
+                val byId = current.drillBills.associateBy { it.billId }
+                current.copy(
+                    reclassify = current.reclassify.copy(
+                        running = false,
+                        suggestions = suggestions.mapNotNull { item ->
+                            val bill = byId[item.billId] ?: return@mapNotNull null
+                            ReclassifySuggestion(
+                                billId = bill.billId,
+                                remark = bill.remark,
+                                amountFen = bill.amountFen,
+                                billTime = bill.billTime,
+                                categoryId = item.categoryId,
+                                categoryName = item.categoryName,
+                                reason = item.reason
+                            )
+                        },
+                        message = if (suggestions.isEmpty()) {
+                            "没有识别出新的用途，可在下方多选后快速添加"
+                        } else {
+                            "识别出 ${suggestions.size} 笔建议，取消不对的再应用"
+                        }
+                    )
+                )
+            }
+        }
+    }
+
+    /** 单条取消 / 恢复某条识别结果。 */
+    fun toggleSuggestion(billId: Long) {
+        _uiState.update { current ->
+            current.copy(
+                reclassify = current.reclassify.copy(
+                    suggestions = current.reclassify.suggestions.map { item ->
+                        if (item.billId == billId) item.copy(accepted = !item.accepted) else item
+                    }
+                )
+            )
+        }
+    }
+
+    fun cancelAllSuggestions() {
+        _uiState.update { current ->
+            current.copy(
+                reclassify = current.reclassify.copy(
+                    suggestions = current.reclassify.suggestions.map { it.copy(accepted = false) }
+                )
+            )
+        }
+    }
+
+    /** 应用勾选确认的识别结果，并把用户的确认写进页面标注（记住用户标注）。 */
+    fun applyAcceptedSuggestions() {
+        val state = _uiState.value
+        if (state.reclassify.busy || state.reclassify.running) return
+        val accepted = state.reclassify.suggestions.filter { it.accepted }
+        if (accepted.isEmpty()) {
+            _uiState.update {
+                it.copy(reclassify = it.reclassify.copy(message = "没有勾选要应用的识别结果"))
+            }
+            return
+        }
+        val billsById = state.drillBills.associateBy { it.billId }
+        _uiState.update { it.copy(reclassify = it.reclassify.copy(busy = true, message = null)) }
+        viewModelScope.launch {
+            var updated = 0
+            var learned = 0
+            accepted.groupBy { it.categoryId to it.categoryName }.forEach { (category, items) ->
+                val bills = items.mapNotNull { billsById[it.billId] }
+                val result = runCatching {
+                    purposeReclassify.applyCategory(state.bookId, bills, category.first, category.second)
+                }.getOrNull()
+                if (result != null) {
+                    updated += result.updated
+                    learned += result.learned
+                }
+            }
+            val detail = if (learned > 0) "，已记住 $learned 条页面标注" else ""
+            _uiState.update { current ->
+                current.copy(
+                    reclassify = current.reclassify.copy(
+                        busy = false,
+                        suggestions = emptyList(),
+                        selectedIds = emptySet(),
+                        message = "已归类 $updated 笔$detail"
+                    )
+                )
+            }
+            reloadAndRedrill()
+        }
+    }
+
+    fun toggleRemainingBill(billId: Long) {
+        _uiState.update { current ->
+            val selected = current.reclassify.selectedIds
+            current.copy(
+                reclassify = current.reclassify.copy(
+                    selectedIds = if (billId in selected) selected - billId else selected + billId
+                )
+            )
+        }
+    }
+
+    /** 全选 / 取消全选下方待归类的账单。 */
+    fun toggleSelectAllRemaining() {
+        _uiState.update { current ->
+            val all = current.remainingBills.map { it.billId }.toSet()
+            val selected = current.reclassify.selectedIds
+            current.copy(
+                reclassify = current.reclassify.copy(
+                    selectedIds = if (all.isNotEmpty() && all.all { it in selected }) emptySet() else all
+                )
+            )
+        }
+    }
+
+    fun openPurposePicker() {
+        if (_uiState.value.reclassify.selectedIds.isEmpty()) {
+            _uiState.update {
+                it.copy(reclassify = it.reclassify.copy(message = "先勾选要归到同一用途的账单"))
+            }
+            return
+        }
+        _uiState.update { it.copy(reclassify = it.reclassify.copy(showPurposePicker = true, message = null)) }
+    }
+
+    fun dismissPurposePicker() {
+        _uiState.update { it.copy(reclassify = it.reclassify.copy(showPurposePicker = false)) }
+    }
+
+    /** 把下方勾选的账单批量归到已有的一个分类（用途），并记住用户标注。 */
+    fun applyBatchPurpose(categoryId: Long, categoryName: String) {
+        val state = _uiState.value
+        if (state.reclassify.busy) return
+        val chosen = state.remainingBills.filter { it.billId in state.reclassify.selectedIds }
+        if (chosen.isEmpty() || categoryId <= 0L) {
+            _uiState.update {
+                it.copy(reclassify = it.reclassify.copy(showPurposePicker = false, message = "请先勾选账单"))
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                reclassify = it.reclassify.copy(
+                    busy = true, showPurposePicker = false, message = null
+                )
+            )
+        }
+        viewModelScope.launch {
+            val result = runCatching {
+                purposeReclassify.applyCategory(state.bookId, chosen, categoryId, categoryName)
+            }.getOrNull()
+            val updated = result?.updated ?: 0
+            val learned = result?.learned ?: 0
+            val detail = if (learned > 0) "，已记住 $learned 条页面标注" else ""
+            _uiState.update { current ->
+                current.copy(
+                    reclassify = current.reclassify.copy(
+                        busy = false,
+                        selectedIds = emptySet(),
+                        suggestions = current.reclassify.suggestions.filterNot { s ->
+                            s.billId in state.reclassify.selectedIds
+                        },
+                        message = "已把 $updated 笔归到「$categoryName」$detail"
+                    )
+                )
+            }
+            reloadAndRedrill()
+        }
+    }
+
+    /** 快速新建一个本账本还没有的支出分类（用途），建好后自动用于批量归类。 */
+    fun createAndApplyPurpose(rawName: String) {
+        val state = _uiState.value
+        val name = rawName.trim()
+        if (state.reclassify.busy) return
+        if (name.isEmpty()) {
+            _uiState.update { it.copy(reclassify = it.reclassify.copy(message = "请输入用途名称")) }
+            return
+        }
+        if (state.reclassify.selectedIds.isEmpty()) {
+            _uiState.update {
+                it.copy(reclassify = it.reclassify.copy(showPurposePicker = false, message = "请先勾选账单"))
+            }
+            return
+        }
+        _uiState.update { it.copy(reclassify = it.reclassify.copy(busy = true, message = null)) }
+        viewModelScope.launch {
+            val existing = state.expenseCategories.firstOrNull { it.name.trim() == name }
+            val categoryId: Long = existing?.categoryId ?: run {
+                val maxSort = state.expenseCategories.maxOfOrNull { it.sortOrder } ?: 0
+                categoryRepository.insert(
+                    Category(bookId = state.bookId, kind = CategoryKind.EXPENSE, name = name, sortOrder = maxSort + 1)
+                ).getOrNull() ?: 0L
+            }
+            if (categoryId <= 0L) {
+                _uiState.update {
+                    it.copy(reclassify = it.reclassify.copy(busy = false, message = "新建用途失败，请重试"))
+                }
+                return@launch
+            }
+            if (existing == null) {
+                _uiState.update { current ->
+                    current.copy(
+                        expenseCategories = current.expenseCategories +
+                            Category(categoryId = categoryId, bookId = state.bookId, kind = CategoryKind.EXPENSE, name = name),
+                        categoryNames = current.categoryNames + (categoryId to name)
+                    )
+                }
+            }
+            _uiState.update { it.copy(reclassify = it.reclassify.copy(busy = false, showPurposePicker = false)) }
+            applyBatchPurpose(categoryId, name)
+        }
+    }
+
     private fun drill(target: StatsDrillDown) {
+        val filtered = filterDrill(target)
+        _uiState.update {
+            it.copy(drill = target, drillBills = filtered, reclassify = ReclassifyState())
+        }
+    }
+
+    private fun filterDrill(target: StatsDrillDown): List<Bill> {
         val state = _uiState.value
         // 账户下钻要能看到转账流水；其它下钻仍走「统计口径」列表，避免收支被转账污染。
         val source = if (target.accountId != null) {
@@ -249,14 +554,22 @@ class StatisticsViewModel @Inject constructor(
         } else {
             state.bills
         }
-        val filtered = source.filter { bill ->
+        return source.filter { bill ->
             (target.type == null || bill.billType == target.type) &&
                 (target.categoryId == null || bill.categoryId == target.categoryId) &&
                 (target.accountId == null || bill.accountFrom == target.accountId || bill.accountTo == target.accountId) &&
                 (target.tagId == null || target.tagId in bill.tagIds) &&
                 bill.billTime in target.startMillis..target.endMillis
         }
-        _uiState.update { it.copy(drill = target, drillBills = filtered) }
+    }
+
+    /** 分类修改后重新加载账单与统计，并保持当前下钻条件（其他支出列表即时刷新）。 */
+    private suspend fun reloadAndRedrill() {
+        val target = _uiState.value.drill ?: return
+        load()
+        _uiState.update { current ->
+            current.copy(drill = target, drillBills = filterDrill(target))
+        }
     }
 
     private suspend fun load() {
@@ -284,10 +597,18 @@ class StatisticsViewModel @Inject constructor(
             val rawBills = billsDeferred.await().getOrDefault(emptyList())
             allBills = rawBills
             val bills = rawBills.filter { !it.isAdjustment && it.billType != BillType.TRANSFER }
-            val categoryNames = (expenseCategories.await() + incomeCategories.await())
-                .associate { it.categoryId to it.name }
+            val expenseList = expenseCategories.await()
+            val incomeList = incomeCategories.await()
+            val categoryNames = (expenseList + incomeList).associate { it.categoryId to it.name }
             val tagNames = tagsDeferred.await().associate { it.tagId to it.name }
-            _uiState.update { it.copy(bills = bills, categoryNames = categoryNames, tagNames = tagNames) }
+            _uiState.update {
+                it.copy(
+                    bills = bills,
+                    categoryNames = categoryNames,
+                    expenseCategories = expenseList,
+                    tagNames = tagNames
+                )
+            }
         }
     }
 

@@ -15,10 +15,10 @@ interface PageTextAnnotationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: PageTextAnnotationEntity)
 
-    /** 导出配置文件用：只取有用户标注（至少标了金额或方向）的页面，避免空样本污染训练集。 */
+    /** 导出配置文件用：只取有用户标注（至少标了金额 / 方向 / 用途分类）的页面，避免空样本污染训练集。 */
     @Query(
         "SELECT * FROM page_text_annotations " +
-            "WHERE amount_line != '' OR direction != '' " +
+            "WHERE amount_line != '' OR direction != '' OR purpose_tag_id > 0 " +
             "ORDER BY updated_at DESC"
     )
     suspend fun annotatedPages(): List<PageTextAnnotationEntity>

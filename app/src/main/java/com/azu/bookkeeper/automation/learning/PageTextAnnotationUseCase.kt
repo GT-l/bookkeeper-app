@@ -110,6 +110,42 @@ class PageTextAnnotationUseCase @Inject constructor(
         ok
     }
 
+    /**
+     * v1.5.5：只记住「用途（分类）」，用于其他支出界面的自动分类确认 / 快速添加。
+     * 保留该页面已有的金额 / 用途 / 备注 / 方向标注，只覆盖用途分类并累加标注次数；
+     * 这样下次同页面识屏时 [findForPage] 能直接拿到分类，不必再走关键词猜测。
+     */
+    suspend fun rememberPurpose(
+        packageName: String,
+        rawText: String,
+        categoryId: Long,
+        categoryName: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean = withContext(ioDispatcher) {
+        val pkg = packageName.trim()
+        if (pkg.isEmpty() || rawText.isBlank() || categoryId <= 0L) return@withContext false
+        val hash = PageFingerprint.of(pkg, rawText)
+        val existing = runCatching { dao.findByHash(hash) }.getOrNull()
+        val entity = PageTextAnnotationEntity(
+            pageHash = hash,
+            packageName = pkg,
+            rawText = rawText,
+            amountLine = existing?.amountLine.orEmpty(),
+            purposeLine = existing?.purposeLine.orEmpty(),
+            remarkLine = existing?.remarkLine.orEmpty(),
+            direction = existing?.direction.orEmpty(),
+            purposeTagId = categoryId,
+            purposeTagName = categoryName.trim(),
+            annotationCount = (existing?.annotationCount ?: 0) + 1,
+            firstSeenAt = existing?.firstSeenAt?.takeIf { it > 0L } ?: nowMs,
+            updatedAt = nowMs,
+            appVersion = BuildConfig.VERSION_NAME
+        )
+        val ok = runCatching { dao.upsert(entity) }.isSuccess
+        if (!ok) Timber.w("保存用途标注失败 hash=%s", hash)
+        ok
+    }
+
     /** 导出配置文件 JSON（只含有实际标注的页面，避免空样本污染）。 */
     suspend fun exportConfigJson(nowMs: Long = System.currentTimeMillis()): String =
         withContext(ioDispatcher) {

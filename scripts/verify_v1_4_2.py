@@ -49,10 +49,10 @@ db = read("app/src/main/java/com/azu/bookkeeper/data/local/db/BookkeeperDatabase
 db_module = read("app/src/main/java/com/azu/bookkeeper/core/di/DatabaseModule.kt")
 migrations_kt = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migrations.kt")
 
-check("T-VER-01 versionCode 60", "versionCode = 60" in gradle)
-check("T-VER-02 versionName 1.5.4", 'versionName = "1.5.4"' in gradle)
-check("T-VER-03 Release tag v1.5.4", "tag_name: v1.5.4" in workflow)
-check("T-VER-04 Release name 1.5.4", "少花点儿 v1.5.4" in workflow)
+check("T-VER-01 versionCode 61", "versionCode = 61" in gradle)
+check("T-VER-02 versionName 1.5.5", 'versionName = "1.5.5"' in gradle)
+check("T-VER-03 Release tag v1.5.5", "tag_name: v1.5.5" in workflow)
+check("T-VER-04 Release name 1.5.5", "少花点儿 v1.5.5" in workflow)
 check("T-VER-05 DATABASE_VERSION 8", "DATABASE_VERSION = 8" in constants)
 check("T-VER-11 Migration 7→8 存在", os.path.isfile(
     "app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_7_8.kt"))
@@ -632,10 +632,10 @@ check("T-153-PURPOSE-02 自动入账链路消费用途标签",
           "app/src/main/java/com/azu/bookkeeper/domain/usecase/bill/AutoRecordUseCase.kt")
       and "PurposeTagResolver.match" in read(
           "app/src/main/java/com/azu/bookkeeper/automation/capture/CaptureCoordinator.kt"))
-check("T-153-DOC-01 关于页标到 v1.5.4",
-      "v1.5.4 · 最新" in about and "v1.4.2 · 最新" not in about)
-check("T-153-DOC-02 README 标到 v1.5.4",
-      "当前版本 **v1.5.4**" in readme and "versionCode 60" in readme)
+check("T-153-DOC-01 关于页标到 v1.5.5",
+      "v1.5.5 · 最新" in about and "v1.4.2 · 最新" not in about)
+check("T-153-DOC-02 README 标到 v1.5.5",
+      "当前版本 **v1.5.5**" in readme and "versionCode 61" in readme)
 check("T-153-DOC-03 README 静态门禁命令已更新",
       "python3 scripts/verify_v1_4_2.py" in readme
       and "python3 scripts/verify_v1_3_39.py" not in readme)
@@ -682,6 +682,64 @@ check("T-154-LIVE-03 心跳写入前台服务",
           "app/src/main/java/com/azu/bookkeeper/automation/service/AutoCaptureForegroundService.kt"))
 check("T-154-LIVE-04 心跳单测存在", os.path.isfile(
     "app/src/test/java/com/azu/bookkeeper/core/ProcessLivenessGuardTest.kt"))
+
+# ============================================================
+# v1.5.5：其他支出自动分类 / 快速添加用途 / 报销单快速操作
+# ============================================================
+purpose_policy = read(
+    "app/src/main/java/com/azu/bookkeeper/automation/classify/PurposeReclassifyPolicy.kt")
+purpose_use = read(
+    "app/src/main/java/com/azu/bookkeeper/domain/usecase/bill/PurposeReclassifyUseCase.kt")
+stats_vm_new = read(
+    "app/src/main/java/com/azu/bookkeeper/ui/stats/StatisticsViewModel.kt")
+stats_screen_new = read(
+    "app/src/main/java/com/azu/bookkeeper/ui/stats/StatisticsScreen.kt")
+reimburse_screen_new = read(
+    "app/src/main/java/com/azu/bookkeeper/ui/finance/ReimbursementsScreen.kt")
+reimburse_policy = read(
+    "app/src/main/java/com/azu/bookkeeper/domain/usecase/finance/ReimburseQuickSelectPolicy.kt")
+annotation_use_new = read(
+    "app/src/main/java/com/azu/bookkeeper/automation/learning/PageTextAnnotationUseCase.kt")
+
+check("T-155-AUTO-01 自动分类纯函数存在", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/automation/classify/PurposeReclassifyPolicy.kt"))
+check("T-155-AUTO-02 识别优先级完整（页面标注 > 历史同类 > 规则 > 分类名）",
+      "REASON_PAGE" in purpose_policy and "REASON_HISTORY" in purpose_policy
+      and "REASON_RULE" in purpose_policy and "REASON_NAME" in purpose_policy)
+check("T-155-AUTO-03 自动分类用例接入统计页",
+      "PurposeReclassifyUseCase" in stats_vm_new
+      and "runAutoClassify" in stats_vm_new and "applyAcceptedSuggestions" in stats_vm_new
+      and "runAutoClassify" in stats_screen_new)
+check("T-155-AUTO-04 结果可单条取消", "toggleSuggestion" in stats_vm_new
+      and "toggleSuggestion" in stats_screen_new
+      and "cancelAllSuggestions" in stats_vm_new)
+check("T-155-AUTO-05 用户标注落页面标注表",
+      "rememberPurpose" in annotation_use_new
+      and "rememberPurpose" in purpose_use
+      and "purpose_tag_id > 0" in read(
+          "app/src/main/java/com/azu/bookkeeper/data/local/db/dao/PageTextAnnotationDao.kt"))
+check("T-155-QUICK-01 剩余账单多选批量添加同一用途",
+      "remainingBills" in stats_vm_new and "applyBatchPurpose" in stats_vm_new
+      and "添加到同一用途" in stats_screen_new)
+check("T-155-QUICK-02 支持现场新建用途分类",
+      "createAndApplyPurpose" in stats_vm_new
+      and "新建用途" in stats_screen_new
+      and "categoryRepository.insert" in stats_vm_new)
+check("T-155-QUICK-03 自动分类与快速添加单测存在",
+      os.path.isfile("app/src/test/java/com/azu/bookkeeper/automation/classify/PurposeReclassifyPolicyTest.kt"))
+
+check("T-155-REIMB-01 报销单快速选择纯函数存在", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/domain/usecase/finance/ReimburseQuickSelectPolicy.kt"))
+check("T-155-REIMB-02 报销单列表按时间段与用途圈选",
+      "ReimburseQuickSelectPolicy.select" in reimburse_screen_new
+      and "ReimburseTimeRange" in reimburse_screen_new
+      and "setTimeRange" in reimburse_screen_new
+      and "setPurposeFilter" in reimburse_screen_new)
+check("T-155-REIMB-03 报销单批量操作接线",
+      "batchSubmit" in reimburse_screen_new and "batchReceive" in reimburse_screen_new
+      and "batchReject" in reimburse_screen_new and "batchDelete" in reimburse_screen_new)
+check("T-155-REIMB-04 报销单快速选择单测存在", os.path.isfile(
+    "app/src/test/java/com/azu/bookkeeper/domain/usecase/finance/ReimburseQuickSelectPolicyTest.kt"))
 
 # ============================================================
 # 汇总

@@ -6,6 +6,7 @@ import com.azu.bookkeeper.core.Result
 import com.azu.bookkeeper.core.composeRemark
 import com.azu.bookkeeper.automation.capture.DouyinVideoFeedGuard
 import com.azu.bookkeeper.automation.capture.RefundPageGuard
+import com.azu.bookkeeper.automation.classify.PurposeKeywordStore
 import com.azu.bookkeeper.automation.classify.PurposeTagResolver
 import com.azu.bookkeeper.automation.dedup.DuplicateRules
 import com.azu.bookkeeper.automation.learning.PageTextAnnotationUseCase
@@ -196,7 +197,10 @@ class AutoRecordUseCase @Inject constructor(
             annotations.findForPage(sourcePackage, rawText)?.purposeTagName.orEmpty()
         }.getOrDefault("")
         val text = listOf(merchant, goods, rawText).joinToString("\n")
-        return PurposeTagResolver.match(tags, text, preferred)
+        // v1.5.6：文字双向优化——正向标签名 + 反向用户标注喂过的关键词两路投票。
+        // matchBidirectional 内部已包含 preferred 最高优先，单向 match 的旧语义完全保留。
+        val learned = PurposeKeywordStore.allKeywords()
+        return PurposeTagResolver.matchBidirectional(tags, text, preferred, learned)
     }
 
     private suspend fun resolveCategoryId(

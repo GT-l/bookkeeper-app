@@ -2,6 +2,7 @@ package com.azu.bookkeeper.automation.capture
 
 import com.azu.bookkeeper.automation.classify.AccountFallbackPolicy
 import com.azu.bookkeeper.automation.classify.ClassificationRuleEngine
+import com.azu.bookkeeper.automation.classify.PurposeKeywordStore
 import com.azu.bookkeeper.automation.classify.PurposeTagResolver
 import com.azu.bookkeeper.automation.dedup.CaptureEventPruner
 import com.azu.bookkeeper.automation.dedup.DuplicateDetector
@@ -279,7 +280,10 @@ class CaptureCoordinator @Inject constructor(
         val purposeTags = runCatching { tagRepository.observeByBook(bookId).first() }
             .getOrDefault(emptyList())
         val purposeText = listOf(fields.merchant, displayRemark, event.rawText).joinToString("\n")
-        val purposeTag = PurposeTagResolver.match(purposeTags, purposeText, savedAnnotation?.purposeTagName.orEmpty())
+        val purposeTag = PurposeTagResolver.matchBidirectional(
+            purposeTags, purposeText, savedAnnotation?.purposeTagName.orEmpty(),
+            PurposeKeywordStore.allKeywords()
+        )
 
         // 5) 六因子置信度：文本源（读屏/通知/短信）OCR 因子取 1.0
         // v1.3.0：页面识别明确为「支付成功页」时给加成——读屏链路已用 className /

@@ -49,10 +49,10 @@ db = read("app/src/main/java/com/azu/bookkeeper/data/local/db/BookkeeperDatabase
 db_module = read("app/src/main/java/com/azu/bookkeeper/core/di/DatabaseModule.kt")
 migrations_kt = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migrations.kt")
 
-check("T-VER-01 versionCode 61", "versionCode = 61" in gradle)
-check("T-VER-02 versionName 1.5.5", 'versionName = "1.5.5"' in gradle)
-check("T-VER-03 Release tag v1.5.5", "tag_name: v1.5.5" in workflow)
-check("T-VER-04 Release name 1.5.5", "少花点儿 v1.5.5" in workflow)
+check("T-VER-01 versionCode 62", "versionCode = 62" in gradle)
+check("T-VER-02 versionName 1.5.6", 'versionName = "1.5.6"' in gradle)
+check("T-VER-03 Release tag v1.5.6", "tag_name: v1.5.6" in workflow)
+check("T-VER-04 Release name 1.5.6", "少花点儿 v1.5.6" in workflow)
 check("T-VER-05 DATABASE_VERSION 8", "DATABASE_VERSION = 8" in constants)
 check("T-VER-11 Migration 7→8 存在", os.path.isfile(
     "app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_7_8.kt"))
@@ -632,10 +632,10 @@ check("T-153-PURPOSE-02 自动入账链路消费用途标签",
           "app/src/main/java/com/azu/bookkeeper/domain/usecase/bill/AutoRecordUseCase.kt")
       and "PurposeTagResolver.match" in read(
           "app/src/main/java/com/azu/bookkeeper/automation/capture/CaptureCoordinator.kt"))
-check("T-153-DOC-01 关于页标到 v1.5.5",
-      "v1.5.5 · 最新" in about and "v1.4.2 · 最新" not in about)
-check("T-153-DOC-02 README 标到 v1.5.5",
-      "当前版本 **v1.5.5**" in readme and "versionCode 61" in readme)
+check("T-153-DOC-01 关于页标到 v1.5.6",
+      "v1.5.6 · 最新" in about and "v1.4.2 · 最新" not in about)
+check("T-153-DOC-02 README 标到 v1.5.6",
+      "当前版本 **v1.5.6**" in readme and "versionCode 62" in readme)
 check("T-153-DOC-03 README 静态门禁命令已更新",
       "python3 scripts/verify_v1_4_2.py" in readme
       and "python3 scripts/verify_v1_3_39.py" not in readme)

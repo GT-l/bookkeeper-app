@@ -1,6 +1,7 @@
 package com.azu.bookkeeper.automation.learning
 
 import com.azu.bookkeeper.BuildConfig
+import com.azu.bookkeeper.automation.classify.PurposeKeywordStore
 import com.azu.bookkeeper.automation.feedback.PageFingerprint
 import com.azu.bookkeeper.core.di.IoDispatcher
 import com.azu.bookkeeper.data.local.db.dao.PageTextAnnotationDao
@@ -75,7 +76,11 @@ class PageTextAnnotationUseCase @Inject constructor(
         direction: String,
         purposeTagId: Long = 0L,
         purposeTagName: String = "",
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        /** v1.5.6：商品行（多选），不落库，只喂用途反向词库辅助识别。 */
+        goodsLines: List<String> = emptyList(),
+        /** v1.5.6：行号 → 字段角色，只进进程内位置先验，不写数据库。 */
+        lineRoles: Map<Int, String> = emptyMap()
     ): Boolean = withContext(ioDispatcher) {
         val pkg = packageName.trim()
         if (pkg.isEmpty() || rawText.isBlank()) return@withContext false
@@ -83,9 +88,12 @@ class PageTextAnnotationUseCase @Inject constructor(
         val normalizedPurpose = TextAnnotationPolicy.normalizeLine(rawText, purposeLine)
         val normalizedRemark = TextAnnotationPolicy.normalizeLine(rawText, remarkLine)
         val normalizedDirection = TextAnnotationPolicy.normalizeDirection(direction)
+        // v1.5.6：只标了用途分类 / 商品也算有效标注（新标注页「用途」单选 + 商品多选）。
+        val hasPurposeCategory = purposeTagId > 0L || purposeTagName.isNotBlank()
+        val hasGoods = goodsLines.any { it.isNotBlank() }
         if (!TextAnnotationPolicy.isUsable(
                 normalizedAmount, normalizedPurpose, normalizedRemark, normalizedDirection
-            )
+            ) && !hasPurposeCategory && !hasGoods
         ) return@withContext false
 
         val hash = PageFingerprint.of(pkg, rawText)
@@ -107,6 +115,21 @@ class PageTextAnnotationUseCase @Inject constructor(
         )
         val ok = runCatching { dao.upsert(entity) }.isSuccess
         if (!ok) Timber.w("保存页面文字标注失败 hash=%s", hash)
+        if (ok) {
+            // v1.5.6：位置与商品都只进进程内学习层，不写库——用户拍板「位置不存数据库」。
+            // 落库失败时也不喂学习层，保证「记住的识别方式」与「位置加速」一致。
+            if (lineRoles.isNotEmpty()) {
+                AnnotationPositionTracker.learn(hash, TextAnnotationPolicy.splitLines(rawText), lineRoles)
+            }
+            if (purposeTagName.isNotBlank()) {
+                // 正向把用途行的词 + 商品行的词都记到该用途名下，供下次反向命中。
+                val seeds = listOf(normalizedPurpose, normalizedRemark)
+                    .plus(goodsLines.map { TextAnnotationPolicy.normalizeLine(rawText, it) })
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+                if (seeds.isNotBlank()) PurposeKeywordStore.learn(purposeTagName, seeds)
+            }
+        }
         ok
     }
 

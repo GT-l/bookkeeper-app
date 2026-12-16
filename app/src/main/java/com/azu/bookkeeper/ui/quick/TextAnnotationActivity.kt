@@ -15,21 +15,23 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import com.azu.bookkeeper.automation.learning.AnnotationPositionTracker
 import com.azu.bookkeeper.automation.learning.PageTextAnnotationUseCase
 import com.azu.bookkeeper.automation.learning.TextAnnotationPolicy
 import com.azu.bookkeeper.core.getOrNull
@@ -63,16 +66,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * v1.5.1：识屏文字逐行标注界面。
+ * 识屏文字标注界面。
  *
- * 触发时机（v1.5.2 改：从「记错了」挪到「编辑」）：
- * 1) 自动记账成功卡点「改一下」→ 先列出识别文字让用户标哪行是金额/用途/备注、是支付还是收款，
- *    保存后继续进入 BillEdit 编辑这笔；点「记错了」不再进本界面；
+ * 触发时机：
+ * 1) 自动记账成功卡点「改一下」→ 先让用户按字段教它识别，保存后继续进入 BillEdit 编辑这笔；
  * 2) 主动识屏「有文字但抽不到金额」→ 同样进入本界面，用户标完即可存为下次识别依据。
  *
- * v1.5.4：用途选择区改为「软件里现有的用途（分类 Category）」——不是用户自建标签。
- * 列出当前账本已有的支出分类，可现场「添加用途」直接建一个分类；
- * 选中的分类随标注落库，下次同页面识屏若没有可匹配的提示词，直接用它归类，避免落「其他」。
+ * v1.5.6：从「每一行贴一个角色标签」改成「按数据库关键字段去识别结果里选」——
+ * 界面按字段分组（金额 / 用途文字 / 商品 / 备注 / 用途分类 / 收支方向），每组列出识别到的行，
+ * 用户从行里挑。金额、用途文字、用途分类、收支方向单选；商品、备注多选（选中顺序即拼接顺序）。
+ * 每行显示时带行号，用户选的「第几行是什么」同时喂给进程内位置先验，下次同页面优先按该位置抽。
+ *
+ * 用途分类仍是软件里现有的支出分类（可现场「添加用途」建一个），选中的分类落库；
+ * 用途行 / 商品行的词喂给用途反向词库，下次账单只写商品名也能反查到用途。
  */
 class TextAnnotationActivity : ComponentActivity() {
 
@@ -106,8 +112,11 @@ class TextAnnotationActivity : ComponentActivity() {
                     categoryRepository = entry.categoryRepository(),
                     settings = entry.settingsRepository(),
                     books = entry.bookRepository(),
-                    onSave = { amount, purpose, remark, direction, purposeTagId, purposeTagName ->
-                        save(amount, purpose, remark, direction, purposeTagId, purposeTagName)
+                    onSave = { amount, purpose, remark, direction, purposeTagId, purposeTagName, goodsLines, lineRoles ->
+                        save(
+                            amount, purpose, remark, direction, purposeTagId, purposeTagName,
+                            goodsLines, lineRoles
+                        )
                     },
                     onSkip = { finish() }
                 )
@@ -121,7 +130,9 @@ class TextAnnotationActivity : ComponentActivity() {
         remark: String,
         direction: String,
         purposeTagId: Long,
-        purposeTagName: String
+        purposeTagName: String,
+        goodsLines: List<String>,
+        lineRoles: Map<Int, String>
     ) {
         // 用户是显式点进来标注的，不受全局识屏暂停影响（暂停只拦自动识别）。
         val useCase = runCatching {
@@ -135,7 +146,9 @@ class TextAnnotationActivity : ComponentActivity() {
         lifecycleScope.launch {
             val ok = useCase.save(
                 packageName, rawText, amount, purpose, remark, direction,
-                purposeTagId, purposeTagName
+                purposeTagId, purposeTagName,
+                goodsLines = goodsLines,
+                lineRoles = lineRoles
             )
             Toast.makeText(
                 this@TextAnnotationActivity,
@@ -185,7 +198,17 @@ interface TextAnnotationEntryPoint {
     fun bookRepository(): BookRepository
 }
 
-private enum class LineRole { NONE, AMOUNT, PURPOSE, REMARK }
+/** 标注页保存回调的完整字段集，避免 8 个位置参数在 lambda 里对错顺序。 */
+private data class AnnotationDraft(
+    val amount: String,
+    val purpose: String,
+    val remark: String,
+    val direction: String,
+    val purposeTagId: Long,
+    val purposeTagName: String,
+    val goodsLines: List<String>,
+    val lineRoles: Map<Int, String>
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -194,10 +217,13 @@ private fun AnnotationScreen(
     categoryRepository: CategoryRepository,
     settings: SettingsRepository,
     books: BookRepository,
-    onSave: (String, String, String, String, Long, String) -> Unit,
+    onSave: (String, String, String, String, Long, String, List<String>, Map<Int, String>) -> Unit,
     onSkip: () -> Unit
 ) {
-    val roles = remember(lines) { mutableStateMapOf<Int, LineRole>() }
+    var amountIndex by remember(lines) { mutableIntStateOf(-1) }
+    var purposeIndex by remember(lines) { mutableIntStateOf(-1) }
+    val goodsPicked = remember(lines) { mutableStateMapOf<Int, Boolean>() }
+    val remarkPicked = remember(lines) { mutableStateMapOf<Int, Boolean>() }
     var direction by remember { mutableStateOf(TextAnnotationPolicy.DIRECTION_EXPENSE) }
     var bookId by remember { mutableLongStateOf(0L) }
     var categories by remember { mutableStateOf(emptyList<Category>()) }
@@ -206,8 +232,8 @@ private fun AnnotationScreen(
     var newPurposeName by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
-    // v1.5.4：用途取默认账本里**已有的分类**，不是用户自建标签；加载失败不阻断逐行标注。
-    androidx.compose.runtime.LaunchedEffect(Unit) {
+    // 用途取默认账本里已有的分类；加载失败不阻断逐字段标注。
+    LaunchedEffect(Unit) {
         val resolvedBookId = withContext(Dispatchers.IO) {
             settings.defaultBookId.first().takeIf { it > 0L }
                 ?: books.findDefault().getOrNull()?.bookId
@@ -233,81 +259,89 @@ private fun AnnotationScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                "点每一行右边的标签，告诉它这行是什么。下次同样的页面就会照你说的认。",
+                "每一行前面是它在屏幕上的位置。按下面的字段，从识别到的行里挑出对应的内容，下次同页面就能照着认。",
                 style = MaterialTheme.typography.bodyMedium
             )
-            Text("1. 逐行标注", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            lines.forEachIndexed { index, line ->
-                val role = roles[index] ?: LineRole.NONE
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = line,
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyMedium
+
+            FieldSection("1. 金额（选一行）") {
+                LineChips(
+                    lines = lines,
+                    selectedIndex = amountIndex,
+                    digitOnly = true,
+                    onToggle = { i -> amountIndex = if (amountIndex == i) -1 else i }
+                )
+            }
+
+            FieldSection("2. 用途文字（选一行，比如商户 / 商品名）") {
+                LineChips(
+                    lines = lines,
+                    selectedIndex = purposeIndex,
+                    onToggle = { i -> purposeIndex = if (purposeIndex == i) -1 else i }
+                )
+            }
+
+            FieldSection("3. 商品 / 购买内容（可多选）") {
+                MultiLineChips(lines, goodsPicked)
+            }
+
+            FieldSection("4. 备注（可多选，按顺序拼起来）") {
+                MultiLineChips(lines, remarkPicked)
+            }
+
+            FieldSection("5. 这笔是支付还是收款？") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = direction == TextAnnotationPolicy.DIRECTION_EXPENSE,
+                        onClick = { direction = TextAnnotationPolicy.DIRECTION_EXPENSE },
+                        label = { Text("支付（花出去了）") }
                     )
-                    RoleChips(selected = role) { newRole -> roles[index] = newRole }
+                    FilterChip(
+                        selected = direction == TextAnnotationPolicy.DIRECTION_INCOME,
+                        onClick = { direction = TextAnnotationPolicy.DIRECTION_INCOME },
+                        label = { Text("收款（收到钱）") }
+                    )
                 }
             }
-            Text("2. 这笔是支付还是收款？", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = direction == TextAnnotationPolicy.DIRECTION_EXPENSE,
-                    onClick = { direction = TextAnnotationPolicy.DIRECTION_EXPENSE },
-                    label = { Text("支付（花出去了）") }
-                )
-                FilterChip(
-                    selected = direction == TextAnnotationPolicy.DIRECTION_INCOME,
-                    onClick = { direction = TextAnnotationPolicy.DIRECTION_INCOME },
-                    label = { Text("收款（收到钱）") }
-                )
-            }
-            Text("3. 这笔算什么用途？", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text(
-                "下面是软件里现有的用途（分类）。页面认不出用途时，就按你选的这个归类。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (categories.isEmpty()) {
+
+            FieldSection("6. 这笔算什么用途？") {
                 Text(
-                    text = "还没有用途分类。点「添加用途」建一个，比如「咖啡」「打车」。",
+                    "下面是软件里现有的用途（分类）。页面认不出用途时，就按你选的这个归类。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            } else {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(categories, key = { it.categoryId }) { category ->
-                        FilterChip(
-                            selected = selectedPurposeId == category.categoryId,
-                            onClick = {
-                                selectedPurposeId = if (selectedPurposeId == category.categoryId) 0L else category.categoryId
-                            },
-                            label = { Text(category.name) }
-                        )
+                if (categories.isEmpty()) {
+                    Text(
+                        text = "还没有用途分类。点「添加用途」建一个，比如「咖啡」「打车」。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        itemsIndexed(categories) { _, category ->
+                            FilterChip(
+                                selected = selectedPurposeId == category.categoryId,
+                                onClick = {
+                                    selectedPurposeId = if (selectedPurposeId == category.categoryId) 0L else category.categoryId
+                                },
+                                label = { Text(category.name) }
+                            )
+                        }
                     }
                 }
+                CuteOutlinedButton(onClick = { showAddPurpose = true }) { Text("＋ 添加用途") }
             }
-            CuteOutlinedButton(onClick = { showAddPurpose = true }) { Text("＋ 添加用途") }
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 CutePrimaryButton(
                     onClick = {
-                        val amount = roles.entries.firstOrNull { it.value == LineRole.AMOUNT }
-                            ?.key?.let { lines.getOrNull(it) }.orEmpty()
-                        val purpose = roles.entries.firstOrNull { it.value == LineRole.PURPOSE }
-                            ?.key?.let { lines.getOrNull(it) }.orEmpty()
-                        val remark = roles.entries.firstOrNull { it.value == LineRole.REMARK }
-                            ?.key?.let { lines.getOrNull(it) }.orEmpty()
-                        val purposeName = categories.firstOrNull { it.categoryId == selectedPurposeId }?.name.orEmpty()
-                        onSave(amount, purpose, remark, direction, selectedPurposeId, purposeName)
+                        val draft = buildDraft(
+                            lines, amountIndex, purposeIndex, goodsPicked, remarkPicked,
+                            direction, selectedPurposeId, categories
+                        )
+                        onSave(
+                            draft.amount, draft.purpose, draft.remark, draft.direction,
+                            draft.purposeTagId, draft.purposeTagName, draft.goodsLines, draft.lineRoles
+                        )
                     },
                     modifier = Modifier.weight(1f)
                 ) { Text("记住这个页面") }
@@ -323,7 +357,7 @@ private fun AnnotationScreen(
             onDismissRequest = { showAddPurpose = false },
             title = { Text("添加用途") },
             text = {
-                androidx.compose.material3.OutlinedTextField(
+                OutlinedTextField(
                     value = newPurposeName,
                     onValueChange = { newPurposeName = it },
                     label = { Text("用途名称") },
@@ -337,7 +371,6 @@ private fun AnnotationScreen(
                     onClick = {
                         val name = newPurposeName.trim()
                         scope.launch {
-                            // v1.5.4：在软件现有的分类体系里新建用途，而不是建一个用户标签。
                             val id = withContext(Dispatchers.IO) {
                                 categoryRepository.insert(
                                     Category(bookId = bookId, kind = CategoryKind.EXPENSE, name = name)
@@ -360,21 +393,77 @@ private fun AnnotationScreen(
     }
 }
 
+/** 把各字段的勾选结果拼成保存草稿；同一行被多选字段同时选中时按 金额 > 用途 > 商品 > 备注 记位置。 */
+private fun buildDraft(
+    lines: List<String>,
+    amountIndex: Int,
+    purposeIndex: Int,
+    goodsPicked: Map<Int, Boolean>,
+    remarkPicked: Map<Int, Boolean>,
+    direction: String,
+    purposeTagId: Long,
+    categories: List<Category>
+): AnnotationDraft {
+    val amount = lines.getOrNull(amountIndex).orEmpty()
+    val purpose = lines.getOrNull(purposeIndex).orEmpty()
+    val goodsIndexes = goodsPicked.filter { it.value }.keys.sorted()
+    val remarkIndexes = remarkPicked.filter { it.value }.keys.sorted()
+    val goodsLines = goodsIndexes.mapNotNull { lines.getOrNull(it) }
+    val remark = remarkIndexes.joinToString(" · ") { lines.getOrNull(it).orEmpty() }
+    val purposeTagName = categories.firstOrNull { it.categoryId == purposeTagId }?.name.orEmpty()
+
+    val lineRoles = mutableMapOf<Int, String>()
+    remarkIndexes.forEach { lineRoles[it] = AnnotationPositionTracker.ROLE_REMARK }
+    goodsIndexes.forEach { lineRoles[it] = AnnotationPositionTracker.ROLE_GOODS }
+    if (purposeIndex in lines.indices) lineRoles[purposeIndex] = AnnotationPositionTracker.ROLE_PURPOSE
+    if (amountIndex in lines.indices) lineRoles[amountIndex] = AnnotationPositionTracker.ROLE_AMOUNT
+
+    return AnnotationDraft(
+        amount = amount, purpose = purpose, remark = remark, direction = direction,
+        purposeTagId = purposeTagId, purposeTagName = purposeTagName,
+        goodsLines = goodsLines, lineRoles = lineRoles
+    )
+}
+
 @Composable
-private fun RoleChips(selected: LineRole, onSelect: (LineRole) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        val options = listOf(
-            LineRole.AMOUNT to "金额",
-            LineRole.PURPOSE to "用途",
-            LineRole.REMARK to "备注",
-            LineRole.NONE to "不用"
-        )
-        options.forEach { (role, label) ->
+private fun FieldSection(title: String, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        content()
+    }
+}
+
+@Composable
+private fun LineChips(
+    lines: List<String>,
+    selectedIndex: Int,
+    digitOnly: Boolean = false,
+    onToggle: (Int) -> Unit
+) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        itemsIndexed(lines) { index, line ->
+            val label = if (digitOnly) {
+                TextAnnotationPolicy.amountDigits(line)?.let { "$it  (行${index + 1})" } ?: return@itemsIndexed
+            } else {
+                "行${index + 1} · ${line.take(16)}"
+            }
             FilterChip(
-                selected = selected == role,
-                onClick = { onSelect(role) },
-                label = { Text(label) },
-                colors = FilterChipDefaults.filterChipColors()
+                selected = selectedIndex == index,
+                onClick = { onToggle(index) },
+                label = { Text(label) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun MultiLineChips(lines: List<String>, picked: MutableMap<Int, Boolean>) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        itemsIndexed(lines) { index, line ->
+            FilterChip(
+                selected = picked[index] == true,
+                onClick = { picked[index] = picked[index] != true },
+                label = { Text("行${index + 1} · ${line.take(16)}") }
             )
         }
     }

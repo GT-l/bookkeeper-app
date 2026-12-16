@@ -8,6 +8,7 @@ import com.azu.bookkeeper.automation.feedback.PageFingerprint
 import com.azu.bookkeeper.automation.capture.ScreenTextCollector
 import com.azu.bookkeeper.automation.learning.AdjacentPagePolicy
 import com.azu.bookkeeper.automation.learning.AdjacentPageTracker
+import com.azu.bookkeeper.automation.learning.AnnotationPositionTracker
 import com.azu.bookkeeper.automation.learning.ManualPageLearningUseCase
 import com.azu.bookkeeper.automation.learning.PageTextAnnotationUseCase
 import com.azu.bookkeeper.automation.learning.TextAnnotationPolicy
@@ -357,6 +358,25 @@ class LightweightCapture @Inject constructor(
                     // 用户标注的用途行 → 覆盖商户（备注）
                     if (saved.purposeLine.isNotBlank()) {
                         result = result.copy(merchant = saved.purposeLine)
+                    }
+                    // v1.5.6：位置先验补充。落库标注只存「文字」，这里额外记住「第几行是什么」——
+                    // 页面文案微调导致标注行文本对不上时，用历史位置兜底，逐行按已学角色再抽一次。
+                    // 只在落库标注没抽到金额时才启用，避免位置先验覆盖了用户本次的明确标注。
+                    val hash = PageFingerprint.of(pkg, text)
+                    val lines = TextAnnotationPolicy.splitLines(text)
+                    if (result.amountFen == null) {
+                        val amountIndex = AnnotationPositionTracker.firstIndexOf(hash, AnnotationPositionTracker.ROLE_AMOUNT)
+                        val amountLine = amountIndex?.let { lines.getOrNull(it) }.orEmpty()
+                        val fen = TextAnnotationPolicy.amountDigits(amountLine)?.let { runCatching { Money.parse(it) }.getOrNull() }
+                        if (fen != null && fen > 0L) {
+                            result = result.copy(amountFen = fen, confidence = maxOf(result.confidence, 0.75f))
+                        }
+                    }
+                    if (result.merchant.isBlank()) {
+                        val purposeIndex = AnnotationPositionTracker.firstIndexOf(hash, AnnotationPositionTracker.ROLE_PURPOSE)
+                            ?: AnnotationPositionTracker.firstIndexOf(hash, AnnotationPositionTracker.ROLE_GOODS)
+                        val purposeLine = purposeIndex?.let { lines.getOrNull(it) }.orEmpty()
+                        if (purposeLine.isNotBlank()) result = result.copy(merchant = purposeLine)
                     }
                     return result
                 }

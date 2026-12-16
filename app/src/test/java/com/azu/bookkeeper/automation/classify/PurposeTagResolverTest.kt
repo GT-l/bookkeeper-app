@@ -45,4 +45,50 @@ class PurposeTagResolverTest {
         assertEquals(77L, PurposeTagResolver.categoryIdByName(" 咖啡 ", listOf(77L to "咖啡支出", 88L to "交通")))
         assertNull(PurposeTagResolver.categoryIdByName("未知", listOf(77L to "咖啡支出")))
     }
+
+    // ---------- v1.5.6 文字双向优化 ----------
+
+    @Test
+    fun `双向匹配无词库时退化为单向仍命中长标签`() {
+        assertEquals(2L, PurposeTagResolver.matchBidirectional(tags, "商户：瑞幸咖啡 · 生椰拿铁")?.tagId)
+    }
+
+    @Test
+    fun `反向词库命中商品名也能认出用途`() {
+        // 页面只写「生椰拿铁」，没有分类名「咖啡」；但用户标注时把「生椰拿铁」喂给了咖啡标签。
+        val learned = mapOf("咖啡" to setOf("生椰拿铁", "拿铁"))
+        assertEquals(3L, PurposeTagResolver.matchBidirectional(tags, "商品：生椰拿铁", learnedKeywords = learned)?.tagId)
+    }
+
+    @Test
+    fun `反向词库优先于更长的无关标签`() {
+        // 「出差」名更长但原文无关；用户喂给「咖啡」的词命中，应判咖啡。
+        val learned = mapOf("咖啡" to setOf("生椰拿铁"))
+        assertEquals(3L, PurposeTagResolver.matchBidirectional(tags, "瑞幸 生椰拿铁", learnedKeywords = learned)?.tagId)
+    }
+
+    @Test
+    fun `本次标注明确选的用途最高优先`() {
+        val learned = mapOf("咖啡" to setOf("生椰拿铁"))
+        assertEquals(
+            4L,
+            PurposeTagResolver.matchBidirectional(
+                tags, "瑞幸咖啡 生椰拿铁", "出差", learned
+            )?.tagId
+        )
+    }
+
+    @Test
+    fun `双向匹配无任何命中返回 null`() {
+        assertNull(PurposeTagResolver.matchBidirectional(tags, "支付成功 12.00"))
+    }
+
+    @Test
+    fun `从标注行提取反向关键词去掉金额与噪声`() {
+        val words = PurposeTagResolver.keywordsFromLine("-¥25.00 瑞幸咖啡 生椰拿铁 支付成功 20261216")
+        assert(words.contains("瑞幸咖啡"))
+        assert(words.contains("生椰拿铁"))
+        assert(!words.contains("支付成功")) // UI 噪声词
+        assert(words.none { it.all { c -> c.isDigit() } }) // 纯数字单号不当词
+    }
 }

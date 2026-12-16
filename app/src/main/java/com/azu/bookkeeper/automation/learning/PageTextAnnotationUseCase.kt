@@ -86,7 +86,14 @@ class PageTextAnnotationUseCase @Inject constructor(
         if (pkg.isEmpty() || rawText.isBlank()) return@withContext false
         val normalizedAmount = TextAnnotationPolicy.normalizeLine(rawText, amountLine)
         val normalizedPurpose = TextAnnotationPolicy.normalizeLine(rawText, purposeLine)
-        val normalizedRemark = TextAnnotationPolicy.normalizeLine(rawText, remarkLine)
+        // v1.5.7：备注 / 商品是多选拼接串，必须逐段归一化，否则整串不在原文里会被判空、
+        // 导致「标了却没落库、重启全丢」。商品行并入 remark_line 一起持久化
+        // （下游只有编辑页回填备注一处，商品与备注在账单里本就同属 remark 文字，语义一致）。
+        val normalizedRemark = TextAnnotationPolicy.normalizeLineList(
+            rawText,
+            listOf(remarkLine).plus(goodsLines).filter { it.isNotBlank() }
+                .joinToString(TextAnnotationPolicy.JOIN_SEP)
+        )
         val normalizedDirection = TextAnnotationPolicy.normalizeDirection(direction)
         // v1.5.6：只标了用途分类 / 商品也算有效标注（新标注页「用途」单选 + 商品多选）。
         val hasPurposeCategory = purposeTagId > 0L || purposeTagName.isNotBlank()
@@ -196,6 +203,71 @@ class PageTextAnnotationUseCase @Inject constructor(
                 )
             )
         }
+
+    /**
+     * v1.5.7：冷启动后从已落库标注**重建运行时学习缓存**。
+     *
+     * 为什么必须重建：位置和反向词库是进程内内存（用户拍板不写数据库、不上传），若不重建，
+     * 每次重启都从零开始，就不是「逐渐优化」。而落库的标注文字本身就是学习成果的持久载体——
+     * - 位置：`amount_line` / `purpose_line` / `remark_line` 在 `raw_text` 里的行号，用 indexOf 推导，
+     *   不新增任何数据库列（严格符合「位置不存数据库」）；
+     * - 用途词：`purpose_line`（用途文字行）+ `remark_line`（备注/商品行）+ `purpose_tag_name`（分类），
+     *   天然是「用户标注过的词 ↔ 用途」训练对，重建反向词库。
+     *
+     * 重建是「尽力而为」：单页推导失败不影响其它页，读库异常整体静默。
+     * @return 成功重建的页面数（启动日志 / 自检用）。
+     */
+    suspend fun rebuildRuntimeCache(): Int = withContext(ioDispatcher) {
+        val pages = runCatching { dao.annotatedPages() }.getOrDefault(emptyList())
+        var restored = 0
+        for (page in pages) {
+            runCatching {
+                val lines = TextAnnotationPolicy.splitLines(page.rawText)
+                if (lines.isEmpty()) return@runCatching
+                val hash = if (page.pageHash.isNotBlank()) {
+                    page.pageHash
+                } else {
+                    PageFingerprint.of(page.packageName, page.rawText)
+                }
+                val roles = restoreLineRoles(lines, page.amountLine, page.purposeLine, page.remarkLine)
+                if (roles.isNotEmpty()) AnnotationPositionTracker.learn(hash, lines, roles)
+                if (page.purposeTagName.isNotBlank()) {
+                    val words = listOf(page.purposeLine, page.remarkLine)
+                        .flatMap { TextAnnotationPolicy.normalizeLineList(page.rawText, it).split(TextAnnotationPolicy.JOIN_SEP) }
+                        .plus(page.purposeTagName)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" ")
+                    if (words.isNotBlank()) PurposeKeywordStore.learn(page.purposeTagName, words)
+                }
+                restored++
+            }
+        }
+        restored
+    }
+
+    companion object {
+        /**
+         * 从落库的标注文字反推「行号 → 角色」。纯函数，供 JVM 单测。
+         * 每行只在原文里精确匹配，匹配不到就跳过（页面改版后旧行不再出现，属正常失效）。
+         */
+        fun restoreLineRoles(
+            lines: List<String>, amountLine: String, purposeLine: String, remarkLine: String
+        ): Map<Int, String> {
+            val roles = mutableMapOf<Int, String>()
+            // 必须用 isNotBlank 守卫：indexOf("") = 0 会把第一行误标成金额/用途。
+            if (amountLine.isNotBlank()) {
+                lines.indexOf(amountLine.trim()).takeIf { it >= 0 }
+                    ?.let { roles[it] = AnnotationPositionTracker.ROLE_AMOUNT }
+            }
+            if (purposeLine.isNotBlank()) {
+                lines.indexOf(purposeLine.trim()).takeIf { it >= 0 }
+                    ?.let { roles[it] = AnnotationPositionTracker.ROLE_PURPOSE }
+            }
+            remarkLine.split(TextAnnotationPolicy.JOIN_SEP).map { it.trim() }.filter { it.isNotEmpty() }
+                .forEach { text -> lines.indexOf(text).takeIf { it >= 0 }?.let { roles[it] = AnnotationPositionTracker.ROLE_REMARK } }
+            return roles
+        }
+    }
 
     suspend fun count(): Int = withContext(ioDispatcher) {
         runCatching { dao.count() }.getOrDefault(0)

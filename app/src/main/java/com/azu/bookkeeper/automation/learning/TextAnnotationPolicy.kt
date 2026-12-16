@@ -31,6 +31,24 @@ object TextAnnotationPolicy {
         return lines.firstOrNull { it == target } ?: ""
     }
 
+    /**
+     * v1.5.7：把「多行拼接」的标注（备注 / 商品多选，用 [JOIN_SEP] 连成一行）逐段归一化。
+     * 每段都必须是 rawText 里真实存在的一行，否则丢掉该段——杜绝脏样本；
+     * 全部无效时返回空串。返回时同样用 [JOIN_SEP] 拼回，保持「选中顺序 = 拼接顺序」。
+     */
+    fun normalizeLineList(rawText: String, joined: String): String {
+        if (joined.isBlank()) return ""
+        val lines = splitLines(rawText)
+        return joined.split(JOIN_SEP)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it in lines }
+            .distinct()
+            .joinToString(JOIN_SEP)
+    }
+
+    /** 拼接符：与标注页 / 编辑页备注多选保持一致。 */
+    const val JOIN_SEP = " · "
+
     /** 逐行展示用的文本列表：保留原始顺序，去掉纯空行，不裁剪非空行内容。 */
     fun splitLines(rawText: String): List<String> =
         rawText.lines().map { it.trim() }.filter { it.isNotEmpty() }

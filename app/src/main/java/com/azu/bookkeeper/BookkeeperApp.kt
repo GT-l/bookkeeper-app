@@ -8,6 +8,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.azu.bookkeeper.BuildConfig
 import com.azu.bookkeeper.automation.classify.SeedRuleInitializer
+import com.azu.bookkeeper.automation.learning.PageTextAnnotationUseCase
 import com.azu.bookkeeper.automation.service.ServiceRestartWorker
 import com.azu.bookkeeper.core.FirstRunSeeder
 import com.azu.bookkeeper.core.LegacyCleanup
@@ -42,6 +43,9 @@ class BookkeeperApp : Application(), Configuration.Provider {
 
     @Inject
     lateinit var legacyCleanup: LegacyCleanup
+
+    @Inject
+    lateinit var annotationUseCase: PageTextAnnotationUseCase
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -108,6 +112,11 @@ class BookkeeperApp : Application(), Configuration.Provider {
                 .onFailure { Timber.w(it, "first run seed failed") }
             runCatching { seedRuleInitializer.initialize() }
                 .onFailure { Timber.w(it, "seed rules init failed") }
+            // v1.5.7：从已落库标注重建运行时的「位置先验 + 用途反向词库」。
+            // 这两层是进程内内存（不写库、不上传），不重建就会「重启即清、算法不进步」。
+            // 放在种子数据之后，避免和首启建库抢 DAO；单页失败整体静默，不影响启动。
+            runCatching { annotationUseCase.rebuildRuntimeCache() }
+                .onFailure { Timber.w(it, "rebuild annotation cache failed") }
         }
     }
 }

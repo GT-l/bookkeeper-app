@@ -1,8 +1,16 @@
-# 少花点儿 · 个人记账 App — Release v1.5.6
+# 少花点儿 · 个人记账 App — Release v1.5.7
 
 一款**完全本地离线**的 Android 原生记账应用。Kotlin + Jetpack Compose 编写，支持手动记账与四路自动捕获，数据经 SQLCipher 加密存储在本地，不联网、不上传、不收集任何个人信息。
 
-> 本文是功能全景；每版实际变更以 GitHub Releases 正文和 App「关于」页为准。当前 tag `v1.5.6`，versionCode 62，数据库版本 8。旧版本 v1.0.0 的 debug 说明已失效。
+> 本文是功能全景；每版实际变更以 GitHub Releases 正文和 App「关于」页为准。当前 tag `v1.5.7`，versionCode 63，数据库版本 8。旧版本 v1.0.0 的 debug 说明已失效。
+
+## v1.5.7 变更
+
+- 修复 v1.5.6 的关键缺陷：位置先验与用途反向词库原为纯进程内存、重启即清，无法「逐渐优化」。新增 `PageTextAnnotationUseCase.rebuildRuntimeCache()`，App 冷启动时从已落库 `page_text_annotations` 重建这两层学习成果。
+- 位置不新增数据库字段：由落库的 `amount_line / purpose_line / remark_line` 在 `raw_text` 中的行号用 `indexOf` 反推（纯函数 `restoreLineRoles`，含空串守卫避免误标首行）。
+- 用途词库从落库的 `purpose_line`（用途文字行）+ `remark_line`（备注 / 商品行）+ `purpose_tag_name`（分类）重建，重启后仍能反查用户教过的词。
+- 修复 `normalizeLine` 不支持拼接串导致备注 / 商品多选落库为空的 bug：新增 `normalizeLineList`（逐段校验、保序去重），save 时商品行并入 `remark_line` 持久化。
+- 数据库结构未变（仍为版本 8）；关于页 / README / Release 正文同步 v1.5.7。
 
 ## v1.5.6 变更
 

@@ -66,4 +66,36 @@ class TextAnnotationPolicyTest {
         assertTrue(TextAnnotationPolicy.isUsable("", "", "", TextAnnotationPolicy.DIRECTION_INCOME))
         assertFalse(TextAnnotationPolicy.isUsable("", "", "", ""))
     }
+
+    // ---------- v1.5.7：备注/商品多选落库 + 重启重建 ----------
+
+    @Test
+    fun `normalizeLineList 逐段归一化拼接串`() {
+        val joined = "商户：某某便利店" + TextAnnotationPolicy.JOIN_SEP + "备注：咖啡"
+        assertEquals(joined, TextAnnotationPolicy.normalizeLineList(sampleText, joined))
+    }
+
+    @Test
+    fun `normalizeLineList 丢弃原文里不存在的段`() {
+        val joined = "备注：咖啡" + TextAnnotationPolicy.JOIN_SEP + "不存在的行"
+        assertEquals("备注：咖啡", TextAnnotationPolicy.normalizeLineList(sampleText, joined))
+    }
+
+    @Test
+    fun `restoreLineRoles 从落库文字反推行号角色`() {
+        val lines = TextAnnotationPolicy.splitLines(sampleText)
+        val roles = PageTextAnnotationUseCase.restoreLineRoles(
+            lines, "¥21.60", "商户：某某便利店", "备注：咖啡"
+        )
+        assertEquals(AnnotationPositionTracker.ROLE_AMOUNT, roles[1])
+        assertEquals(AnnotationPositionTracker.ROLE_PURPOSE, roles[2])
+        assertEquals(AnnotationPositionTracker.ROLE_REMARK, roles[3])
+    }
+
+    @Test
+    fun `restoreLineRoles 空标注不误标第一行`() {
+        val lines = TextAnnotationPolicy.splitLines(sampleText)
+        val roles = PageTextAnnotationUseCase.restoreLineRoles(lines, "", "", "")
+        assertTrue(roles.isEmpty())
+    }
 }

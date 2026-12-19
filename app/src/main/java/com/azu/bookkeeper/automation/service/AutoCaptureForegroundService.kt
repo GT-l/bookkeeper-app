@@ -126,12 +126,16 @@ class AutoCaptureForegroundService : Service() {
             // v1.4.8（C-04）：守护检查 / 通知摘要全部下沉 IO，主线程只做调度。
             // v1.4.7 之前 checkNow 在息屏时仍每 15s 写 Settings.Secure / SharedPreferences，
             // 与 B-01 的读屏空转叠加是待机耗电的另一来源。
+            val tick = maintenanceTicks++
+            // v1.5.8：心跳不再受亮屏门控。旧逻辑把 beat 放进 isScreenInteractive() 里，
+            // 整夜息屏一次都不写；3 分钟超时后次日冷启动必然误报「被系统杀死」，
+            // 用户反复看到「后台被清理」提示却找不到真正原因。心跳只是写一个 long 到
+            // SharedPreferences（apply 异步），开销可忽略，与耗电无关；Doze 深度冻结时
+            // Handler 本身会停，那属于系统级限制，由更长的超时阈值覆盖。
+            if (tick % (ProcessLivenessGuard.BEAT_INTERVAL_MS / MAINTENANCE_INTERVAL_MS) == 0L) {
+                ProcessLivenessGuard.beat(applicationContext)
+            }
             if (isScreenInteractive()) {
-                val tick = maintenanceTicks++
-                // v1.5.4：进程存活心跳——夜间被系统静默杀死后，冷启动能据此判定并当场复查。
-                if (tick % (ProcessLivenessGuard.BEAT_INTERVAL_MS / MAINTENANCE_INTERVAL_MS) == 0L) {
-                    ProcessLivenessGuard.beat(applicationContext)
-                }
                 scope.launch(Dispatchers.IO) {
                     runCatching { A11yWatchdogService.checkNow(applicationContext) }
                     if (tick % SUMMARY_REFRESH_EVERY_N_TICKS == 0) {

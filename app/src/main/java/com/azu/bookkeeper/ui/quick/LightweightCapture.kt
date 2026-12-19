@@ -267,6 +267,11 @@ class LightweightCapture @Inject constructor(
                         com.azu.bookkeeper.domain.model.BillType.INCOME
                     annotationDirection == TextAnnotationPolicy.DIRECTION_EXPENSE ->
                         com.azu.bookkeeper.domain.model.BillType.EXPENSE
+                    // v1.5.8：支付宝收款页「转账成功 + 已存入余额」被冻结词表转出优先误判支出，
+                    // 用户标注方向最优先，其后用结构判据覆盖，最后才退回旧 looksLikeIncome。
+                    com.azu.bookkeeper.automation.capture.TransferIncomeGuard.direction(rawText) ==
+                        com.azu.bookkeeper.automation.capture.BillDirection.INCOME ->
+                        com.azu.bookkeeper.domain.model.BillType.INCOME
                     PaymentScreenRecognizer.looksLikeIncome(rawText) ->
                         com.azu.bookkeeper.domain.model.BillType.INCOME
                     else -> com.azu.bookkeeper.domain.model.BillType.EXPENSE

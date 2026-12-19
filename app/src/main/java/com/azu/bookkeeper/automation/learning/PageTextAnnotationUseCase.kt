@@ -61,7 +61,7 @@ class PageTextAnnotationUseCase @Inject constructor(
     }
 
     suspend fun findForPage(packageName: String, rawText: String): PageTextAnnotationEntity? =
-        find(PageFingerprint.of(packageName, rawText))
+        find(PageFingerprint.of(packageName.trim().ifEmpty { ANONYMOUS_PACKAGE }, rawText))
 
     /**
      * 保存用户标注。原文行必须是 [rawText] 里真实存在的一行，否则归一化为空（视为未标注）。
@@ -82,8 +82,11 @@ class PageTextAnnotationUseCase @Inject constructor(
         /** v1.5.6：行号 → 字段角色，只进进程内位置先验，不写数据库。 */
         lineRoles: Map<Int, String> = emptyMap()
     ): Boolean = withContext(ioDispatcher) {
-        val pkg = packageName.trim()
-        if (pkg.isEmpty() || rawText.isBlank()) return@withContext false
+        // v1.5.8：截图 OCR 兜底路径拿不到来源包名（pagePackage 为空），旧逻辑直接 return false
+        // → 用户标了半天却提示「保存失败」。页面指纹本就以 rawText 为主，包名只作前缀，
+        // 这里用固定哨兵值兜底，保证纯 OCR 页面也能标注落库、下次同页能命中。
+        val pkg = packageName.trim().ifEmpty { ANONYMOUS_PACKAGE }
+        if (rawText.isBlank()) return@withContext false
         val normalizedAmount = TextAnnotationPolicy.normalizeLine(rawText, amountLine)
         val normalizedPurpose = TextAnnotationPolicy.normalizeLine(rawText, purposeLine)
         // v1.5.7：备注 / 商品是多选拼接串，必须逐段归一化，否则整串不在原文里会被判空、
@@ -152,8 +155,9 @@ class PageTextAnnotationUseCase @Inject constructor(
         categoryName: String,
         nowMs: Long = System.currentTimeMillis()
     ): Boolean = withContext(ioDispatcher) {
-        val pkg = packageName.trim()
-        if (pkg.isEmpty() || rawText.isBlank() || categoryId <= 0L) return@withContext false
+        // v1.5.8：与 save 同口径，纯 OCR 页面无包名也能记住用途
+        val pkg = packageName.trim().ifEmpty { ANONYMOUS_PACKAGE }
+        if (rawText.isBlank() || categoryId <= 0L) return@withContext false
         val hash = PageFingerprint.of(pkg, rawText)
         val existing = runCatching { dao.findByHash(hash) }.getOrNull()
         val entity = PageTextAnnotationEntity(
@@ -246,6 +250,9 @@ class PageTextAnnotationUseCase @Inject constructor(
     }
 
     companion object {
+        /** 截图 OCR 无来源包名时的固定前缀：与 findForPage 共用，保证写入/查询同一口径。 */
+        const val ANONYMOUS_PACKAGE = "ocr_unknown_package"
+
         /**
          * 从落库的标注文字反推「行号 → 角色」。纯函数，供 JVM 单测。
          * 每行只在原文里精确匹配，匹配不到就跳过（页面改版后旧行不再出现，属正常失效）。

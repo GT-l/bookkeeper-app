@@ -1,8 +1,17 @@
-# 少花点儿 · 版本变更记录 — v1.5.7
+# 少花点儿 · 版本变更记录 — v1.5.8
 
 一款**完全本地离线**的 Android 原生记账应用。支持手动记账与多路自动捕获，数据经 SQLCipher 加密存储在本地，不联网、不上传、不收集任何个人信息。
 
-> 当前 tag `v1.5.7`，versionCode 63，数据库版本 8。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+> 当前 tag `v1.5.8`，versionCode 64，数据库版本 8。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+
+## v1.5.8
+
+- 修复点底栏偶发闪退：系统清后台后恢复、Navigation 图未就绪时 `NavGraph.findStartDestination()` 对空序列调 `last()` 抛 `NoSuchElementException`；改为直接用已知的 `startDestination` 字符串路由 `popUpTo`，不读图内部状态，外层 try/catch 兜底。
+- 修复支付宝转账收款被记成支出：冻结词表 `directionOf` 转出优先（「转账成功」是中性词），新增纯函数 `TransferIncomeGuard` 按收款方视角结构词（收款成功 / 已存入余额 / 付款方 / 收到转账 …）覆盖方向；付款方视角词命中或双方视角共存时不覆盖，保持原判。接入 CaptureCoordinator / LightweightCapture / LearnedAutoCaptureUseCase / NotificationCaptureParser 四个方向汇流点，并补 9 个 JVM 用例。
+- 修复标注偶发保存失败：截图 OCR 兜底路径 `pagePackage` 为空导致 `save()` 直接 return false；用固定哨兵 `ANONYMOUS_PACKAGE` 兜底（save / findForPage / rememberPurpose 同口径），空选时给出明确提示。save 外层加异常兜底。
+- 修复「被系统杀死」误报：心跳原受 `isScreenInteractive()` 门控，整夜息屏一次都不写，3 分钟超时后次日冷启动必然误报。心跳改为常写（SharedPreferences.apply 异步、开销可忽略），`STALE_MS` 从 3 分钟提到 10 小时只捕获真·整夜未活动；更新心跳单测（新增「整夜不误报」用例）。
+- 关于页更新介绍精简为「最新小版本 + 大版本里程碑」（v1.5 / v1.4 / v1.3 / v1.2 / v1.0-1.1），不再逐版堆列表。
+- 数据库结构未变（仍为版本 8）。
 
 ## v1.5.7
 

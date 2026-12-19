@@ -208,6 +208,9 @@ class CaptureCoordinator @Inject constructor(
         // 在方向 → BillType 的唯一汇流点再问一次 RefundPageGuard，非 null 即作废方向。
         // 上面的 shouldSkipAutoRecord 已经会提前返回，这里是防新增调用点绕过门禁的第二道保险。
         val direction = RefundPageGuard.directionOverride(event.rawText)
+            // v1.5.8：冻结词表「转账成功」转出优先，支付宝收款页（收款方视角）被误判支出。
+            // 这里在唯一汇流点用结构判据覆盖，双方视角共存时返回 null 保持原判。
+            ?: TransferIncomeGuard.direction(event.rawText)
             ?: if (event.direction == BillDirection.INCOME.name) {
                 BillDirection.INCOME
             } else {

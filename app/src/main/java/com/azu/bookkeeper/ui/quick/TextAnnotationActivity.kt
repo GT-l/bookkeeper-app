@@ -60,6 +60,7 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import timber.log.Timber
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -143,16 +144,29 @@ class TextAnnotationActivity : ComponentActivity() {
             Toast.makeText(this, "标注组件加载失败", Toast.LENGTH_SHORT).show()
             return
         }
+        // v1.5.8：区分「没标任何字段」与「真保存失败」——旧版一律「保存失败，请重试」，
+        // 用户以为功能坏了。方向默认 EXPENSE，不计入「是否标了内容」。
+        val hasAnyField = amount.isNotBlank() || purpose.isNotBlank() || remark.isNotBlank() ||
+            goodsLines.any { it.isNotBlank() } || purposeTagId > 0L || purposeTagName.isNotBlank()
+        if (!hasAnyField) {
+            Toast.makeText(this, "请先至少选一行（金额/用途/商品/备注或用途分类）", Toast.LENGTH_SHORT).show()
+            return
+        }
         lifecycleScope.launch {
-            val ok = useCase.save(
-                packageName, rawText, amount, purpose, remark, direction,
-                purposeTagId, purposeTagName,
-                goodsLines = goodsLines,
-                lineRoles = lineRoles
-            )
+            val ok = try {
+                useCase.save(
+                    packageName, rawText, amount, purpose, remark, direction,
+                    purposeTagId, purposeTagName,
+                    goodsLines = goodsLines,
+                    lineRoles = lineRoles
+                )
+            } catch (t: Throwable) {
+                Timber.w(t, "标注保存异常")
+                false
+            }
             Toast.makeText(
                 this@TextAnnotationActivity,
-                if (ok) "已记住这个页面的识别方式" else "保存失败，请重试",
+                if (ok) "已记住这个页面的识别方式" else "保存失败，请稍后重试",
                 Toast.LENGTH_SHORT
             ).show()
             if (ok) {

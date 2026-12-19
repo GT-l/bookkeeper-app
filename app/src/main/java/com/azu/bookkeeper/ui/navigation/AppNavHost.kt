@@ -27,7 +27,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavBackStackEntry
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -188,26 +187,24 @@ fun AppNavHost(
             // 观感比直接切换更差。转场本身已压到 220ms 内，这里回归即时切换最稳。
             if (showBottomBar) {
                 CuteBottomBar(currentRoute = currentRoute) { route ->
-                    navController.navigate(route) {
-                        // v1.3.38：这里**必须** saveState = false 且不 restoreState。
-                        //
-                        // 旧写法（v1.3.37 及之前）是官方示例那套
-                        //   popUpTo(findStartDestination().id) { saveState = true }
-                        //   + launchSingleTop = true + restoreState = true
-                        // 它有一条致命副作用：当「popUpTo 的目标」与「要去的目标」是同一个
-                        // 目的地（首页），且 inclusive = false 时，Navigation 会把**被弹掉的
-                        // 那一摞页面**记在 popUpTo 目标名下
-                        // （NavController.executePopOperations 的 !inclusive 分支：
-                        //   backStackMap[foundDestination.id] = savedState.firstOrNull()?.id）。
-                        // 于是紧接着的 restoreState 又把刚弹掉的页面原样还原回来。
-                        //
-                        // 复现：首页点概览卡 → 统计页（栈 [home, statistics]）→ 点底栏「首页」：
-                        // 先弹掉 statistics（其状态被记到 home 名下）→ restoreStateInternal(home)
-                        // 立刻把 statistics 还原 → 画面不动，看起来就是「点首页没反应」，
-                        // 而且每点一次都还原一次，只能按系统返回键。改成不保存/不还原状态即可根治：
-                        // 弹掉首页之上的所有页面 → 直接进目标 tab（launchSingleTop 保证同 tab 不叠加）。
-                        popUpTo(navController.graph.findStartDestination().id) { saveState = false }
-                        launchSingleTop = true
+                    // v1.5.8：修复点底栏崩溃（真机 NoSuchElementException: Sequence is empty，
+                    // 栈顶 NavGraph.findStartDestination → SequencesKt.last）。
+                    // 根因：Navigation 2.7.7 的 findStartDestination() 内部对图节点做
+                    // `sequence.last()`；进程被系统杀死后恢复、或图还没装配完的中间态，
+                    // 节点序列为空 → last() 抛异常，整条点击直接崩在主线程。
+                    // 修法：不再问图「谁是起点」，直接用本函数已知的 startDestination 字符串
+                    // route 做 popUpTo——起点从参数传入，永远非空，也不读 graph 内部状态，
+                    // 从根上避开空序列。saveState=false 的既有语义（v1.3.38 修「点首页没
+                    // 反应」）原样保留；外层 try/catch 再兜一层，极端情况下也不让点击崩进程。
+                    try {
+                        navController.navigate(route) {
+                            popUpTo(startDestination) { saveState = false }
+                            launchSingleTop = true
+                        }
+                    } catch (t: Throwable) {
+                        android.util.Log.w("AppNavHost", "bottom tab navigate failed: route=$route", t)
+                        // 图确实还没就绪时退化为最朴素的跳转，保证底栏永远点得动
+                        runCatching { navController.navigate(route) }
                     }
                 }
             }

@@ -138,10 +138,13 @@ class LearnedAutoCaptureUseCase @Inject constructor(
             .getOrDefault(false)
         if (duplicate) return@withContext false
 
-        val billType = if (PaymentScreenRecognizer.looksLikeIncome(rawText)) {
-            BillType.INCOME
-        } else {
-            BillType.EXPENSE
+        // v1.5.8：先问结构判据（支付宝收款页「转账成功 + 已存入余额」不能被转出优先吞掉），
+        // 未表态再退回冻结词表的 looksLikeIncome。
+        val billType = when {
+            com.azu.bookkeeper.automation.capture.TransferIncomeGuard.direction(rawText) ==
+                com.azu.bookkeeper.automation.capture.BillDirection.INCOME -> BillType.INCOME
+            PaymentScreenRecognizer.looksLikeIncome(rawText) -> BillType.INCOME
+            else -> BillType.EXPENSE
         }
         val billId = runCatching {
             autoRecord(

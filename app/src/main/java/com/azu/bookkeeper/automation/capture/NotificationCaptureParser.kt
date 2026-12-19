@@ -74,6 +74,8 @@ class NotificationCaptureParser @Inject constructor() {
             recognition: PaymentScreenRecognizer.Recognition?
         ): BillDirection = when {
             recognition?.direction == BillDirection.NEUTRAL -> BillDirection.NEUTRAL
+            // v1.5.8：转账收款页结构判据优先于冻结词表的转出优先
+            TransferIncomeGuard.direction(text) == BillDirection.INCOME -> BillDirection.INCOME
             PaymentScreenRecognizer.looksLikeIncome(text) -> BillDirection.INCOME
             else -> BillDirection.EXPENSE
         }

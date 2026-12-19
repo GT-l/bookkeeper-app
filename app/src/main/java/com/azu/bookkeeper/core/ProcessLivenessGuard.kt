@@ -27,9 +27,19 @@ object ProcessLivenessGuard {
     private const val KEY_ENABLED = "enabled"
     private const val KEY_KILLED_PENDING = "killed_pending"
 
-    /** 心跳间隔 60s；超过 3 分钟没心跳视为进程被杀（给 Doze 留足余量）。 */
+    /**
+     * 心跳间隔 60s。
+     *
+     * v1.5.8：STALE 从 3 分钟提到 10 小时。旧值 3 分钟在真机上会误报——
+     * Doze 深度睡眠 / 用户长时间不用时 Handler 与前台服务 tick 都会停，
+     * 几小时不写心跳完全正常；次日冷启动时 now-lastBeat 远超 3 分钟，
+     * 被误判为「夜间被系统杀死」，反复弹「后台被清理过」。
+     * 10 小时阈值只捕获「确实隔了整个夜晚都没活过」的真被杀，
+     * 避免把正常的长时间息屏当成被杀。真正的服务消失由 keepalive 自检 +
+     * 无障碍守护各自兜底，不依赖这个提示。
+     */
     const val BEAT_INTERVAL_MS = 60_000L
-    const val STALE_MS = 3L * 60L * 1000L
+    const val STALE_MS = 10L * 60L * 60L * 1000L
 
     /** 自动化开启 / 服务成功进入前台时调用。 */
     fun setEnabled(context: Context, enabled: Boolean) {

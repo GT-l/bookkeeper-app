@@ -25,8 +25,18 @@ class ProcessLivenessGuardTest {
     }
 
     @Test
+    fun `整夜息屏数小时不误报被杀`() {
+        // v1.5.8：旧 3 分钟阈值会把「睡了一夜没操作」当成被系统杀死，反复误报
+        assertFalse(ProcessLivenessGuard.wasKilledBySystem(true, now - 8 * 60 * 60_000L, now))
+    }
+
+    @Test
     fun `自动化开着且心跳超时判定被杀`() {
-        assertTrue(ProcessLivenessGuard.wasKilledBySystem(true, now - 5 * 60_000L, now))
+        assertTrue(
+            ProcessLivenessGuard.wasKilledBySystem(
+                true, now - ProcessLivenessGuard.STALE_MS - 60_000L, now
+            )
+        )
     }
 
     @Test

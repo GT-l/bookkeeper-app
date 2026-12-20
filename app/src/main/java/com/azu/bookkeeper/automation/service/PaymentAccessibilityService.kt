@@ -52,6 +52,7 @@ import com.azu.bookkeeper.automation.learning.ManualPageLearningCache
 import com.azu.bookkeeper.core.AutomationPause
 import com.azu.bookkeeper.core.CaptureLog
 import com.azu.bookkeeper.automation.pipeline.PipelineOrchestrator
+import com.azu.bookkeeper.automation.capture.PaymentEntryGuard
 import com.azu.bookkeeper.automation.dedup.MoneyKey
 import com.azu.bookkeeper.automation.dedup.PaymentOrderSession
 import com.azu.bookkeeper.automation.ocr.OcrIpcClient

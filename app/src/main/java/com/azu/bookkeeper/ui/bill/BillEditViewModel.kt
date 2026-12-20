@@ -22,14 +22,12 @@ import com.azu.bookkeeper.domain.model.CycleType
 import com.azu.bookkeeper.domain.model.QuickCaptureRequest
 import com.azu.bookkeeper.domain.model.QuickCaptureResult
 import com.azu.bookkeeper.domain.model.ResolvedBillInput
-import com.azu.bookkeeper.domain.model.Tag
 import com.azu.bookkeeper.domain.model.VerifyStatus
 import com.azu.bookkeeper.domain.repository.AccountRepository
 import com.azu.bookkeeper.domain.repository.BillRepository
 import com.azu.bookkeeper.domain.repository.BookRepository
 import com.azu.bookkeeper.domain.repository.CategoryRepository
 import com.azu.bookkeeper.domain.repository.SettingsRepository
-import com.azu.bookkeeper.domain.repository.TagRepository
 import com.azu.bookkeeper.domain.usecase.bill.AddBillUseCase
 import com.azu.bookkeeper.domain.usecase.bill.UpdateBillUseCase
 import com.azu.bookkeeper.domain.usecase.quick.QuickCaptureUseCase
@@ -55,7 +53,6 @@ class BillEditViewModel @Inject constructor(
     private val verificationController: VerificationController,
     private val bookRepository: BookRepository,
     private val categoryRepository: CategoryRepository,
-    private val tagRepository: TagRepository,
     private val accountRepository: AccountRepository,
     private val settings: SettingsRepository,
     private val annotationUseCase: PageTextAnnotationUseCase
@@ -74,8 +71,6 @@ class BillEditViewModel @Inject constructor(
         val accounts: List<Account> = emptyList(),
         val billTime: Long = 0L,
         val remark: String = "",
-        val tagIds: List<Long> = emptyList(),
-        val tags: List<Tag> = emptyList(),
         val imagePaths: List<String> = emptyList(),
         val cycleType: CycleType = CycleType.NONE,
         val source: BillSource = BillSource.MANUAL,
@@ -141,11 +136,9 @@ class BillEditViewModel @Inject constructor(
             val kind = existing?.billType?.toCategoryKind() ?: CategoryKind.EXPENSE
 
             val accountsDeferred = async { accountRepository.observeAll(baseBookId).first() }
-            val tagsDeferred = async { tagRepository.observeByBook(baseBookId).first() }
             val categoriesDeferred = async { categoryRepository.observeByBook(baseBookId, kind).first() }
 
             val accounts = accountsDeferred.await()
-            val allTags = tagsDeferred.await()
             val categories = categoriesDeferred.await()
 
             _uiState.update { state ->
@@ -156,7 +149,6 @@ class BillEditViewModel @Inject constructor(
                     billId = existing?.billId ?: 0L,
                     bookId = baseBookId,
                     accounts = accounts,
-                    tags = allTags,
                     categories = categories,
                     billType = existing?.billType ?: BillType.EXPENSE,
                     amountText = existing?.amountFen?.let { Money.format(it, withSymbol = false) }
@@ -167,7 +159,6 @@ class BillEditViewModel @Inject constructor(
                     accountTo = existing?.accountTo ?: 0L,
                     billTime = existing?.billTime ?: prefill?.billTime ?: DateTimeUtils.nowMillis(),
                     remark = existing?.remark ?: prefill?.merchant.orEmpty(),
-                    tagIds = existing?.tagIds ?: emptyList(),
                     imagePaths = existing?.imagePaths ?: emptyList(),
                     cycleType = existing?.cycleType ?: CycleType.NONE,
                     source = existing?.source ?: prefill?.source ?: BillSource.MANUAL,
@@ -207,12 +198,7 @@ class BillEditViewModel @Inject constructor(
                             if (annotated > 0L && state.categories.any { it.categoryId == annotated }) {
                                 annotated
                             } else state.categoryId
-                        } else state.categoryId,
-                        // 兼容 v1.5.3 旧样本：那时存的是标签名，仍能回填到标签。
-                        tagIds = if (state.tagIds.isEmpty() && !saved?.purposeTagName.isNullOrBlank()) {
-                            state.tags.firstOrNull { it.name == saved?.purposeTagName?.trim() }
-                                ?.let { listOf(it.tagId) } ?: emptyList()
-                        } else state.tagIds
+                        } else state.categoryId
                     )
                 }
             }
@@ -275,13 +261,11 @@ class BillEditViewModel @Inject constructor(
         viewModelScope.launch {
             val accounts = accountRepository.observeAll(bookId).first()
             val categories = categoryRepository.observeByBook(bookId, _uiState.value.billType.toCategoryKind()).first()
-            val tags = tagRepository.observeByBook(bookId).first()
             _uiState.update {
                 it.copy(
                     bookId = bookId,
                     accounts = accounts,
                     categories = categories,
-                    tags = tags,
                     accountFrom = accounts.firstOrNull()?.accountId ?: 0L,
                     categoryId = 0L
                 )
@@ -300,11 +284,6 @@ class BillEditViewModel @Inject constructor(
     /** 用户手输备注时解除识图多选态，避免下一次点选覆盖手输内容。 */
     fun setRemark(text: String) = _uiState.update {
         it.copy(remark = text, selectedRemarkLines = emptyList())
-    }
-
-    fun toggleTag(tagId: Long) = _uiState.update { state ->
-        val next = if (tagId in state.tagIds) state.tagIds - tagId else state.tagIds + tagId
-        state.copy(tagIds = next.take(com.azu.bookkeeper.core.Constants.MAX_TAGS_PER_BILL))
     }
 
     fun addImage(path: String) = _uiState.update { state ->
@@ -344,7 +323,7 @@ class BillEditViewModel @Inject constructor(
             billType = state.billType,
             amountFen = amountFen ?: 0L,
             categoryId = state.categoryId,
-            tagIds = state.tagIds,
+            tagIds = emptyList(),
             accountFrom = state.accountFrom,
             accountTo = state.accountTo,
             billTime = state.billTime,
@@ -403,7 +382,7 @@ class BillEditViewModel @Inject constructor(
             accountTo = bill.accountTo,
             billTime = bill.billTime,
             merchant = bill.remark,
-            tagIds = bill.tagIds,
+            tagIds = emptyList(),
             imagePaths = bill.imagePaths,
             cycleType = bill.cycleType,
             verifyStatus = if (state.fromCaptureEventId != null) {

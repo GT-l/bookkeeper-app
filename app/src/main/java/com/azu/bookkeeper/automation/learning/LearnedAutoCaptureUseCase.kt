@@ -143,6 +143,9 @@ class LearnedAutoCaptureUseCase @Inject constructor(
         val billType = when {
             com.azu.bookkeeper.automation.capture.TransferIncomeGuard.direction(rawText) ==
                 com.azu.bookkeeper.automation.capture.BillDirection.INCOME -> BillType.INCOME
+            // v1.5.9：支出强信号否决 looksLikeIncome 的误报（入账金额 / 到账金额 / 收款提醒等）
+            com.azu.bookkeeper.automation.capture.TransferIncomeGuard.direction(rawText) ==
+                com.azu.bookkeeper.automation.capture.BillDirection.EXPENSE -> BillType.EXPENSE
             PaymentScreenRecognizer.looksLikeIncome(rawText) -> BillType.INCOME
             else -> BillType.EXPENSE
         }
@@ -214,7 +217,7 @@ class LearnedAutoCaptureUseCase @Inject constructor(
                 overlay.showInfo(
                     title = if (result is Result.Success) "已删掉这笔，也记下了" else "删除没成功",
                     detail = failed ?: "这个页面会变得更谨慎，下次识别更准",
-                    autoDismissMs = 4_000L
+                    autoDismissMs = 2_800L
                 )
             }
         }

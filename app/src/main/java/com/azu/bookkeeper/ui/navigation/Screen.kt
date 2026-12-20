@@ -16,7 +16,6 @@ sealed class Screen(val route: String) {
     data object BillDetail : Screen("bill_detail/{${Screen.ARG_BILL_ID}}")
     data object Books : Screen("books")
     data object Categories : Screen("categories")
-    data object Tags : Screen("tags")
     data object Accounts : Screen("accounts")
     data object AccountEdit : Screen("account_edit/{${Screen.ARG_ACCOUNT_ID}}")
     data object Budget : Screen("budget")

@@ -32,18 +32,11 @@ data class AccountBalance(
     val balanceFen: Long
 )
 
-/** 标签支出统计。 */
-data class TagAmount(
-    val tagId: Long,
-    val amountFen: Long
-)
-
 /** 统计页一次性返回的全部数据。 */
 data class StatisticsBundle(
     val summary: StatisticsSummary = StatisticsSummary(),
     val expenseByCategory: List<CategoryAmount> = emptyList(),
     val incomeByCategory: List<CategoryAmount> = emptyList(),
     val trends: List<TrendPoint> = emptyList(),
-    val accounts: List<AccountBalance> = emptyList(),
-    val tags: List<TagAmount> = emptyList()
+    val accounts: List<AccountBalance> = emptyList()
 )

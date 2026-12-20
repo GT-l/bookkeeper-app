@@ -49,9 +49,42 @@ class TransferIncomeGuardTest {
     }
 
     @Test
-    fun `普通商户付款页不误判收入`() {
+    fun `普通商户付款页显式判支出不误判收入`() {
         val text = listOf("支付成功", "¥25.00", "收款方 某商户").joinToString("\n")
+        assertEquals(BillDirection.EXPENSE, TransferIncomeGuard.direction(text))
+    }
+
+    @Test
+    fun `消费明细含入账金额仍判支出`() {
+        // v1.5.8 把「入账金额」当收入词，信用卡消费明细会被判成收入；v1.5.9 已移除并否决
+        val text = listOf("信用卡消费", "入账金额 ¥58.00", "商户 某超市", "交易时间 2026-12-19").joinToString("\n")
+        assertEquals(BillDirection.EXPENSE, TransferIncomeGuard.direction(text))
+    }
+
+    @Test
+    fun `支付成功页带付款方字段仍判支出`() {
+        val text = listOf("支付成功", "¥68.00", "付款方 张三", "收款方 某餐厅").joinToString("\n")
+        assertEquals(BillDirection.EXPENSE, TransferIncomeGuard.direction(text))
+    }
+
+    @Test
+    fun `带收款提醒的通知不能把消费通知判成收入`() {
+        val text = listOf("微信支付", "消费成功 ¥32.50", "收款提醒：已发送收款方").joinToString("\n")
+        assertEquals(BillDirection.EXPENSE, TransferIncomeGuard.direction(text))
+    }
+
+    @Test
+    fun `到账金额与付款方字段不再单独构成收入凭据`() {
+        val text = listOf("账单详情", "¥120.00", "到账金额 ¥120.00", "付款方 本人").joinToString("\n")
         assertNull(TransferIncomeGuard.direction(text))
+    }
+
+    @Test
+    fun `提现充值划转不覆盖方向`() {
+        // 自有账户搬家交回原识别器判 NEUTRAL，这里不越权
+        assertNull(TransferIncomeGuard.direction("余额宝转入成功 ¥100.00"))
+        assertNull(TransferIncomeGuard.direction("零钱提现成功 ¥50.00"))
+        assertNull(TransferIncomeGuard.direction("零钱充值成功 ¥20.00 已存入零钱"))
     }
 
     @Test

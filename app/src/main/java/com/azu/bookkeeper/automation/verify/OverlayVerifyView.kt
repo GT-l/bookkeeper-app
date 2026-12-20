@@ -235,13 +235,25 @@ class OverlayVerifyView @Inject constructor(
                     })
                 }
                 header.addView(textColumn)
-                // 右上角小装饰，纯文字图形，不额外占位
+                // v1.5.9：右上角改成真正的关闭按钮（旧版是纯装饰 ✦），
+                // 错误 / 提示卡片嫌久可以一下关掉，不用等自动消失。
                 header.addView(TextView(host).apply {
-                    text = "✦"
-                    textSize = 14f
-                    setTextColor(accent)
-                    alpha = 0.75f
-                    setPadding(dp(4), 0, dp(2), 0)
+                    text = "✕"
+                    textSize = 16f
+                    gravity = Gravity.CENTER
+                    setTextColor(noteColor)
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(
+                            if (dark) Color.rgb(0x4A, 0x3A, 0x48)
+                            else Color.rgb(0xF6, 0xE6, 0xEC)
+                        )
+                    }
+                    setPadding(dp(8), dp(4), dp(8), dp(4))
+                    minimumWidth = dp(30)
+                    minimumHeight = dp(30)
+                    contentDescription = "关闭提示"
+                    setOnClickListener { dismiss() }
                 })
                 card.addView(header)
 
@@ -373,10 +385,13 @@ class OverlayVerifyView @Inject constructor(
     }
 
     private companion object {
-        /** v1.5.2：用户反馈卡片留存过长，整体收短；带按钮的卡片留 5 秒够点。 */
-        const val SUCCESS_VISIBLE_MS = 2_600L
-        const val CORRECTION_VISIBLE_MS = 5_000L
-        const val INFO_VISIBLE_MS = 2_600L
-        const val CONFIRM_VISIBLE_MS = 7_000L
+        /**
+         * v1.5.2：用户反馈卡片留存过长，整体收短。
+         * v1.5.9：错误 / 纯提示再缩短一档，并新增右上角 ✕ 可随时手动关闭。
+         */
+        const val SUCCESS_VISIBLE_MS = 2_200L
+        const val CORRECTION_VISIBLE_MS = 4_500L
+        const val INFO_VISIBLE_MS = 2_000L
+        const val CONFIRM_VISIBLE_MS = 6_000L
     }
 }

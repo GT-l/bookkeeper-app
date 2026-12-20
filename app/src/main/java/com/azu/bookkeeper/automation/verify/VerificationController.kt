@@ -234,7 +234,7 @@ class VerificationController @Inject constructor(
                         title = "这次不记，也记下了",
                         detail = "这个页面会变得更谨慎，下次识别更准",
                         note = "已在本地学习，不会上传",
-                        autoDismissMs = 4_000L
+                        autoDismissMs = 2_800L
                     )
                 }
                 is Result.Error -> overlay.showInfo(
@@ -265,7 +265,7 @@ class VerificationController @Inject constructor(
                         title = "已删掉这笔，也记下了",
                         detail = "这个页面再识别时会更谨慎，不用去账本里翻了",
                         note = "反馈会逐步收敛识别规则",
-                        autoDismissMs = 4_000L
+                        autoDismissMs = 2_800L
                     )
                 }
                 is Result.Error -> overlay.showInfo(
@@ -296,7 +296,7 @@ class VerificationController @Inject constructor(
                 title = "这笔是退款，先不自动记账",
                 detail = "退款是原支出的冲正，记成新收入会让账目对不上",
                 note = "请到「我的 → 资金往来 → 退款管理」登记",
-                autoDismissMs = 4_500L
+                autoDismissMs = 3_200L
             )
         }
     }
@@ -316,7 +316,7 @@ class VerificationController @Inject constructor(
                 title = "这笔已记过，先跳过啦",
                 detail = "${Money.format(amountFen)} ${remark}".trim(),
                 note = "避免重复记账，放心～",
-                autoDismissMs = 3_200L
+                autoDismissMs = 2_600L
             )
         }
     }
@@ -338,7 +338,7 @@ class VerificationController @Inject constructor(
                 title = "这笔是账户内部划转",
                 detail = "${label}提现 / 充值不计入收支，已跳过",
                 note = "没有漏记，放心～",
-                autoDismissMs = 3_200L
+                autoDismissMs = 2_600L
             )
         }
     }

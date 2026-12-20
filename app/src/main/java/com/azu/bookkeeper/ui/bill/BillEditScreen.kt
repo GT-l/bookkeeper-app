@@ -279,30 +279,6 @@ fun BillEditScreen(
                 ) { Text("应用时间") }
             }
 
-            // 标签（最多 10 个）
-            Text(
-                text = "标签",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(top = 16.dp)
-            )
-            Row(modifier = Modifier.fillMaxWidth()) {
-                state.tags.forEach { tag ->
-                    FilterChip(
-                        selected = tag.tagId in state.tagIds,
-                        onClick = { viewModel.toggleTag(tag.tagId) },
-                        label = { Text(tag.name) },
-                        shape = CircleShape,
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant
-                        ),
-                        modifier = Modifier.padding(end = 6.dp)
-                    )
-                }
-            }
-
             // 图片（URI 字符串作为索引，真实加密落盘由 T4/相册选择器完善）
             Row(modifier = Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 CuteOutlinedButton(onClick = { imagePicker.launch("image/*") }) { Text("添加图片") }

@@ -49,11 +49,11 @@ db = read("app/src/main/java/com/azu/bookkeeper/data/local/db/BookkeeperDatabase
 db_module = read("app/src/main/java/com/azu/bookkeeper/core/di/DatabaseModule.kt")
 migrations_kt = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migrations.kt")
 
-check("T-VER-01 versionCode 64", "versionCode = 64" in gradle)
-check("T-VER-02 versionName 1.5.8", 'versionName = "1.5.8"' in gradle)
-check("T-VER-03 Release tag v1.5.8", "tag_name: v1.5.8" in workflow)
-check("T-VER-04 Release name 1.5.8", "少花点儿 v1.5.8" in workflow)
-check("T-VER-05 DATABASE_VERSION 8", "DATABASE_VERSION = 8" in constants)
+check("T-VER-01 versionCode 65", "versionCode = 65" in gradle)
+check("T-VER-02 versionName 1.5.9", 'versionName = "1.5.9"' in gradle)
+check("T-VER-03 Release tag v1.5.9", "tag_name: v1.5.9" in workflow)
+check("T-VER-04 Release name 1.5.9", "少花点儿 v1.5.9" in workflow)
+check("T-VER-05 DATABASE_VERSION 9", "DATABASE_VERSION = 9" in constants)
 check("T-VER-11 Migration 7→8 存在", os.path.isfile(
     "app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_7_8.kt"))
 m78 = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_7_8.kt")
@@ -61,6 +61,12 @@ check("T-VER-12 Migration 7→8 只加用途标签两列",
       "ADD COLUMN purpose_tag_id" in m78 and "ADD COLUMN purpose_tag_name" in m78
       and "DROP TABLE" not in m78)
 check("T-VER-13 Migration 7→8 已注册", "MIGRATION_7_8" in db_module)
+check("T-VER-14 Migration 8→9 存在", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_8_9.kt"))
+m89 = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_8_9.kt")
+check("T-VER-15 Migration 8→9 清空标签数据且已注册",
+      "DELETE FROM tags" in m89 and "DELETE FROM bill_tag_cross_ref" in m89
+      and "tag_ids_json = '[]'" in m89 and "MIGRATION_8_9" in db_module)
 check("T-VER-06 Migration 2→3 存在", os.path.isfile(
     "app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_2_3.kt"))
 check("T-VER-07 Migration 4→5 存在", os.path.isfile(
@@ -632,10 +638,10 @@ check("T-153-PURPOSE-02 自动入账链路消费用途标签",
           "app/src/main/java/com/azu/bookkeeper/domain/usecase/bill/AutoRecordUseCase.kt")
       and "PurposeTagResolver.match" in read(
           "app/src/main/java/com/azu/bookkeeper/automation/capture/CaptureCoordinator.kt"))
-check("T-153-DOC-01 关于页标到 v1.5.8",
-      "v1.5.8 · 最新" in about and "v1.4.2 · 最新" not in about)
-check("T-153-DOC-02 README 标到 v1.5.8",
-      "当前版本 **v1.5.8**" in readme and "versionCode 64" in readme)
+check("T-153-DOC-01 关于页标到 v1.5.9",
+      "v1.5.9 · 最新" in about and "v1.4.2 · 最新" not in about)
+check("T-153-DOC-02 README 标到 v1.5.9",
+      "当前版本 **v1.5.9**" in readme and "versionCode 65" in readme)
 check("T-153-DOC-03 README 静态门禁命令已更新",
       "python3 scripts/verify_v1_4_2.py" in readme
       and "python3 scripts/verify_v1_3_39.py" not in readme)

@@ -5,6 +5,7 @@ import android.view.ViewGroup
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -58,75 +59,81 @@ fun TrendChartView(
         }
     }
 
-    AndroidView(
-        modifier = modifier.fillMaxWidth().height(340.dp),
-        factory = { context ->
-            when (mode) {
-                TrendMode.BAR -> BarChart(context).apply {
-                    description.isEnabled = false
-                    legend.textSize = 11f
-                    setOnChartValueSelectedListener(listener)
+    // v1.5.9：AndroidView 的 factory 只在进入组合时执行一次，不随 mode 重建；
+    // 旧写法把 BarChart/LineChart 的选择放在 factory 里，点「折线」后 update 仍打在旧的
+    // BarChart 实例上（when(chart) 走 BarChart 分支），视图类型永远不换。
+    // 用 key(mode) 让切换模式时整棵 AndroidView 换新：旧图表销毁、新类型图表创建。
+    key(mode) {
+        AndroidView(
+            modifier = modifier.fillMaxWidth().height(340.dp),
+            factory = { context ->
+                when (mode) {
+                    TrendMode.BAR -> BarChart(context).apply {
+                        description.isEnabled = false
+                        legend.textSize = 11f
+                        setOnChartValueSelectedListener(listener)
+                    }
+                    TrendMode.LINE -> LineChart(context).apply {
+                        description.isEnabled = false
+                        legend.textSize = 11f
+                        setOnChartValueSelectedListener(listener)
+                    }
+                }.apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
                 }
-                TrendMode.LINE -> LineChart(context).apply {
-                    description.isEnabled = false
-                    legend.textSize = 11f
-                    setOnChartValueSelectedListener(listener)
+            },
+            update = { chart ->
+                val formatter = IndexAxisFormatter(labels)
+                when (chart) {
+                    is BarChart -> {
+                        val income = incomeFen.mapIndexed { index, fen -> BarEntry(index.toFloat(), fen / 100f) }
+                        val expense = expenseFen.mapIndexed { index, fen -> BarEntry(index.toFloat(), fen / 100f) }
+                        val incomeSet = BarDataSet(income, "收入").apply { color = ChartPalette.incomeColor }
+                        val expenseSet = BarDataSet(expense, "支出").apply { color = ChartPalette.expenseColor }
+                        chart.data = BarData(incomeSet, expenseSet).apply { barWidth = 0.35f }
+                        chart.groupBars(-0.5f, 0.8f, 0.1f)
+                        chart.xAxis.apply {
+                            position = XAxis.XAxisPosition.BOTTOM
+                            valueFormatter = formatter
+                            granularity = 1f
+                            textSize = 10f
+                        }
+                        chart.axisLeft.valueFormatter = YuanFormatter()
+                    }
+                    is LineChart -> {
+                        val income = incomeFen.mapIndexed { index, fen -> Entry(index.toFloat(), fen / 100f) }
+                        val expense = expenseFen.mapIndexed { index, fen -> Entry(index.toFloat(), fen / 100f) }
+                        val incomeSet = LineDataSet(income, "收入").apply {
+                            color = ChartPalette.incomeColor
+                            valueTextSize = 9f
+                            lineWidth = 2f
+                        }
+                        val expenseSet = LineDataSet(expense, "支出").apply {
+                            color = ChartPalette.expenseColor
+                            valueTextSize = 9f
+                            lineWidth = 2f
+                        }
+                        chart.data = LineData(incomeSet, expenseSet)
+                        chart.axisLeft.valueFormatter = YuanFormatter()
+                        chart.xAxis.apply {
+                            position = XAxis.XAxisPosition.BOTTOM
+                            valueFormatter = formatter
+                            granularity = 1f
+                            textSize = 10f
+                        }
+                    }
                 }
-            }.apply {
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
+                chart.invalidate()
+                if (captureRequest != 0L && captureRequest != lastCapture.longValue) {
+                    lastCapture.longValue = captureRequest
+                    onCaptured(captureChart(chart))
+                }
             }
-        },
-        update = { chart ->
-            val formatter = IndexAxisFormatter(labels)
-            when (chart) {
-                is BarChart -> {
-                    val income = incomeFen.mapIndexed { index, fen -> BarEntry(index.toFloat(), fen / 100f) }
-                    val expense = expenseFen.mapIndexed { index, fen -> BarEntry(index.toFloat(), fen / 100f) }
-                    val incomeSet = BarDataSet(income, "收入").apply { color = ChartPalette.colors[1] }
-                    val expenseSet = BarDataSet(expense, "支出").apply { color = ChartPalette.colors[0] }
-                    chart.data = BarData(incomeSet, expenseSet).apply { barWidth = 0.35f }
-                    chart.groupBars(-0.5f, 0.8f, 0.1f)
-                    chart.xAxis.apply {
-                        position = XAxis.XAxisPosition.BOTTOM
-                        valueFormatter = formatter
-                        granularity = 1f
-                        textSize = 10f
-                    }
-                    chart.axisLeft.valueFormatter = YuanFormatter()
-                }
-                is LineChart -> {
-                    val income = incomeFen.mapIndexed { index, fen -> Entry(index.toFloat(), fen / 100f) }
-                    val expense = expenseFen.mapIndexed { index, fen -> Entry(index.toFloat(), fen / 100f) }
-                    val incomeSet = LineDataSet(income, "收入").apply {
-                        color = ChartPalette.colors[1]
-                        valueTextSize = 9f
-                        lineWidth = 2f
-                    }
-                    val expenseSet = LineDataSet(expense, "支出").apply {
-                        color = ChartPalette.colors[0]
-                        valueTextSize = 9f
-                        lineWidth = 2f
-                    }
-                    chart.data = LineData(incomeSet, expenseSet)
-                    chart.axisLeft.valueFormatter = YuanFormatter()
-                    chart.xAxis.apply {
-                        position = XAxis.XAxisPosition.BOTTOM
-                        valueFormatter = formatter
-                        granularity = 1f
-                        textSize = 10f
-                    }
-                }
-            }
-            chart.invalidate()
-            if (captureRequest != 0L && captureRequest != lastCapture.longValue) {
-                lastCapture.longValue = captureRequest
-                onCaptured(captureChart(chart))
-            }
-        }
-    )
+        )
+    }
 }
 
 private class YuanFormatter : ValueFormatter() {

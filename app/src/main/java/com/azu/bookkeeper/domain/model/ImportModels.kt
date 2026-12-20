@@ -13,8 +13,7 @@ enum class ImportField(val key: String, val label: String, val required: Boolean
     CATEGORY_NAME("category_name", "分类"),
     ACCOUNT_FROM("account_from", "账户 / 付款方式"),
     ACCOUNT_TO("account_to", "转入账户"),
-    REMARK("remark", "备注"),
-    TAG_NAMES("tag_names", "标签");
+    REMARK("remark", "备注");
 
     companion object {
         /** 全部可映射字段（顺序即 UI 展示顺序）。 */
@@ -48,7 +47,6 @@ object ImportPresets {
     private val accountAliases = listOf("账户", "支付方式", "付款账户", "资金账户", "account")
     private val accountToAliases = listOf("转入账户", "收款账户", "对方账户", "转入账号")
     private val remarkAliases = listOf("备注", "交易对方", "商品说明", "交易摘要", "摘要", "说明", "remark", "memo")
-    private val tagAliases = listOf("标签", "tags", "tag")
 
     private fun aliasesOf(
         time: List<String> = timeAliases,
@@ -57,8 +55,7 @@ object ImportPresets {
         category: List<String> = categoryAliases,
         from: List<String> = accountAliases,
         to: List<String> = accountToAliases,
-        remark: List<String> = remarkAliases,
-        tags: List<String> = tagAliases
+        remark: List<String> = remarkAliases
     ): Map<String, List<String>> = mapOf(
         ImportField.BILL_TIME.key to time,
         ImportField.AMOUNT.key to amount,
@@ -66,8 +63,7 @@ object ImportPresets {
         ImportField.CATEGORY_NAME.key to category,
         ImportField.ACCOUNT_FROM.key to from,
         ImportField.ACCOUNT_TO.key to to,
-        ImportField.REMARK.key to remark,
-        ImportField.TAG_NAMES.key to tags
+        ImportField.REMARK.key to remark
     )
 
     val ALL: List<PresetImportSource> = listOf(
@@ -244,7 +240,6 @@ data class ImportRow(
     val accountToId: Long = 0L,
     val accountToName: String = "",
     val remark: String = "",
-    val tagNames: List<String> = emptyList(),
     val errorMessage: String? = null,
     val skipped: Boolean = false,
     val duplicate: Boolean = false,

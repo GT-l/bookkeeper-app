@@ -73,10 +73,6 @@ class PreviewImportUseCase @Inject constructor(
         val rawAccountFrom = valueOf(ImportField.ACCOUNT_FROM)
         val rawAccountTo = valueOf(ImportField.ACCOUNT_TO)
         val remark = valueOf(ImportField.REMARK)
-        val tagNames = valueOf(ImportField.TAG_NAMES)
-            .split(Regex("[,，;；|]"))
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
 
         val time = parseTime(rawTime)
         val signedFen = Money.parse(rawAmount)
@@ -144,7 +140,6 @@ class PreviewImportUseCase @Inject constructor(
             accountToId = accountToId,
             accountToName = accountToName,
             remark = remark,
-            tagNames = tagNames,
             errorMessage = error,
             duplicate = duplicate,
             createCategory = needCreateCategory,

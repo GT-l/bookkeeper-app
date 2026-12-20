@@ -14,6 +14,7 @@ import com.azu.bookkeeper.data.local.db.MIGRATION_4_5
 import com.azu.bookkeeper.data.local.db.MIGRATION_5_6
 import com.azu.bookkeeper.data.local.db.MIGRATION_6_7
 import com.azu.bookkeeper.data.local.db.MIGRATION_7_8
+import com.azu.bookkeeper.data.local.db.MIGRATION_8_9
 import com.azu.bookkeeper.data.local.db.dao.AccountDao
 import com.azu.bookkeeper.data.local.db.dao.AnnualBudgetDao
 import com.azu.bookkeeper.data.local.db.dao.BillDao
@@ -87,7 +88,8 @@ object DatabaseModule {
             MIGRATION_4_5,
             MIGRATION_5_6,
             MIGRATION_6_7,
-            MIGRATION_7_8
+            MIGRATION_7_8,
+            MIGRATION_8_9
         )
         .build()
 

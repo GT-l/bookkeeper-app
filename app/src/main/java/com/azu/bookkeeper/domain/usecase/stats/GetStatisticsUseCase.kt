@@ -12,19 +12,17 @@ import com.azu.bookkeeper.domain.model.TrendPoint
 import com.azu.bookkeeper.domain.repository.AccountRepository
 import com.azu.bookkeeper.domain.repository.BillRepository
 import com.azu.bookkeeper.domain.repository.BudgetRepository
-import com.azu.bookkeeper.domain.repository.TagRepository
 import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 
 /** 统计时间桶粒度。 */
 enum class StatsGranularity { DAY, WEEK, MONTH }
 
-/** 概览 + 饼图 + 趋势 + 账户 / 标签统计（转账与余额调整均不计入收支）。 */
+/** 概览 + 饼图 + 趋势 + 账户统计（转账与余额调整均不计入收支；v1.5.9 标签统计下线）。 */
 class GetStatisticsUseCase @Inject constructor(
     private val billRepository: BillRepository,
     private val budgetRepository: BudgetRepository,
-    private val accountRepository: AccountRepository,
-    private val tagRepository: TagRepository
+    private val accountRepository: AccountRepository
 ) {
 
     suspend operator fun invoke(
@@ -70,8 +68,7 @@ class GetStatisticsUseCase @Inject constructor(
                         name = it.name,
                         balanceFen = it.balanceFen
                     )
-                },
-                tags = buildTagStats(bills, tagRepository.observeByBook(bookId).first().map { it.tagId })
+                }
             )
         )
     }
@@ -113,16 +110,4 @@ class GetStatisticsUseCase @Inject constructor(
             }
             .sortedBy { it.bucketStart }
     }
-
-    private fun buildTagStats(
-        bills: List<com.azu.bookkeeper.domain.model.Bill>,
-        validTagIds: List<Long>
-    ): List<com.azu.bookkeeper.domain.model.TagAmount> = bills
-        .filter { it.billType == BillType.EXPENSE }
-        .flatMap { bill -> bill.tagIds.filter { it in validTagIds }.map { it to bill.amountFen } }
-        .groupBy { it.first }
-        .map { (tagId, pairs) ->
-            com.azu.bookkeeper.domain.model.TagAmount(tagId, pairs.sumOf { it.second })
-        }
-        .sortedByDescending { it.amountFen }
 }

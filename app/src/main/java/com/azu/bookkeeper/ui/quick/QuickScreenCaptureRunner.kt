@@ -314,7 +314,7 @@ class QuickScreenCaptureRunner @Inject constructor(
                 overlay.showInfo(
                     title = if (result is Result.Success) "已删掉这笔，也记下了" else "删除没成功",
                     detail = failed ?: "这个页面会变得更谨慎，下次识别更准",
-                    autoDismissMs = 4_000L
+                    autoDismissMs = 2_800L
                 )
             }
         }

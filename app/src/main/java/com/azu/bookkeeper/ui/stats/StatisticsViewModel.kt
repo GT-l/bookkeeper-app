@@ -20,7 +20,6 @@ import com.azu.bookkeeper.domain.repository.BillRepository
 import com.azu.bookkeeper.domain.repository.BookRepository
 import com.azu.bookkeeper.domain.repository.CategoryRepository
 import com.azu.bookkeeper.domain.repository.SettingsRepository
-import com.azu.bookkeeper.domain.repository.TagRepository
 import com.azu.bookkeeper.domain.usecase.bill.PurposeReclassifyUseCase
 import com.azu.bookkeeper.domain.usecase.stats.GetStatisticsUseCase
 import com.azu.bookkeeper.domain.usecase.stats.StatsGranularity
@@ -62,7 +61,6 @@ data class StatsDrillDown(
     val type: BillType? = null,
     val categoryId: Long? = null,
     val accountId: Long? = null,
-    val tagId: Long? = null,
     val startMillis: Long = 0L,
     val endMillis: Long = Long.MAX_VALUE
 )
@@ -98,7 +96,6 @@ class StatisticsViewModel @Inject constructor(
     private val billRepository: BillRepository,
     private val bookRepository: BookRepository,
     private val categoryRepository: CategoryRepository,
-    private val tagRepository: TagRepository,
     private val settings: SettingsRepository,
     private val purposeReclassify: PurposeReclassifyUseCase
 ) : ViewModel() {
@@ -112,10 +109,11 @@ class StatisticsViewModel @Inject constructor(
         val tab: Int = 0,
         val customStart: Long = DateTimeUtils.startOfMonth(DateTimeUtils.nowMillis()),
         val customEnd: Long = DateTimeUtils.endOfMonth(DateTimeUtils.nowMillis()),
+        /** v1.5.9：点「自定义」弹出的开始/结束日期选择对话框是否显示。 */
+        val showCustomRangePicker: Boolean = false,
         val bundle: StatisticsBundle = StatisticsBundle(),
         val categoryNames: Map<Long, String> = emptyMap(),
         val expenseCategories: List<Category> = emptyList(),
-        val tagNames: Map<Long, String> = emptyMap(),
         val bills: List<Bill> = emptyList(),
         val drill: StatsDrillDown? = null,
         val drillBills: List<Bill> = emptyList(),
@@ -210,9 +208,24 @@ class StatisticsViewModel @Inject constructor(
         scheduleLoad()
     }
 
+    fun openCustomRangePicker() = _uiState.update { it.copy(showCustomRangePicker = true) }
+
+    fun dismissCustomRangePicker() = _uiState.update { it.copy(showCustomRangePicker = false) }
+
     fun setCustomRange(startMillis: Long, endMillis: Long) {
+        val safeStart = DateTimeUtils.startOfDay(minOf(startMillis, endMillis))
+        val safeEnd = DateTimeUtils.endOfDay(maxOf(startMillis, endMillis))
+        // v1.5.9：区间跨度决定默认粒度，避免选一整年还按天挤成几百根柱子
+        val days = DateTimeUtils.daysBetween(safeStart, safeEnd)
+        val granularity = when {
+            days > 120L -> StatsGranularity.MONTH
+            days > 45L -> StatsGranularity.WEEK
+            else -> StatsGranularity.DAY
+        }
         _uiState.update {
-            it.withCustomRange(startMillis, endMillis).copy(
+            it.withCustomRange(safeStart, safeEnd).copy(
+                granularity = granularity,
+                showCustomRangePicker = false,
                 drill = null, drillBills = emptyList(), reclassify = ReclassifyState()
             )
         }
@@ -272,9 +285,9 @@ class StatisticsViewModel @Inject constructor(
         drill(StatsDrillDown("账户 · $name", accountId = accountId))
     }
 
-    fun drillTag(tagId: Long) {
-        val name = _uiState.value.tagNames[tagId].orEmpty()
-        drill(StatsDrillDown("标签 · $name", tagId = tagId))
+    /** v1.5.9：整块（饼图 + 排行榜）录制失败时清掉请求，避免按钮状态卡住。 */
+    fun screenshotFailed() = _uiState.update {
+        it.copy(message = "截图失败，请重试", captureRequest = 0L)
     }
 
     fun drillBucket(index: Int) {
@@ -558,7 +571,6 @@ class StatisticsViewModel @Inject constructor(
             (target.type == null || bill.billType == target.type) &&
                 (target.categoryId == null || bill.categoryId == target.categoryId) &&
                 (target.accountId == null || bill.accountFrom == target.accountId || bill.accountTo == target.accountId) &&
-                (target.tagId == null || target.tagId in bill.tagIds) &&
                 bill.billTime in target.startMillis..target.endMillis
         }
     }
@@ -587,7 +599,6 @@ class StatisticsViewModel @Inject constructor(
             val incomeCategories = async {
                 categoryRepository.observeByBook(state.bookId, CategoryKind.INCOME).first()
             }
-            val tagsDeferred = async { tagRepository.observeByBook(state.bookId).first() }
 
             when (val result = statsDeferred.await()) {
                 is Result.Success -> _uiState.update { it.copy(bundle = result.data) }
@@ -600,20 +611,19 @@ class StatisticsViewModel @Inject constructor(
             val expenseList = expenseCategories.await()
             val incomeList = incomeCategories.await()
             val categoryNames = (expenseList + incomeList).associate { it.categoryId to it.name }
-            val tagNames = tagsDeferred.await().associate { it.tagId to it.name }
             _uiState.update {
                 it.copy(
                     bills = bills,
                     categoryNames = categoryNames,
-                    expenseCategories = expenseList,
-                    tagNames = tagNames
+                    expenseCategories = expenseList
                 )
             }
         }
     }
 
     companion object {
-        val TAB_TITLES = listOf("概览", "支出饼图", "收入饼图", "趋势图", "分类明细", "账户分析", "标签统计")
+        // v1.5.9：标签功能下线，第 7 个「标签统计」页签同步移除
+        val TAB_TITLES = listOf("概览", "支出饼图", "收入饼图", "趋势图", "分类明细", "账户分析")
     }
 }
 

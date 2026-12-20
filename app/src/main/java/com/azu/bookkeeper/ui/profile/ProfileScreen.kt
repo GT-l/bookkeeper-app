@@ -106,7 +106,6 @@ fun ProfileScreen(
                     entries = listOf(
                         Entry("📚", "账本管理", "日常 / 家庭 / 旅行分开记", Screen.Books.route),
                         Entry("🏷️", "分类管理", "分类和二级分类都在这里", Screen.Categories.route),
-                        Entry("#️⃣", "标签管理", "给账单打标签，方便复盘", Screen.Tags.route),
                         Entry("💳", "资产账户", "银行卡、微信、支付宝余额", Screen.Accounts.route),
                         Entry("🧾", "批量添加", "一次录入多笔，共用分类账户", Screen.BatchAdd.route),
                         Entry("📊", "年度预算", "看全年花销总量", Screen.AnnualBudget.route)

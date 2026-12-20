@@ -1,8 +1,19 @@
-# 少花点儿 · 版本变更记录 — v1.5.8
+# 少花点儿 · 版本变更记录 — v1.5.9
 
 一款**完全本地离线**的 Android 原生记账应用。支持手动记账与多路自动捕获，数据经 SQLCipher 加密存储在本地，不联网、不上传、不收集任何个人信息。
 
-> 当前 tag `v1.5.8`，versionCode 64，数据库版本 8。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+> 当前 tag `v1.5.9`，versionCode 65，数据库版本 9。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+
+## v1.5.9
+
+- 修复统计页趋势图柱状 / 折线切换无反应：`AndroidView` 的 factory 不随 `mode` 重建导致永远停在 `BarChart`；改用 `key(mode)` 在切换时创建对应类型图表（`LineChart` / `BarChart`）。
+- 统计页「自定义」时间范围可用了：点击弹出 `CustomRangeDialog`，开始 / 结束日期支持文本输入 `yyyy-MM-dd` 或系统日历选择；校验格式与先后顺序，按跨度自动选天 / 周 / 月粒度。
+- 饼图截图改为整块带页面底色：`CategoryPieTab` 用 `rememberGraphicsLayer` 录制「饼图 + 排行」滚动内容整列导出；饼图从 MPAndroidChart 改为纯 Compose Canvas 绘制（`PieChartView`），保留点击扇区下钻。
+- 重选饼图配色：`ChartPalette.colors` 改用 Tailwind CSS v3 500 档（rose / indigo / teal / amber / fuchsia / sky / orange / violet / emerald / cyan / pink / blue / lime），趋势图改用 `expenseColor` 珊瑚红 / `incomeColor` 青绿。
+- 彻底下线标签功能：删除 `TagManageScreen` / `TagManageViewModel`、`Screen.Tags`、我的页标签管理入口、统计页「标签统计」页签、账单编辑标签选择、导出 `tags` 字段、导入 `TAG_NAMES`；Migration 8→9 清空 `tags`、`bill_tag_cross_ref` 并把 `bills.tag_ids_json` 重置为 `[]`（数据库版本 8→9）。
+- 修复普通支出被识别成收入：`TransferIncomeGuard` 的 `INCOME_HINTS` 去掉「付款方 / 到账金额 / 入账金额 / 收款提醒 / 收款通知」等宽泛字段；新增 `EXPENSE_STRONG_HINTS`（支付成功 / 付款成功 / 已支付 / 扣款成功 / 消费成功 …）优先返回 `EXPENSE` 否决 `looksLikeIncome` 误报；提现 / 充值 / 余额宝等 `NEUTRAL_HINTS` 不覆盖；四个方向汇流点同步支持 `EXPENSE` 分支；单测补 5 例。
+- 错误 / 提示卡片右上角将装饰 ✦ 改为可点击的 ✕ 关闭按钮；时长整体缩短（成功 2.2s / 可纠正 4.5s / 纯提示 2.0s / 确认 6.0s），各处错误提示 4~4.5s 收到 2.6~3.2s。
+- 关于页、README、Release 正文同步到 v1.5.9。
 
 ## v1.5.8
 

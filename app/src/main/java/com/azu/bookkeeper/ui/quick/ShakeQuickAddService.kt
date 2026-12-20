@@ -467,7 +467,7 @@ class ShakeQuickAddService : Service() {
                         "反馈暂未记下，稍后会自动重试"
                     },
                     note = "已在本地学习，不会上传",
-                    autoDismissMs = 4_000L
+                    autoDismissMs = 2_800L
                 )
             }
         }
@@ -506,7 +506,7 @@ class ShakeQuickAddService : Service() {
                 entryPoint.overlayVerify().showInfo(
                     title = if (result is Result.Success) "已删掉这笔，也记下了" else "删除没成功",
                     detail = failedMessage ?: "这个页面会变得更谨慎，下次识别更准",
-                    autoDismissMs = 4_000L
+                    autoDismissMs = 2_800L
                 )
             }
         }

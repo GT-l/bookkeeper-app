@@ -17,7 +17,6 @@ import com.azu.bookkeeper.domain.repository.BookRepository
 import com.azu.bookkeeper.domain.repository.CategoryRepository
 import com.azu.bookkeeper.domain.repository.ImportRepository
 import com.azu.bookkeeper.domain.repository.SettingsRepository
-import com.azu.bookkeeper.domain.repository.TagRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -56,7 +55,6 @@ enum class ExportField(val key: String, val label: String) {
     ACCOUNT_FROM("account_from", "账户"),
     ACCOUNT_TO("account_to", "转入账户"),
     REMARK("remark", "备注"),
-    TAGS("tags", "标签"),
     SOURCE("source", "来源");
 
     companion object {
@@ -71,7 +69,6 @@ class ExportViewModel @Inject constructor(
     private val bookRepository: BookRepository,
     private val categoryRepository: CategoryRepository,
     private val accountRepository: AccountRepository,
-    private val tagRepository: TagRepository,
     private val settings: SettingsRepository,
     private val importRepository: ImportRepository
 ) : ViewModel() {
@@ -155,10 +152,9 @@ class ExportViewModel @Inject constructor(
                     categoryRepository.observeByBook(state.bookId, CategoryKind.INCOME).first()
                 ).associate { it.categoryId to it.name }
             val accountNames = accountRepository.observeAll(state.bookId).first().associate { it.accountId to it.name }
-            val tagNames = tagRepository.observeByBook(state.bookId).first().associate { it.tagId to it.name }
             val fields = ExportField.ALL_VALUES.filter { it.key in state.selectedFields }
             val header = fields.map { it.label }
-            val rows = bills.map { bill -> fields.map { field -> cellOf(bill, field, categoryNames, accountNames, tagNames) } }
+            val rows = bills.map { bill -> fields.map { field -> cellOf(bill, field, categoryNames, accountNames) } }
 
             when (val result = importRepository.writeTable(uriString, state.format.fileKind, header, rows)) {
                 is Result.Success -> _uiState.update {
@@ -176,8 +172,7 @@ class ExportViewModel @Inject constructor(
         bill: Bill,
         field: ExportField,
         categoryNames: Map<Long, String>,
-        accountNames: Map<Long, String>,
-        tagNames: Map<Long, String>
+        accountNames: Map<Long, String>
     ): String = when (field) {
         ExportField.TIME -> DateTimeUtils.format(bill.billTime, "yyyy-MM-dd HH:mm:ss")
         ExportField.TYPE -> bill.billType.label
@@ -186,7 +181,6 @@ class ExportViewModel @Inject constructor(
         ExportField.ACCOUNT_FROM -> accountNames[bill.accountFrom].orEmpty()
         ExportField.ACCOUNT_TO -> if (bill.billType == BillType.TRANSFER) accountNames[bill.accountTo].orEmpty() else ""
         ExportField.REMARK -> bill.remark
-        ExportField.TAGS -> bill.tagIds.mapNotNull { tagNames[it] }.joinToString("|")
         ExportField.SOURCE -> bill.source.label
     }
 }

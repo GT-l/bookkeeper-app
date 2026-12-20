@@ -21,7 +21,6 @@ import com.azu.bookkeeper.domain.model.PreviewOptions
 import com.azu.bookkeeper.domain.repository.AccountRepository
 import com.azu.bookkeeper.domain.repository.CategoryRepository
 import com.azu.bookkeeper.domain.repository.ImportRepository
-import com.azu.bookkeeper.domain.repository.TagRepository
 import com.azu.bookkeeper.domain.usecase.bill.BulkInsertBillsUseCase
 import javax.inject.Inject
 
@@ -43,7 +42,6 @@ data class CommitImportInput(
 class CommitImportUseCase @Inject constructor(
     private val categoryRepository: CategoryRepository,
     private val accountRepository: AccountRepository,
-    private val tagRepository: TagRepository,
     private val bulkInsertBills: BulkInsertBillsUseCase,
     private val importRepository: ImportRepository
 ) {
@@ -79,13 +77,12 @@ class CommitImportUseCase @Inject constructor(
                 0L
             }
             if (categoryId <= 0L || accountFromId <= 0L) return@mapNotNull null
-            val tagIds = row.tagNames.mapNotNull { name -> tagRepository.getOrCreate(input.options.bookId, name).getOrNull() }
             Bill(
                 bookId = input.options.bookId,
                 billType = row.billType,
                 amountFen = row.amountFen,
                 categoryId = categoryId,
-                tagIds = tagIds,
+                tagIds = emptyList(),
                 accountFrom = accountFromId,
                 accountTo = accountToId,
                 billTime = row.billTime,

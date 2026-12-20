@@ -272,6 +272,11 @@ class LightweightCapture @Inject constructor(
                     com.azu.bookkeeper.automation.capture.TransferIncomeGuard.direction(rawText) ==
                         com.azu.bookkeeper.automation.capture.BillDirection.INCOME ->
                         com.azu.bookkeeper.domain.model.BillType.INCOME
+                    // v1.5.9：普通消费页有「支付成功 / 消费成功」等支出强信号时直接判支出，
+                    // 防止带「入账金额 / 到账金额」等字段名的支出被 looksLikeIncome 判成收入。
+                    com.azu.bookkeeper.automation.capture.TransferIncomeGuard.direction(rawText) ==
+                        com.azu.bookkeeper.automation.capture.BillDirection.EXPENSE ->
+                        com.azu.bookkeeper.domain.model.BillType.EXPENSE
                     PaymentScreenRecognizer.looksLikeIncome(rawText) ->
                         com.azu.bookkeeper.domain.model.BillType.INCOME
                     else -> com.azu.bookkeeper.domain.model.BillType.EXPENSE

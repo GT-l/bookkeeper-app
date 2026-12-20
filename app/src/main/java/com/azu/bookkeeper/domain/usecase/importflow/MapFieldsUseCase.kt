@@ -84,8 +84,7 @@ class MapFieldsUseCase @Inject constructor() {
             ImportField.CATEGORY_NAME.key to listOf("分类", "类别", "category"),
             ImportField.ACCOUNT_FROM.key to listOf("账户", "支付方式", "付款账户", "account"),
             ImportField.ACCOUNT_TO.key to listOf("转入账户", "收款账户", "对方账户"),
-            ImportField.REMARK.key to listOf("备注", "交易对方", "摘要", "交易摘要", "商品说明", "remark"),
-            ImportField.TAG_NAMES.key to listOf("标签", "tags")
+            ImportField.REMARK.key to listOf("备注", "交易对方", "摘要", "交易摘要", "商品说明", "remark")
         )
     }
 }

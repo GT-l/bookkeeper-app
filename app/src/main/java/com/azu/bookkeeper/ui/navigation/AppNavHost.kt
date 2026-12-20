@@ -49,7 +49,6 @@ import com.azu.bookkeeper.ui.book.BookManageScreen
 import com.azu.bookkeeper.ui.budget.AnnualBudgetScreen
 import com.azu.bookkeeper.ui.budget.BudgetScreen
 import com.azu.bookkeeper.ui.category.CategoryManageScreen
-import com.azu.bookkeeper.ui.category.TagManageScreen
 import com.azu.bookkeeper.ui.export.ExportScreen
 import com.azu.bookkeeper.ui.home.HomeScreen
 import com.azu.bookkeeper.ui.importflow.ImportWizardScreen
@@ -250,7 +249,6 @@ fun AppNavHost(
 
             composable(Screen.Books.route) { BookManageScreen() }
             composable(Screen.Categories.route) { CategoryManageScreen() }
-            composable(Screen.Tags.route) { TagManageScreen() }
             composable(Screen.Accounts.route) { AccountListScreen(navController) }
 
             composable(

@@ -1,7 +1,9 @@
 package com.azu.bookkeeper.ui.stats
 
+import android.app.DatePickerDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,8 +39,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -60,8 +68,10 @@ import com.azu.bookkeeper.ui.stats.component.PieChartView
 import com.azu.bookkeeper.ui.stats.component.StatsSummaryCards
 import com.azu.bookkeeper.ui.stats.component.TrendChartView
 import com.azu.bookkeeper.ui.stats.component.TrendMode
+import com.azu.bookkeeper.ui.theme.DarkBackground
 import com.azu.bookkeeper.ui.theme.ExpenseRed
 import com.azu.bookkeeper.ui.theme.IncomeGreen
+import com.azu.bookkeeper.ui.theme.LightBackground
 
 /**
  * 统计报表。
@@ -169,7 +179,9 @@ fun StatisticsScreen(
                         selected = state.range == range,
                         onClick = {
                             if (range == StatsRange.CUSTOM) {
-                                viewModel.setCustomRange(state.bounds.first, state.bounds.second)
+                                // v1.5.9：点「自定义」不再直接套当前区间（点了像没反应），
+                                // 改为弹出开始 / 结束日期选择对话框。
+                                viewModel.openCustomRangePicker()
                             } else {
                                 viewModel.setRange(range)
                             }
@@ -207,6 +219,7 @@ fun StatisticsScreen(
                         accent = ExpenseRed,
                         captureRequest = state.captureRequest,
                         onCaptured = viewModel::saveScreenshot,
+                        onCaptureFailed = viewModel::screenshotFailed,
                         onSliceClick = { index ->
                             state.bundle.expenseByCategory.getOrNull(index)?.let { item ->
                                 viewModel.drillCategory(item.categoryId, BillType.EXPENSE)
@@ -230,6 +243,7 @@ fun StatisticsScreen(
                         accent = IncomeGreen,
                         captureRequest = state.captureRequest,
                         onCaptured = viewModel::saveScreenshot,
+                        onCaptureFailed = viewModel::screenshotFailed,
                         onSliceClick = { index ->
                             state.bundle.incomeByCategory.getOrNull(index)?.let { item ->
                                 viewModel.drillCategory(item.categoryId, BillType.INCOME)
@@ -244,7 +258,6 @@ fun StatisticsScreen(
                     3 -> TrendTab(state, viewModel)
                     4 -> CategoryTable(state, viewModel)
                     5 -> AccountTable(state, viewModel)
-                    6 -> TagTable(state, viewModel)
                 }
 
                 state.message?.let { message ->
@@ -263,6 +276,102 @@ fun StatisticsScreen(
             }
         }
     }
+
+    if (state.showCustomRangePicker) {
+        CustomRangeDialog(
+            initialStartMillis = state.customStart,
+            initialEndMillis = state.customEnd,
+            onDismiss = viewModel::dismissCustomRangePicker,
+            onConfirm = { start, end -> viewModel.setCustomRange(start, end) }
+        )
+    }
+}
+
+/**
+ * v1.5.9：统计页「自定义」时间范围对话框。
+ * 两个日期都可以直接输入 yyyy-MM-dd，也可以点「选择」用系统日历挑；
+ * 确定时校验格式与先后顺序，再按区间重新统计。
+ */
+@Composable
+private fun CustomRangeDialog(
+    initialStartMillis: Long,
+    initialEndMillis: Long,
+    onDismiss: () -> Unit,
+    onConfirm: (Long, Long) -> Unit
+) {
+    val context = LocalContext.current
+    var startText by remember { mutableStateOf(DateTimeUtils.format(initialStartMillis, "yyyy-MM-dd")) }
+    var endText by remember { mutableStateOf(DateTimeUtils.format(initialEndMillis, "yyyy-MM-dd")) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun pickDate(currentText: String, onPicked: (String) -> Unit) {
+        val initial = DateTimeUtils.parse(currentText.trim(), "yyyy-MM-dd") ?: DateTimeUtils.nowMillis()
+        val dateTime = DateTimeUtils.localDateTime(initial)
+        DatePickerDialog(
+            context,
+            { _, year, month, dayOfMonth ->
+                val calendar = java.util.Calendar.getInstance().apply {
+                    set(year, month, dayOfMonth, 0, 0, 0)
+                    set(java.util.Calendar.MILLISECOND, 0)
+                }
+                onPicked(DateTimeUtils.format(calendar.timeInMillis, "yyyy-MM-dd"))
+                error = null
+            },
+            dateTime.year,
+            dateTime.monthValue - 1,
+            dateTime.dayOfMonth
+        ).show()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("自定义时间范围") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "直接输入日期（yyyy-MM-dd），或点「选择」从日历里挑。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CuteTextField(
+                        value = startText,
+                        onValueChange = { startText = it; error = null },
+                        label = "开始日期",
+                        placeholder = "2026-12-01",
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { pickDate(startText) { startText = it } }) { Text("选择") }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CuteTextField(
+                        value = endText,
+                        onValueChange = { endText = it; error = null },
+                        label = "结束日期",
+                        placeholder = "2026-12-20",
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { pickDate(endText) { endText = it } }) { Text("选择") }
+                }
+                error?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val start = DateTimeUtils.parse(startText.trim(), "yyyy-MM-dd")
+                val end = DateTimeUtils.parse(endText.trim(), "yyyy-MM-dd")
+                when {
+                    start == null || end == null ->
+                        error = "日期格式应为 yyyy-MM-dd，例如 2026-12-01"
+                    start > end -> error = "开始日期不能晚于结束日期"
+                    else -> onConfirm(start, end)
+                }
+            }) { Text("确定") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
 }
 
 /**
@@ -604,7 +713,13 @@ private fun OverviewTab(state: StatisticsViewModel.UiState, viewModel: Statistic
     }
 }
 
-/** 收支饼图页：饼图卡 + 分类排行卡，两张卡一套。 */
+/**
+ * 收支饼图页：饼图卡 + 分类排行卡，两张卡一套。
+ *
+ * v1.5.9：截图改为「饼图 + 排行榜」整块带页面底色导出。实现上用 rememberGraphicsLayer
+ * 把滚动内容整列录成图片（纯 Compose 绘制才能被录制），不再是只截 AndroidView 图表的透明 PNG。
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun CategoryPieTab(
     title: String,
@@ -616,6 +731,7 @@ private fun CategoryPieTab(
     accent: Color,
     captureRequest: Long,
     onCaptured: (android.graphics.Bitmap) -> Unit,
+    onCaptureFailed: () -> Unit,
     onSliceClick: (Int) -> Unit,
     onRowClick: (Long) -> Unit
 ) {
@@ -623,12 +739,28 @@ private fun CategoryPieTab(
         EmptyState(emptyText)
         return
     }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        item {
+    val graphicsLayer = rememberGraphicsLayer()
+    val pageBackground = if (isSystemInDarkTheme()) DarkBackground else LightBackground
+    LaunchedEffect(captureRequest) {
+        if (captureRequest != 0L) {
+            // 等一帧，确保最新一帧已经录制进 layer 再导出
+            withFrameNanos { }
+            val bitmap = runCatching { graphicsLayer.toImageBitmap().asAndroidBitmap() }.getOrNull()
+            if (bitmap != null) onCaptured(bitmap) else onCaptureFailed()
+        }
+    }
+    Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawWithContent {
+                    graphicsLayer.record { this@drawWithContent.drawContent() }
+                    drawLayer(graphicsLayer)
+                }
+                .background(pageBackground)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             SoftCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(top = 14.dp, bottom = 6.dp)) {
                     Row(
@@ -655,16 +787,12 @@ private fun CategoryPieTab(
                     }
                     PieChartView(
                         slices = slices,
-                        captureRequest = captureRequest,
-                        onCaptured = onCaptured,
                         onSliceClick = onSliceClick,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
                     )
                 }
             }
-        }
 
-        item {
             SoftCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Text(
@@ -922,60 +1050,6 @@ private fun AccountTable(state: StatisticsViewModel.UiState, viewModel: Statisti
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(start = 6.dp)
                             )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** 标签统计：标签是扁平的，只按金额排序。 */
-@Composable
-private fun TagTable(state: StatisticsViewModel.UiState, viewModel: StatisticsViewModel) {
-    if (state.bundle.tags.isEmpty()) {
-        EmptyState("当前范围没有标签支出")
-        return
-    }
-    val max = state.bundle.tags.maxOf { it.amountFen }.coerceAtLeast(1L)
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        item {
-            SoftCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                    state.bundle.tags.forEachIndexed { index, tag ->
-                        val ratio = tag.amountFen.toFloat() / max.toFloat()
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { viewModel.drillTag(tag.tagId) }
-                                .padding(top = 10.dp, bottom = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "#${state.tagNames[tag.tagId] ?: "标签 ${tag.tagId}"}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 1
-                            )
-                            Text(
-                                text = Money.format(tag.amountFen),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "›",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 6.dp)
-                            )
-                        }
-                        RatioBar(ratio = ratio, color = MaterialTheme.colorScheme.primary)
-                        if (index == state.bundle.tags.lastIndex) {
-                            Box(modifier = Modifier.height(6.dp))
                         }
                     }
                 }

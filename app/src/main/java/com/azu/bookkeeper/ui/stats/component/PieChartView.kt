@@ -2,133 +2,165 @@ package com.azu.bookkeeper.ui.stats.component
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Typeface
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import java.util.Locale
 import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.min
-import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
- * v1.5.9：饼图改为纯 Compose Canvas 绘制。
+ * v1.6.0：环形图（Donut）替代旧版实心饼图。
  *
- * 为什么不再用 MPAndroidChart 的 PieChart：
- * 1. 统计页截图要「饼图 + 排行榜」整卡带背景，而 AndroidView 承载的图表无法被
- *    Compose 的 GraphicsLayer 录制（AndroidView 走真实 View 树，录不到），
- *    旧实现只能单独截图表控件，导出的 PNG 只有一张透明底的饼图；
- * 2. 纯 Compose 绘制后，整块内容能用 [androidx.compose.ui.graphics.rememberGraphicsLayer]
- *    一次录成 Bitmap，配色、留白、背景完全可控。
+ * 旧版的问题（用户反馈「太丑、信息不直观」）：
+ * - 实心饼图中间一大块纯色，没有总额锚点，看不出「总共花了多少」；
+ * - 扇区里只标百分比、没有分类名，颜色和下方排行也对不上；
+ * - 排行条统一用主题红，看不出哪一段对应饼图哪一块。
  *
- * 交互保持不变：点击扇区回调该扇区在入参 [slices] 中的下标（用于下钻到分类明细）。
+ * 现在：
+ * - 环形图 + 圆心直接显示总额 / 笔数（用 Compose Text 叠在画布上，截图同样能录到）；
+ * - 扇区之间留细缝、底部有浅色轨道，扇区配色与排行行的色点 / 占比条严格同源；
+ * - 点击扇区仍按角度回调下标（下钻分类明细）。
  */
 @Composable
 fun PieChartView(
     slices: List<Pair<String, Float>>,
     onSliceClick: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    centerTitle: String = "",
+    centerAmount: String = "",
+    centerCaption: String = ""
 ) {
     val total = remember(slices) {
         slices.sumOf { it.second.toDouble() }.takeIf { it > 0.0 } ?: 1.0
     }
-    val labelPaint = remember {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-    }
+    val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
 
-    ComposeCanvas(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(300.dp)
-            .pointerInput(slices) {
-                detectTapGestures { tap ->
-                    if (slices.isEmpty()) return@detectTapGestures
-                    val w = size.width.toFloat()
-                    val h = size.height.toFloat()
-                    val cx = w / 2f
-                    val cy = h / 2f
-                    val radius = min(w, h) / 2f
-                    val dx = tap.x - cx
-                    val dy = tap.y - cy
-                    if (dx * dx + dy * dy > radius * radius) return@detectTapGestures
-                    // 从 12 点方向顺时针展开（与绘制时 -90° 起笔保持一致）
-                    val deg = ((Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())) + 450.0) % 360.0).toFloat()
-                    var acc = 0f
-                    for (i in slices.indices) {
-                        val sweep = (slices[i].second.toDouble() / total * 360.0).toFloat()
-                        if (deg >= acc && deg < acc + sweep) {
-                            onSliceClick(i)
+    Box(
+        modifier = modifier.fillMaxWidth().height(232.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        ComposeCanvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(slices) {
+                    detectTapGestures { tap ->
+                        if (slices.isEmpty()) return@detectTapGestures
+                        val w = size.width.toFloat()
+                        val h = size.height.toFloat()
+                        val cx = w / 2f
+                        val cy = h / 2f
+                        val strokePx = RING_WIDTH.toPx()
+                        val ringRadius = (min(w, h) - strokePx) / 2f
+                        val dx = tap.x - cx
+                        val dy = tap.y - cy
+                        val dist = sqrt(dx * dx + dy * dy)
+                        // 只有点在圆环上才算，点圆心 / 空白不触发
+                        if (dist < ringRadius - strokePx * 0.9f || dist > ringRadius + strokePx) {
                             return@detectTapGestures
                         }
-                        acc += sweep
+                        // 从 12 点方向顺时针展开（与绘制时 -90° 起笔保持一致）
+                        val deg = ((Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())) + 450.0) % 360.0).toFloat()
+                        var acc = 0f
+                        for (i in slices.indices) {
+                            val sweep = (slices[i].second.toDouble() / total * 360.0).toFloat()
+                            if (deg >= acc && deg < acc + sweep) {
+                                onSliceClick(i)
+                                return@detectTapGestures
+                            }
+                            acc += sweep
+                        }
                     }
                 }
-            }
-    ) {
-        if (slices.isNotEmpty()) {
-        val radius = min(size.width, size.height) / 2f
-        val center = Offset(size.width / 2f, size.height / 2f)
-        labelPaint.textSize = 11.dp.toPx()
-        var startAngle = -90f
-        slices.forEachIndexed { index, slice ->
-            val fraction = (slice.second.toDouble() / total).toFloat()
-            val sweep = fraction * 360f
-            if (sweep <= 0f) return@forEachIndexed
-            val argb = ChartPalette.colors[index % ChartPalette.colors.size]
-            // 扇区之间留一条细缝，高对比色块不糊成一片；极小扇区不缩，避免直接消失。
-            val gap = if (sweep > 2.5f) 0.8f else 0f
-            drawArc(
-                color = Color(argb),
-                startAngle = startAngle + gap / 2f,
-                sweepAngle = (sweep - gap).coerceAtLeast(0.1f),
-                useCenter = true,
-                topLeft = Offset(center.x - radius, center.y - radius),
-                size = Size(radius * 2f, radius * 2f)
+        ) {
+            if (slices.isEmpty()) return@ComposeCanvas
+            val strokePx = RING_WIDTH.toPx()
+            val radius = (min(size.width, size.height) - strokePx) / 2f
+            val center = Offset(size.width / 2f, size.height / 2f)
+            // 浅色底轨：即使只有一类也能看出这是环形图
+            drawCircle(
+                color = trackColor,
+                radius = radius,
+                center = center,
+                style = Stroke(width = strokePx)
             )
-            // 占比 >= 7% 才在扇区内标百分比，小扇区交给下方排行榜。
-            if (sweep >= 26f) {
-                labelPaint.color = labelColorFor(argb)
-                val mid = Math.toRadians((startAngle + sweep / 2f).toDouble())
-                val labelRadius = radius * 0.62f
-                val x = center.x + (cos(mid) * labelRadius).toFloat()
-                val y = center.y + (sin(mid) * labelRadius).toFloat()
-                val text = String.format(Locale.CHINA, "%.0f%%", fraction * 100f)
-                drawContext.canvas.nativeCanvas.drawText(
-                    text,
-                    x,
-                    y - (labelPaint.ascent() + labelPaint.descent()) / 2f,
-                    labelPaint
+            var startAngle = -90f
+            slices.forEachIndexed { index, slice ->
+                val fraction = (slice.second.toDouble() / total).toFloat()
+                val sweep = fraction * 360f
+                if (sweep <= 0f) return@forEachIndexed
+                val color = Color(ChartPalette.colorAt(index))
+                // 扇区之间留一条细缝，避免相邻色糊成一片；极小扇区不缩，防止直接消失。
+                val gap = if (sweep > 6f) 1.8f else 0f
+                drawArc(
+                    color = color,
+                    startAngle = startAngle + gap / 2f,
+                    sweepAngle = (sweep - gap).coerceAtLeast(0.6f),
+                    useCenter = false,
+                    topLeft = Offset(center.x - radius, center.y - radius),
+                    size = Size(radius * 2f, radius * 2f),
+                    style = Stroke(width = strokePx, cap = StrokeCap.Butt)
                 )
+                startAngle += sweep
             }
-            startAngle += sweep
         }
+        // 圆心信息：总额 / 总收入 + 笔数
+        if (centerTitle.isNotBlank() || centerAmount.isNotBlank() || centerCaption.isNotBlank()) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.fillMaxWidth(0.56f)
+            ) {
+                if (centerTitle.isNotBlank()) {
+                    Text(
+                        text = centerTitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (centerAmount.isNotBlank()) {
+                    Text(
+                        text = centerAmount,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (centerCaption.isNotBlank()) {
+                    Text(
+                        text = centerCaption,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
     }
 }
 
-/** 浅色扇区用深字、深色扇区用白字，保证百分比在任意配色上都读得清。 */
-private fun labelColorFor(argb: Int): Int {
-    val r = ((argb shr 16) and 0xFF) / 255f
-    val g = ((argb shr 8) and 0xFF) / 255f
-    val b = (argb and 0xFF) / 255f
-    val luminance = 0.299f * r + 0.587f * g + 0.114f * b
-    return if (luminance > 0.62f) 0xFF3A2A2E.toInt() else android.graphics.Color.WHITE
-}
+private val RING_WIDTH = 24.dp
 
 /** 趋势图（MPAndroidChart）截图用：把 AndroidView 直接画进带透明底的 Bitmap。 */
 internal fun captureChart(view: android.view.View): Bitmap {
@@ -143,7 +175,7 @@ internal fun captureChart(view: android.view.View): Bitmap {
 }
 
 /**
- * 图表配色（v1.5.9 重选）。
+ * 图表配色（v1.5.9 重选，v1.6.0 增加 colorAt 统一入口）。
  *
  * - 趋势图语义色保留中国记账习惯：支出红、收入绿，但改成更柔和的珊瑚红 / 青绿，
  *   与主题的草莓粉主色不打架。
@@ -170,4 +202,7 @@ object ChartPalette {
         android.graphics.Color.parseColor("#3B82F6"), // blue-500
         android.graphics.Color.parseColor("#84CC16")  // lime-500
     )
+
+    /** 第 index 个分类的颜色（扇区与排行色点 / 占比条共用，避免两处漂移）。 */
+    fun colorAt(index: Int): Int = colors[index.mod(colors.size)]
 }

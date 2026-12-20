@@ -1,8 +1,27 @@
-# 少花点儿 · 版本变更记录 — v1.5.9
+# 少花点儿 · 版本变更记录 — v1.6.0
 
 一款**完全本地离线**的 Android 原生记账应用。支持手动记账与多路自动捕获，数据经 SQLCipher 加密存储在本地，不联网、不上传、不收集任何个人信息。
 
-> 当前 tag `v1.5.9`，versionCode 65，数据库版本 9。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+> 当前 tag `v1.6.0`，versionCode 66，数据库版本 9。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+
+## v1.6.0
+
+- 修复支付宝同一笔订单在「支付页面 / 支付成功页 / 账单详情页」各记一次：
+  - 新增 `PaymentEntryGuard`：无完成态证据但含「确认付款 / 立即支付 / 付款方式 / 收银台」等收银台字段的页面不提交（节点读屏、截图 OCR、重试链统一在 `submitCapture` 拦截，`CaptureCoordinator` 入口再兜一层）。
+  - 新增 `PaymentOrderSession`：收银台（ENTRY）记录新一轮付款起点；同一付款 App 在两次收银台之间同金额只提交一次（10 分钟窗口），覆盖「成功页 → 几分钟后点开账单页」超出旧 12s / 60s 静默期的情况；不同金额或新一轮收银台后正常放行。
+  - `DuplicateDetector.isSameOrderAcrossPages`：库级跨页同单去重（同账本 + 同付款 App 包名 + 同金额 + 同收支类型，±10 分钟窗口），`CaptureCoordinator` 去重分支接入；新一轮收银台之后创建的旧账单不再参与拦截。
+- 修复「软件被系统杀死后无障碍开关仍开着但功能不可用、没有任何提示」：
+  - `PaymentAccessibilityService` 每 30 秒写存活心跳 `last_heartbeat_at`；
+  - `PermissionGuide.isAccessibilityEnabledButDead()`：开关开着 + 曾经连上过 + 当前进程未绑定 + 已过 15 秒启动宽限期；
+  - `A11yWatchdogService.checkNow` 在「开关开着但服务失效」时尝试 `AccessibilityHealth.tryRebind` 自动重绑，并推送通知 + 发布全局弹窗（10 分钟节流）；服务重连后 `onRestored` 清节流并撤掉提示；
+  - `AccessibilityHealth.detect` 的 unbound 判据加入进程年龄，标题 / 文案改为「无障碍开关还开着，但服务已失效」；
+  - `MainActivity` 展示异常前只在「开关开着且服务已绑定」时才丢弃；`onResume` 宽限期后再复查一次；摇一摇与主动识屏入口同样识别服务失效并明确提示。
+- 重做支出 / 收入统计页：
+  - `PieChartView` 改为环形图（浅色底轨、扇区间细缝、圆心显示总额 / 笔数），`ChartPalette.colorAt` 统一扇区与排行配色；
+  - `CategoryPieTab` 顶部展示类别数 / 笔数徽标与「最大项」条，排行行 `PieRankRow` 使用同款分类色点与占比条，并显示金额、百分比、笔数；
+  - 保留 `rememberGraphicsLayer` 整块截图与扇区 / 排行点击下钻。
+- 单测新增：`PaymentOrderSessionTest`（7 例）、`PaymentEntryGuardTest`（5 例）、`DuplicateDetectorTest` 跨页同单回归（4 例）。
+- 数据库结构未变（仍为版本 9）；关于页、README、Release 正文同步到 v1.6.0。
 
 ## v1.5.9
 

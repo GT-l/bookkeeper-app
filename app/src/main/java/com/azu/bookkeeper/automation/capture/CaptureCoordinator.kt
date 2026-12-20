@@ -149,6 +149,13 @@ class CaptureCoordinator @Inject constructor(
 
         // 3) 字段抽取：短信源读结构化摘要（不再跑正则）；图像源走 OCR；其余文本源直读
         val isSms = event.captureType == CaptureType.SMS
+        // v1.6.0：支付中间页（收银台 / 确认付款）一律不记账。钱还没扣走就先记一笔，
+        // 等成功页、账单页再各记一笔，就是用户反馈的「同一单记三次」。
+        if (!isSms && PaymentEntryGuard.isEntryLike(event.rawText)) {
+            captureDao.markStatus(event.eventId, CaptureEventStatus.DISCARDED.code)
+            Timber.d("payment entry page skipped eventId=%d", event.eventId)
+            return@withContext
+        }
         val timeSource = event.timeSource
         var fields: ExtractedFields
         // 短信解析已按银行简称 + 卡尾精配出账户 ID，必须透传，避免多卡用户记错账户（QA F-04）。
@@ -396,7 +403,12 @@ class CaptureCoordinator @Inject constructor(
         // 备注不确定也能命中——用户工单明确要求「时间相同金额相同在库里也应该做判定」。
         // 短信源已有 ±180s 容差键，不重复走这一层。
         val amountTimeRepeat = !isSms && dedup.isSameAmountTimeDuplicate(candidate)
-        if (samePageRepeat || amountTimeRepeat || dedup.isDuplicateWithTolerance(candidate, toleranceSec)) {
+        // v1.6.0：同一付款 App（支付宝 / 微信 / 云闪付）在 10 分钟窗口内同金额同类型只记一笔，
+        // 覆盖「支付成功页 → 账单详情页」这类同源但时间差超出 5s 的跨页重复。
+        val crossPageRepeat = !isSms && dedup.isSameOrderAcrossPages(candidate)
+        if (samePageRepeat || amountTimeRepeat || crossPageRepeat ||
+            dedup.isDuplicateWithTolerance(candidate, toleranceSec)
+        ) {
             // 先去重命中不直接丢弃：若近 24 小时内同账本 + 同商户 + 同金额已有 >=2 笔，
             // 本次就是第 3 笔，属于「疑似重复」而不是确定重复——转人工校验让用户判断
             // （用户可能确实连续买了 3 次同价商品）。截图文件此时不删，校对弹窗还要看图。

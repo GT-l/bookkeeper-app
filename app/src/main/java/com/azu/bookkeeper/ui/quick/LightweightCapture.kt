@@ -152,28 +152,48 @@ class LightweightCapture @Inject constructor(
             // v1.5.2：用户主动识屏时先看无障碍系统开关。关着就直接提醒「功能已关闭」，
             // 不再走到「截图也没成功 / 该页面无法自动记账」这种让人误判的提示。
             // 这一步放在所有入口（摇一摇 / 通知栏 / 悬浮球）共用的管线起点，避免各入口漏检。
-            if (!permissionGuide.isAccessibilityEnabled()) {
+            val a11yEnabled = permissionGuide.isAccessibilityEnabled()
+            // v1.6.0：开关开着 ≠ 服务在跑。进程被杀后开关仍亮、服务未绑定，
+            // 以前这里只看开关就放行，结果识屏什么都不做也没有任何解释。
+            val a11yDead = a11yEnabled &&
+                !permissionGuide.isAccessibilityServiceBound() &&
+                permissionGuide.accessibilityServiceEverConnected()
+            if (!a11yEnabled || a11yDead) {
                 val anomaly = AccessibilityAnomaly(
-                    title = "识屏功能已关闭",
-                    detail = "系统里的「少花点儿」无障碍服务处于关闭状态，识屏读不到页面内容。" +
-                        "这不是页面识别不了，是功能开关没开。",
-                    advice = "点「去开启」回到系统无障碍页面，把「少花点儿」打开后再识屏。",
+                    title = if (a11yDead) "无障碍开关还开着，但服务已失效" else "识屏功能已关闭",
+                    detail = if (a11yDead) {
+                        "系统设置里无障碍开关是开的，但识屏服务其实没有在运行" +
+                            "（多半是 App 被系统清理后没有自动重新绑定），读不到页面内容。"
+                    } else {
+                        "系统里的「少花点儿」无障碍服务处于关闭状态，识屏读不到页面内容。" +
+                            "这不是页面识别不了，是功能开关没开。"
+                    },
+                    advice = if (a11yDead) {
+                        "点「去开启」进系统无障碍页，把「少花点儿」关掉再重新打开一次。"
+                    } else {
+                        "点「去开启」回到系统无障碍页面，把「少花点儿」打开后再识屏。"
+                    },
                     // 一分钟内同一个现场只提醒一次，避免连续摇动连弹。
-                    signature = "manual_capture_closed:${System.currentTimeMillis() / 60_000L}"
+                    signature = "manual_capture_${if (a11yDead) "dead" else "closed"}:${System.currentTimeMillis() / 60_000L}"
                 )
                 A11yAlertBus.publish(anomaly)
                 runCatching {
                     CaptureHealthNotifier.notifyUnavailable(
-                        context, "识屏功能已关闭，请到系统无障碍里打开少花点儿"
+                        context,
+                        if (a11yDead) "无障碍开关还开着，但服务已失效，请把少花点儿关掉再打开"
+                        else "识屏功能已关闭，请到系统无障碍里打开少花点儿"
                     )
                 }
-                toast("识屏功能已关闭，请先到设置 → 无障碍打开少花点儿")
+                toast(
+                    if (a11yDead) "无障碍服务已失效，请到设置 → 无障碍把少花点儿关掉再打开"
+                    else "识屏功能已关闭，请先到设置 → 无障碍打开少花点儿"
+                )
                 onResult(
                     CaptureOutcome(
                         amountFen = null,
                         merchant = "",
                         reason = CaptureFailReason.ACCESSIBILITY_NOT_CONNECTED,
-                        detail = "主动识屏时无障碍系统开关已关闭"
+                        detail = if (a11yDead) "主动识屏时无障碍开关开着但服务未运行" else "主动识屏时无障碍系统开关已关闭"
                     )
                 )
                 return@launch

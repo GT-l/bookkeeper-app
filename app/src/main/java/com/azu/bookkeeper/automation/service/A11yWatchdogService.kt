@@ -34,6 +34,7 @@ class A11yWatchdogService : android.app.Service() {
     companion object {
         private const val PREFS = "a11y_watchdog"
         private const val KEY_LAST_PROMPT = "last_prompt_at"
+        private const val KEY_LAST_UNBOUND_PROMPT = "last_unbound_prompt_at"
         private const val KEY_RESTORE_FAILS = "restore_fails"
         /** v1.4.7：首次关闭立即提示，后续节流 10 分钟，避免反复打扰。 */
         private const val PROMPT_INTERVAL_MS = 10 * 60_000L
@@ -56,6 +57,40 @@ class A11yWatchdogService : android.app.Service() {
             val guide = runCatching { entry.permissionGuide() }.getOrNull() ?: return
 
             if (guide.isAccessibilityEnabled()) {
+                // v1.6.0：开关开着不等于服务在跑。进程被系统杀掉后部分 ROM 不会自动重绑，
+                // 系统设置里开关仍亮着、识屏功能却完全不可用，旧逻辑在这里直接 return → 永远没提示。
+                if (guide.isAccessibilityEnabledButDead()) {
+                    val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    val now = System.currentTimeMillis()
+                    // 有 WRITE_SECURE_SETTINGS 就先尝试自动重绑（摘掉再写回，触发系统重新绑定）
+                    val rebound = AccessibilityHealth.tryRebind(app)
+                    CaptureHealthNotifier.notifyUnavailable(
+                        app,
+                        "无障碍开关还开着，但服务已停止运行，付款后不会自动记账" +
+                            if (rebound) "（已尝试自动重新开启）" else ""
+                    )
+                    val lastPrompt = prefs.getLong(KEY_LAST_UNBOUND_PROMPT, 0L)
+                    if (now - lastPrompt >= PROMPT_INTERVAL_MS) {
+                        prefs.edit().putLong(KEY_LAST_UNBOUND_PROMPT, now).apply()
+                        A11yAlertBus.publish(
+                            AccessibilityAnomaly(
+                                title = "无障碍开关还开着，但服务已失效",
+                                detail = "系统设置里无障碍开关是开的，但识屏服务其实没有在运行" +
+                                    "（多半是 App 被系统清理后没有自动重新绑定）。" +
+                                    if (rebound) "\n已尝试自动重新开启；若稍后仍不生效，请手动重开一次。" else "",
+                                advice = "点「去开启」进系统无障碍页，把「少花点儿」关掉再重新打开一次；" +
+                                    "反复出现请把本 App 加入电池白名单 / 允许后台运行。",
+                                signature = "watchdog:unbound:${guide.accessibilityLastConnectedAt()}:" +
+                                    "${guide.accessibilityLastDisconnectedAt()}"
+                            )
+                        )
+                        CaptureLog.forceInfo(
+                            app, "A11Y",
+                            "守护检测到无障碍开关开着但服务未运行，已发布全局提示 rebound=$rebound"
+                        )
+                    }
+                    return
+                }
                 // 系统开关仍是开：不把「长时间无事件 / 息屏」当成服务已关闭。
                 // 点「去开启」从系统设置返回后也会走到这里，顺手撤掉此前的误报通知。
                 CaptureHealthNotifier.clear(app)
@@ -135,6 +170,20 @@ class A11yWatchdogService : android.app.Service() {
                 "自动记账已暂停。点「去开启」回到系统无障碍页重新打开；" +
                     "若反复被关，跑一次 scripts/android_unlock_accessibility.sh restore 让守护自动恢复。"
             )
+            }
+        }
+
+        /**
+         * v1.6.0：无障碍服务重新连上后清掉提示节流，下次再失效能立刻提醒。
+         * 由 [PaymentAccessibilityService.onServiceConnected] 调用。
+         */
+        fun onRestored(context: Context) {
+            runCatching {
+                context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putLong(KEY_LAST_PROMPT, 0L)
+                    .putLong(KEY_LAST_UNBOUND_PROMPT, 0L)
+                    .apply()
             }
         }
 

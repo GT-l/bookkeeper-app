@@ -224,19 +224,35 @@ class ShakeQuickAddService : Service() {
         }
         // v1.5.2：先查无障碍系统开关。以前这里会先去引导录屏授权，用户以为
         // 「识屏坏了要授权截屏」，真实原因是无障碍被关掉了——优先说清楚功能已关闭。
-        val a11yOn = runCatching {
-            entryPoint.permissionGuide().isAccessibilityEnabled()
-        }.getOrDefault(true)
-        if (!a11yOn) {
+        val guide = runCatching { entryPoint.permissionGuide() }.getOrNull()
+        val a11yOn = runCatching { guide?.isAccessibilityEnabled() ?: true }.getOrDefault(true)
+        // v1.6.0：开关开着但服务未绑定（进程被系统杀掉后未重绑）同样拦下并明确提示
+        val a11yDead = a11yOn && runCatching {
+            guide != null && !guide.isAccessibilityServiceBound() && guide.accessibilityServiceEverConnected()
+        }.getOrDefault(false)
+        if (!a11yOn || a11yDead) {
             com.azu.bookkeeper.automation.permission.A11yAlertBus.publish(
                 com.azu.bookkeeper.automation.permission.AccessibilityAnomaly(
-                    title = "识屏功能已关闭",
-                    detail = "系统里的「少花点儿」无障碍服务处于关闭状态，摇一摇识屏读不到页面内容。",
-                    advice = "点「去开启」回到系统无障碍页面打开少花点儿，再摇一次即可。",
-                    signature = "shake_capture_closed:${System.currentTimeMillis() / 60_000L}"
+                    title = if (a11yDead) "无障碍开关还开着，但服务已失效" else "识屏功能已关闭",
+                    detail = if (a11yDead) {
+                        "系统设置里无障碍开关是开的，但识屏服务其实没有在运行（多半是 App 被系统清理后没有自动重新绑定），摇一摇识屏读不到页面内容。"
+                    } else {
+                        "系统里的「少花点儿」无障碍服务处于关闭状态，摇一摇识屏读不到页面内容。"
+                    },
+                    advice = if (a11yDead) {
+                        "点「去开启」进系统无障碍页，把「少花点儿」关掉再重新打开一次。"
+                    } else {
+                        "点「去开启」回到系统无障碍页面打开少花点儿，再摇一次即可。"
+                    },
+                    signature = "shake_capture_${if (a11yDead) "dead" else "closed"}:${System.currentTimeMillis() / 60_000L}"
                 )
             )
-            Toast.makeText(applicationContext, "识屏功能已关闭，请先到设置 → 无障碍打开少花点儿", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                applicationContext,
+                if (a11yDead) "无障碍服务已失效，请到设置 → 无障碍把少花点儿关掉再打开"
+                else "识屏功能已关闭，请先到设置 → 无障碍打开少花点儿",
+                Toast.LENGTH_SHORT
+            ).show()
             releaseHandlingLater(1_500L)
             return
         }

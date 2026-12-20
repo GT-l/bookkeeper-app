@@ -1,6 +1,8 @@
 package com.azu.bookkeeper.automation
 
 import com.azu.bookkeeper.automation.dedup.DuplicateDetector
+import com.azu.bookkeeper.automation.dedup.PaymentOrderSession
+import com.azu.bookkeeper.domain.model.BillType
 import com.azu.bookkeeper.core.Result
 import com.azu.bookkeeper.domain.model.Bill
 import com.azu.bookkeeper.domain.model.CaptureCandidate
@@ -206,5 +208,94 @@ class DuplicateDetectorTest {
             repository.findDuplicateInTimeRange(any(), any(), any(), any(), any())
         } returns Result.Success(existing)
         assertFalse("同额同账户但商家不同，不得因 2s 窗口误合并两笔真实消费", detector.isDuplicateWithTolerance(c, 0L))
+    }
+
+    // ---------- v1.6.0 回归：支付宝「支付页 / 成功页 / 账单页」跨页同一单只记一笔 ----------
+
+    private fun alipayCandidate(
+        time: Long,
+        amount: Long = 25_000L,
+        pkg: String = "com.eg.android.AlipayGphone"
+    ) = CaptureCandidate(
+        bookId = 1L,
+        captureType = CaptureType.ACCESSIBILITY_TEXT,
+        packageName = pkg,
+        amountFen = amount,
+        billType = BillType.EXPENSE,
+        merchant = "某商户",
+        billTime = time
+    )
+
+    @Test
+    fun `v160 支付宝同金额跨页三分钟内命中同一单`() = runBlocking {
+        PaymentOrderSession.reset()
+        val t = 1_800_000_000_000L
+        val successPageBill = Bill(
+            bookId = 1L,
+            amountFen = 25_000L,
+            billType = BillType.EXPENSE,
+            billTime = t,
+            sourcePackage = "com.eg.android.AlipayGphone",
+            createAt = t
+        )
+        coEvery { repository.findByTimeRange(any(), any(), any()) } returns Result.Success(listOf(successPageBill))
+        assertTrue(
+            "成功页与账单详情页同额同 App，间隔超过旧 5s 窗口也必须判重",
+            detector.isSameOrderAcrossPages(alipayCandidate(time = t + 180_000L))
+        )
+    }
+
+    @Test
+    fun `v160 新一轮付款开始后旧账单不再拦新订单`() = runBlocking {
+        PaymentOrderSession.reset()
+        val t = 1_800_000_000_000L
+        val oldBill = Bill(
+            bookId = 1L,
+            amountFen = 2_000L,
+            billType = BillType.EXPENSE,
+            billTime = t,
+            sourcePackage = "com.eg.android.AlipayGphone",
+            createAt = t + 1_000L
+        )
+        coEvery { repository.findByTimeRange(any(), any(), any()) } returns Result.Success(listOf(oldBill))
+        PaymentOrderSession.onEntry("com.eg.android.AlipayGphone", t + 300_000L)
+        assertFalse(
+            "看到收银台说明是新一笔，即使金额相同也要放行",
+            detector.isSameOrderAcrossPages(alipayCandidate(time = t + 305_000L, amount = 2_000L))
+        )
+    }
+
+    @Test
+    fun `v160 非付款App不走跨页同单去重`() = runBlocking {
+        PaymentOrderSession.reset()
+        val t = 1_800_000_000_000L
+        val existing = Bill(
+            bookId = 1L,
+            amountFen = 25_000L,
+            billType = BillType.EXPENSE,
+            billTime = t,
+            sourcePackage = "com.sankuai.meituan",
+            createAt = t
+        )
+        coEvery { repository.findByTimeRange(any(), any(), any()) } returns Result.Success(listOf(existing))
+        assertFalse(
+            detector.isSameOrderAcrossPages(alipayCandidate(time = t + 60_000L, pkg = "com.sankuai.meituan"))
+        )
+    }
+
+    @Test
+    fun `v160 金额不同不算同一单`() = runBlocking {
+        PaymentOrderSession.reset()
+        val t = 1_800_000_000_000L
+        val existing = Bill(
+            bookId = 1L,
+            amountFen = 25_000L,
+            billType = BillType.EXPENSE,
+            billTime = t,
+            sourcePackage = "com.eg.android.AlipayGphone",
+            createAt = t
+        )
+        coEvery { repository.findByTimeRange(any(), any(), any()) } returns Result.Success(listOf(existing))
+        assertFalse(detector.isSameOrderAcrossPages(alipayCandidate(time = t + 60_000L, amount = 26_000L)))
     }
 }

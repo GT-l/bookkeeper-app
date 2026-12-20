@@ -38,6 +38,8 @@ data class AccessibilityAnomaly(
 object AccessibilityHealth {
 
     private const val PREFS = "accessibility_health"
+    /** v1.6.0：进程启动后给系统重新绑定服务的宽限期（与 PermissionGuide 同口径）。 */
+    private const val UNBOUND_GRACE_MS = 15_000L
     private const val KEY_LAST_ENABLED = "last_enabled"
     private const val KEY_LAST_REPORTED = "last_reported"
     private const val KEY_REVOKE_COUNT = "revoke_count"
@@ -111,6 +113,55 @@ object AccessibilityHealth {
     }.getOrDefault(false)
 
     /**
+     * v1.6.0：开关还开着但服务没绑定时的自动重绑。
+     *
+     * 进程被系统杀掉后，部分 ROM 不会自动重新绑定无障碍服务（系统设置里开关仍显示开启，
+     * 功能却完全不可用）。若用户按 ADB / Shizuku 授予了 WRITE_SECURE_SETTINGS，
+     * 这里把本服务从启用列表摘掉再写回，强制系统重新走一遍绑定流程。
+     *
+     * 没有该权限时返回 false，由守护弹窗引导用户手动关掉再打开。
+     */
+    fun tryRebind(context: Context): Boolean = runCatching {
+        val app = context.applicationContext
+        if (!canAutoRestore(app)) return@runCatching false
+        val cr = app.contentResolver
+        val component = "${app.packageName}/com.azu.bookkeeper.automation.service.PaymentAccessibilityService"
+        val current = android.provider.Settings.Secure.getString(
+            cr, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ).orEmpty()
+        val services = current.split(':').filter { it.isNotBlank() }
+        val without = services.filterNot {
+            it.contains(app.packageName) && it.contains("PaymentAccessibilityService", ignoreCase = true)
+        }
+        // 先摘掉再写回，让系统认为是一次全新的授权 → 重新 bindService
+        android.provider.Settings.Secure.putString(
+            cr,
+            android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+            without.joinToString(":")
+        )
+        android.provider.Settings.Secure.putInt(
+            cr,
+            android.provider.Settings.Secure.ACCESSIBILITY_ENABLED,
+            if (without.isEmpty()) 0 else 1
+        )
+        android.provider.Settings.Secure.putString(
+            cr,
+            android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+            (without + component).joinToString(":")
+        )
+        android.provider.Settings.Secure.putInt(
+            cr,
+            android.provider.Settings.Secure.ACCESSIBILITY_ENABLED,
+            1
+        )
+        CaptureLog.forceInfo(
+            app, "A11Y",
+            "守护尝试重新绑定无障碍服务（开关仍开但服务未运行，已写回授权）"
+        )
+        true
+    }.getOrDefault(false)
+
+    /**
      * v1.4.7 修复「关闭提示不弹窗」：detect 改成**纯查询**，不再消费异常现场。
      *
      * 旧实现是消费型的：每次调用都写 KEY_LAST_ENABLED=当前值、写 KEY_LAST_REPORTED，
@@ -139,7 +190,10 @@ object AccessibilityHealth {
         val closed = !enabled
         // v1.4.3：只有在服务确实没有绑定、且最后一次是「断开」时才判解绑。
         // 锁屏 / 息屏后系统暂时不派发事件、服务尚未重连的瞬间，不能被当成异常。
-        val unbound = enabled && !guide.isAccessibilityServiceBound() && lastDisconnected > lastConnected
+        // v1.6.0：进程被系统杀掉时不会走 onUnbind / onDestroy，lastDisconnected 不更新；
+        // 改为「开关还开着 + 进程已过启动宽限期 + 现在仍未绑定」同样判失效。
+        val unbound = enabled && !guide.isAccessibilityServiceBound() &&
+            (lastDisconnected > lastConnected || guide.processAgeMs() >= UNBOUND_GRACE_MS)
         if (!closed && !unbound) return@runCatching null
 
         val signature = "${if (closed) "closed" else "unbound"}:$enabled:$lastConnected:$lastDisconnected"
@@ -155,7 +209,7 @@ object AccessibilityHealth {
         val disconnectedText = if (lastDisconnected > 0L) timeFormat.format(Date(lastDisconnected)) else "无记录"
         val detail = buildString {
             append("检测到无障碍服务异常：")
-            append(if (closed) "系统开关已关闭（授权被撤销）" else "开关还在，但服务已被系统解绑")
+            append(if (closed) "系统开关已关闭（授权被撤销）" else "开关还开着，但服务已停止运行（进程被系统清理后没有重新绑定，或被系统解绑）")
             append("。\n最后连接：$connectedText")
             append("\n最后断开：$disconnectedText")
             append("\n本次服务存活：${formatDuration(lifespanMs)}")
@@ -171,8 +225,9 @@ object AccessibilityHealth {
                 "③ 重新打开无障碍开关。若仍秒关，只能用 Shevery / Shizuku 的系统级锁定。" +
                 "点「复制 log」可把完整时间线与 ADB 命令一起带走。"
         } else {
-            "开关还亮着但服务已解绑，更像是进程被回收：请到系统无障碍把少花点儿关掉再打开一次。" +
-                "若这台机器是侧载安装且 Android 13+，也请一并检查「允许受限设置」。"
+            "开关还亮着但服务已停止运行，多半是进程被系统清理后没有自动重新绑定。" +
+                "请点「去开启」，在系统无障碍页把「少花点儿」关掉再重新打开一次；" +
+                "若反复出现，请把本 App 加入电池白名单 / 允许后台运行，或授予 WRITE_SECURE_SETTINGS 让 App 自动重绑。"
         }
         CaptureLog.force(
             app, "A11Y",
@@ -182,7 +237,7 @@ object AccessibilityHealth {
                 "source=$source api=${Build.VERSION.SDK_INT} device=${RomCompat.displayName()}"
         )
         AccessibilityAnomaly(
-            title = if (closed) "系统撤销了无障碍授权" else "无障碍服务被解绑",
+            title = if (closed) "系统撤销了无障碍授权" else "无障碍开关还开着，但服务已失效",
             detail = detail,
             advice = advice,
             signature = signature

@@ -52,6 +52,40 @@ class PermissionGuide @Inject constructor(
         PaymentAccessibilityService.current() != null
     }.getOrDefault(false)
 
+    /**
+     * v1.6.0：当前进程已运行多久（毫秒）。
+     *
+     * 进程被系统杀掉后重建时，系统绑定无障碍服务是异步的：刚启动的前十几秒
+     * `current()` 为空是正常现象，不能立刻判成「服务失效」。超过 [REBIND_GRACE_MS]
+     * 仍未绑定，才说明开关虽然开着、服务其实已经不可用了。
+     */
+    fun processAgeMs(): Long = runCatching {
+        android.os.SystemClock.uptimeMillis() - android.os.Process.getStartUptimeMillis()
+    }.getOrDefault(Long.MAX_VALUE)
+
+    /**
+     * v1.6.0：**开关开着但服务没在运行**（用户反馈「无障碍按钮是打开的，但功能不可用」）。
+     *
+     * 旧判据只看系统开关，进程被杀后开关仍亮着 → 永远判健康、永远不提示。
+     * 现在看进程内实时绑定状态：曾经连上过 + 开关还开着 + 现在没绑定 + 已过启动宽限期。
+     */
+    fun isAccessibilityEnabledButDead(): Boolean {
+        if (!isAccessibilityEnabled()) return false
+        if (isAccessibilityServiceBound()) return false
+        if (!accessibilityServiceEverConnected()) return false
+        if (processAgeMs() < REBIND_GRACE_MS) return false
+        return true
+    }
+
+    /** v1.6.0：最后一次服务心跳（30s 一次），诊断用。 */
+    fun accessibilityLastHeartbeatAt(): Long = runCatching {
+        a11yPrefs().getLong(
+            com.azu.bookkeeper.automation.service.PaymentAccessibilityService.KEY_LAST_HEARTBEAT,
+            0L
+        )
+    }.getOrDefault(0L)
+
+
     /** 最后一次「服务连上」的时间戳（0 表示从未连上）。 */
     fun accessibilityLastConnectedAt(): Long = runCatching {
         context.getSharedPreferences(
@@ -199,6 +233,9 @@ class PermissionGuide @Inject constructor(
         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
 
     companion object {
+        /** v1.6.0：进程启动后给系统重新绑定无障碍服务的宽限期。 */
+        private const val REBIND_GRACE_MS = 15_000L
+
         /** 设置页 ActivityResultContracts.RequestMultiplePermissions 使用，与 hasSmsPermission 同源。 */
         val SMS_RUNTIME_PERMISSIONS: Array<String> = arrayOf(
             Manifest.permission.READ_SMS,

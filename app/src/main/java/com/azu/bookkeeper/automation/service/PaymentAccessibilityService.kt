@@ -53,6 +53,7 @@ import com.azu.bookkeeper.core.AutomationPause
 import com.azu.bookkeeper.core.CaptureLog
 import com.azu.bookkeeper.automation.pipeline.PipelineOrchestrator
 import com.azu.bookkeeper.automation.dedup.MoneyKey
+import com.azu.bookkeeper.automation.dedup.PaymentOrderSession
 import com.azu.bookkeeper.automation.ocr.OcrIpcClient
 import com.azu.bookkeeper.automation.classify.BusinessTag
 import com.azu.bookkeeper.automation.classify.DouyinBusinessTagger
@@ -431,6 +432,21 @@ class PaymentAccessibilityService : AccessibilityService() {
     // v1.3.22 问题三方案 A：改用 SettledQuiet.Mark，静默期判定抽成纯函数可单测
     private val settledPackages = ConcurrentHashMap<String, com.azu.bookkeeper.automation.dedup.SettledQuiet.Mark>()
 
+    /**
+     * v1.6.0：无障碍服务存活心跳（30s 一次写 SharedPreferences）。
+     * 进程被系统杀掉时不会走 onUnbind / onDestroy，lastDisconnected 不会更新；
+     * 靠心跳过期识别「开关还开着但服务已经不在运行」，由守护弹出提示。
+     */
+    private val heartbeatRunnable = object : Runnable {
+        override fun run() {
+            runCatching {
+                getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit().putLong(KEY_LAST_HEARTBEAT, System.currentTimeMillis()).apply()
+            }
+            mainHandler.postDelayed(this, HEARTBEAT_INTERVAL_MS)
+        }
+    }
+
     /** 重试链代号：新的读屏事件让旧链失效，避免多条链并行各提交一次。 */
     private var retryGeneration = 0
 
@@ -465,6 +481,9 @@ class PaymentAccessibilityService : AccessibilityService() {
         runCatching { logScreenshotCapability() }
         // v1.3.8：识屏已恢复，立即撤掉「识屏没在工作」通知，不等守护下一轮
         runCatching { CaptureHealthNotifier.clear(applicationContext) }
+        // v1.6.0：服务重新绑定成功 → 撤掉「开关开着但服务失效」的弹窗/通知并重置提示节流
+        runCatching { A11yWatchdogService.onRestored(applicationContext) }
+        runCatching { com.azu.bookkeeper.automation.permission.A11yAlertBus.clear() }
         // 心跳 + 进程现场：pid / 进程已运行时长 / 第几次连接。
         // v1.2.2：连接事件也强制落盘，否则用户复制回来的 log 只有一堆断开 ERROR，
         // 还原不出「连上 → 1 秒后被撤销」的完整时间线。
@@ -481,6 +500,7 @@ class PaymentAccessibilityService : AccessibilityService() {
             val now = System.currentTimeMillis()
             prefs.edit()
                 .putLong(KEY_LAST_CONNECTED, now)
+                .putLong(KEY_LAST_HEARTBEAT, now)
                 .putBoolean(KEY_CAN_SHOT, canShot)
                 .putInt(KEY_CONNECT_COUNT, count)
                 .putInt(KEY_CONNECT_PID, pid)
@@ -541,6 +561,9 @@ class PaymentAccessibilityService : AccessibilityService() {
         }
         // v1.4.8：注册息屏 / 亮屏广播，并在亮屏时才启动主动扫描。
         registerScreenStateReceiver()
+        // v1.6.0：心跳独立于亮屏门控，只要服务绑定着就写；进程被杀后自然停止。
+        mainHandler.removeCallbacks(heartbeatRunnable)
+        mainHandler.postDelayed(heartbeatRunnable, HEARTBEAT_INTERVAL_MS)
         mainHandler.removeCallbacks(screenPollRunnable)
         if (isScreenInteractive()) {
             mainHandler.postDelayed(screenPollRunnable, SCREEN_POLL_INTERVAL_MS)
@@ -916,6 +939,10 @@ class PaymentAccessibilityService : AccessibilityService() {
             PaymentScreen.ENTRY -> {
                 // 重新进入收银台 = 新一轮支付，解除上一轮成功页的静默锁
                 settledPackages.remove(packageName)
+                // v1.6.0：记录新一轮付款起点，让上一单的跨页去重不再拦这一笔
+                PaymentOrderSession.onEntry(
+                    packageName, System.currentTimeMillis()
+                )
                 // v1.3.6：收银台阶段金额/商户最清晰，先缓存；成功页字段缺失时补齐
                 rememberPendingPayment(packageName, text)
                 logScreenThrottled(
@@ -1056,6 +1083,11 @@ class PaymentAccessibilityService : AccessibilityService() {
         // v1.3.34：异步兜底——暂停可能在截图 / 重读排队后发生，提交前再读一次状态，
         // 保证「按了暂停就一笔都不落」，包括已经进入 OCR 回调的那一帧。
         if (com.azu.bookkeeper.core.AutomationPause.isPaused(applicationContext)) return
+        // v1.6.0：支付中间页（收银台 / 确认付款）不提交——钱还没扣走，记了就会和成功页/账单页重复
+        if (recognition.screen != PaymentScreen.SUCCESS && PaymentEntryGuard.isEntryLike(text)) {
+            logScreenThrottled("支付中间页跳过 pkg=$packageName preview=${ScreenTextCollector.preview(text)}")
+            return
+        }
         val now = System.currentTimeMillis()
         val fingerprint = (packageName + text).hashCode().toLong()
         if (fingerprint == lastSuccessFingerprint && now - lastSuccessAt < SUCCESS_DEDUP_MS) return
@@ -1085,6 +1117,15 @@ class PaymentAccessibilityService : AccessibilityService() {
             )
             return
         }
+        // v1.6.0：同一付款会话（两次收银台之间）同金额页面只提交一次。
+        // 覆盖「成功页 → 几分钟后点开账单详情页」超出 12s/60s 静默期的情况。
+        if (PaymentOrderSession.shouldBlockSameOrder(packageName, money, now)) {
+            logScreenThrottled(
+                "同单跨页跳过 pkg=$packageName money=$money scene=${recognition.scene}"
+            )
+            return
+        }
+        PaymentOrderSession.markSubmitted(packageName, money, now)
         lastSuccessFingerprint = fingerprint
         lastSuccessAt = now
         settledPackages[packageName] =
@@ -1585,6 +1626,7 @@ class PaymentAccessibilityService : AccessibilityService() {
         com.azu.bookkeeper.core.BootTrace.step("A11Y", "onDestroy")
         // v1.3.25：服务销毁必须停掉主动扫描，否则 Handler 会继续持有本实例
         mainHandler.removeCallbacks(screenPollRunnable)
+        mainHandler.removeCallbacks(heartbeatRunnable)
         if (screenReceiverRegistered) {
             runCatching { unregisterReceiver(screenStateReceiver) }
             screenReceiverRegistered = false
@@ -1639,6 +1681,9 @@ class PaymentAccessibilityService : AccessibilityService() {
         const val PREFS = "accessibility_service_status"
         const val KEY_LAST_CONNECTED = "last_connected_at"
         const val KEY_LAST_DISCONNECTED = "last_disconnected_at"
+        /** v1.6.0：服务存活心跳（30s 一次），用于识别进程被杀后未重绑。 */
+        const val KEY_LAST_HEARTBEAT = "last_heartbeat_at"
+        private const val HEARTBEAT_INTERVAL_MS = 30_000L
         const val KEY_CAN_SHOT = "can_take_screenshot"
         /** v1.2.2 诊断现场：本次连接存活时长、累计连接次数、连接时 pid、连接时进程已运行时长。 */
         const val KEY_LAST_LIFESPAN = "last_lifespan_ms"

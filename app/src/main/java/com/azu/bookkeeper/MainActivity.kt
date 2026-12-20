@@ -212,9 +212,12 @@ class MainActivity : FragmentActivity() {
                                 a11yAnomaly = null
                                 return@collect
                             }
-                            // 展示前复核系统实时开关。守护检测到关闭 → 用户去设置页打开 →
-                            // 回来时事件还在（replay / 未消费完），此时开关已是开，必须丢弃误报。
-                            if (permissionGuide.isAccessibilityEnabled()) {
+                            // 展示前复核实时状态：开关开了**并且服务真的绑定着**才丢弃。
+                            // v1.6.0：旧逻辑只看开关，开关开着但服务已失效（进程被杀后未重绑）
+                            // 的异常会被当成误报直接吞掉，用户永远看不到提示。
+                            if (permissionGuide.isAccessibilityEnabled() &&
+                                permissionGuide.isAccessibilityServiceBound()
+                            ) {
                                 a11yAnomaly = null
                                 runCatching {
                                     com.azu.bookkeeper.automation.service.CaptureHealthNotifier.clear(
@@ -374,6 +377,20 @@ class MainActivity : FragmentActivity() {
             runCatching {
                 if (automationSettings.quickGesture.first() == QuickGestureCodes.SHAKE) {
                     ShakeQuickAddService.start(this@MainActivity)
+                }
+            }
+            // v1.6.0：冷启动前 15s 是系统重新绑定无障碍的宽限期，立即检查会漏判
+            // 「开关开着但服务没绑定」。宽限期过后再复查一次，确保一定会提示。
+            runCatching {
+                launch {
+                    kotlinx.coroutines.delay(16_000L)
+                    runCatching {
+                        com.azu.bookkeeper.automation.service.A11yWatchdogService.checkNow(this@MainActivity)
+                    }
+                    runCatching {
+                        AccessibilityHealth.detect(this@MainActivity, permissionGuide)
+                            ?.let { A11yAlertBus.publish(it) }
+                    }
                 }
             }
         }

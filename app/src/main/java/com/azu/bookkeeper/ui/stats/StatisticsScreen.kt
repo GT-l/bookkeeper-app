@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -64,6 +65,7 @@ import com.azu.bookkeeper.ui.common.EmptyState
 import com.azu.bookkeeper.ui.common.SoftCard
 import com.azu.bookkeeper.ui.home.BillRow
 import com.azu.bookkeeper.ui.navigation.Screen
+import com.azu.bookkeeper.ui.stats.component.ChartPalette
 import com.azu.bookkeeper.ui.stats.component.PieChartView
 import com.azu.bookkeeper.ui.stats.component.StatsSummaryCards
 import com.azu.bookkeeper.ui.stats.component.TrendChartView
@@ -209,7 +211,8 @@ fun StatisticsScreen(
                     0 -> OverviewTab(state, viewModel)
                     1 -> CategoryPieTab(
                         title = "支出构成",
-                        subtitle = "点扇区可下钻到对应分类",
+                        subtitle = "点扇区或排行行可下钻到对应分类",
+                        totalLabel = "总支出",
                         slices = state.bundle.expenseByCategory.map { item ->
                             (state.categoryNames[item.categoryId] ?: "未分类") to item.amountFen / 100f
                         },
@@ -233,7 +236,8 @@ fun StatisticsScreen(
 
                     2 -> CategoryPieTab(
                         title = "收入构成",
-                        subtitle = "点扇区可下钻到对应分类",
+                        subtitle = "点扇区或排行行可下钻到对应分类",
+                        totalLabel = "总收入",
                         slices = state.bundle.incomeByCategory.map { item ->
                             (state.categoryNames[item.categoryId] ?: "未分类") to item.amountFen / 100f
                         },
@@ -714,16 +718,20 @@ private fun OverviewTab(state: StatisticsViewModel.UiState, viewModel: Statistic
 }
 
 /**
- * 收支饼图页：饼图卡 + 分类排行卡，两张卡一套。
+ * 收支环形图页：环形图卡（圆心总额 + 最大项）+ 分类排行卡。
  *
- * v1.5.9：截图改为「饼图 + 排行榜」整块带页面底色导出。实现上用 rememberGraphicsLayer
- * 把滚动内容整列录成图片（纯 Compose 绘制才能被录制），不再是只截 AndroidView 图表的透明 PNG。
+ * v1.6.0：针对「太丑、信息不直观」重做——
+ * - 圆心直接给出总额 / 笔数，不用心算；
+ * - 排行行色点、占比条与环形图扇区使用同一套颜色（[ChartPalette.colorAt]）；
+ * - 排行行补齐「金额 + 百分比 + 笔数」三件套，一眼看出钱花在哪；
+ * - 保留整块（图 + 排行 + 页面底色）截图与点击下钻。
  */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun CategoryPieTab(
     title: String,
     subtitle: String,
+    totalLabel: String,
     slices: List<Pair<String, Float>>,
     items: List<com.azu.bookkeeper.domain.model.CategoryAmount>,
     names: Map<Long, String>,
@@ -749,6 +757,11 @@ private fun CategoryPieTab(
             if (bitmap != null) onCaptured(bitmap) else onCaptureFailed()
         }
     }
+    val totalFen = remember(items) { items.sumOf { it.amountFen } }
+    val totalCount = remember(items) { items.sumOf { it.count } }
+    val topItem = items.firstOrNull()
+    val topName = topItem?.let { names[it.categoryId] ?: "未分类" }.orEmpty()
+
     Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Column(
             modifier = Modifier
@@ -762,15 +775,15 @@ private fun CategoryPieTab(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             SoftCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(top = 14.dp, bottom = 6.dp)) {
+                Column(modifier = Modifier.padding(16.dp)) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = title,
-                                style = MaterialTheme.typography.titleSmall,
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
@@ -779,41 +792,156 @@ private fun CategoryPieTab(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Text(
-                            text = "共 ${items.size} 类",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = accent
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = accent.copy(alpha = 0.12f)
+                        ) {
+                            Text(
+                                text = "共 ${items.size} 类 · $totalCount 笔",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accent,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
+                    Spacer(modifier = Modifier.height(6.dp))
                     PieChartView(
                         slices = slices,
                         onSliceClick = onSliceClick,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                        centerTitle = totalLabel,
+                        centerAmount = Money.format(totalFen),
+                        centerCaption = "共 $totalCount 笔",
+                        modifier = Modifier.fillMaxWidth()
                     )
+                    if (topItem != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(ChartPalette.colorAt(0)))
+                            )
+                            Text(
+                                text = "最大项",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 6.dp)
+                            )
+                            Text(
+                                text = topName,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f).padding(start = 6.dp)
+                            )
+                            Text(
+                                text = Money.format(topItem.amountFen),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = " ${(topItem.ratio * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
 
             SoftCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Text(
-                        text = "排行",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(bottom = 4.dp)
-                    )
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "分类排行",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "按金额从高到低",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
                     items.forEachIndexed { index, item ->
-                        RankRow(
+                        PieRankRow(
                             rank = index + 1,
                             name = names[item.categoryId] ?: "未分类",
                             count = item.count,
                             amountFen = item.amountFen,
                             ratio = item.ratio,
-                            accent = accent,
+                            color = Color(ChartPalette.colorAt(index)),
                             onClick = { onRowClick(item.categoryId) }
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+/** v1.6.0：环形图配套排行行——分类色点 + 名称 + 金额 + 占比条 + 笔数 / 百分比。 */
+@Composable
+private fun PieRankRow(
+    rank: Int,
+    name: String,
+    count: Int,
+    amountFen: Long,
+    ratio: Float,
+    color: Color,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(top = 12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(color)
+            )
+            Text(
+                text = name,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (rank == 1) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                modifier = Modifier.weight(1f).padding(start = 8.dp)
+            )
+            Text(
+                text = Money.format(amountFen),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, start = 18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(modifier = Modifier.weight(1f)) {
+                RatioBar(ratio = ratio, color = color)
+            }
+            Text(
+                text = "${(ratio * 100).toInt()}% · $count 笔",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp)
+            )
         }
     }
 }

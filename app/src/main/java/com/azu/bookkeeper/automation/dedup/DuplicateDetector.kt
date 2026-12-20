@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.automation.dedup
 
+import com.azu.bookkeeper.automation.capture.PaymentScreenRecognizer
 import com.azu.bookkeeper.core.DateTimeUtils
 import com.azu.bookkeeper.core.getOrNull
 import com.azu.bookkeeper.core.normalizeRemark
@@ -135,6 +136,41 @@ class DuplicateDetector @Inject constructor(
                 time,
                 AmountTimeDedup.windowFor(sameSource)
             )
+        }
+    }
+
+    /**
+     * 第五层（v1.6.0）：同一付款 App 的「跨页面同一单」去重。
+     *
+     * 真机场景（支付宝）：支付页面 → 支付成功页 → 账单详情页，同一笔订单被记三次。
+     * 上面几层都要求「时间贴近」：成功页没有页面时间时 billTime 是识屏时刻，
+     * 账单详情页是页面支付时间，同源 5s 窗口根本盖不住；用户隔几分钟再点开账单页更会漏判。
+     *
+     * 判据：同一账本 + 同一付款 App 包名 + 同金额 + 同收支类型，且账单时间落在
+     * [PaymentOrderSession.SESSION_WINDOW_MS] 窗口内。只对支付宝 / 微信 / 云闪付生效，
+     * 消费 App 订单页与普通记账不参与，避免扩大误伤面。
+     *
+     * 误伤防护：调用方看到新一轮收银台（ENTRY）会记录起点 [PaymentOrderSession.onEntry]；
+     * 起点之前创建的旧账单不再算「这一单」，所以用户连续两笔同额支付不会被吞。
+     */
+    suspend fun isSameOrderAcrossPages(candidate: CaptureCandidate): Boolean {
+        val amount = candidate.amountFen ?: return false
+        val time = candidate.billTime ?: return false
+        val pkg = PaymentScreenRecognizer.normalizePackage(candidate.packageName)
+        if (amount <= 0L || time <= 0L || pkg.isBlank()) return false
+        if (!PaymentOrderSession.isPaymentApp(pkg)) return false
+        val windowMs = PaymentOrderSession.SESSION_WINDOW_MS
+        val rows = runCatching {
+            billRepository.findByTimeRange(candidate.bookId, time - windowMs, time + windowMs).getOrNull()
+        }.getOrNull() ?: return false
+        val entryAt = PaymentOrderSession.lastEntryAt(pkg)
+        return rows.any { bill ->
+            if (bill.amountFen != amount) return@any false
+            if (bill.billType != candidate.billType) return@any false
+            if (PaymentScreenRecognizer.normalizePackage(bill.sourcePackage) != pkg) return@any false
+            // 新一轮支付已开始：这之前的账单属于上一单，不能拿来挡当前这一笔
+            if (entryAt > 0L && bill.createAt < entryAt) return@any false
+            kotlin.math.abs(bill.billTime - time) <= windowMs
         }
     }
 

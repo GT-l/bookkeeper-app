@@ -64,6 +64,21 @@ class BookkeeperApp : Application(), Configuration.Provider {
         runCatching { com.azu.bookkeeper.core.CrashLog.install(this) }
         // 崩溃探针：始终开启，记录「崩溃前最后执行到哪一步」（native 崩溃/被系统杀进程时唯一线索）
         runCatching { com.azu.bookkeeper.core.BootTrace.init(this) }
+        // 阶段 A/B：统一故障时间线 + 进程启动标记 + 运行时总控初始维度。
+        // 必须在 ProcessLivenessGuard.onColdStart 之前初始化：onColdStart 会把「上次进程退出原因」
+        // 写入这条时间线，时间线没初始化就只能丢事件。
+        runCatching {
+            com.azu.bookkeeper.automation.runtime.FaultTimeline.init(this)
+            com.azu.bookkeeper.automation.runtime.FaultTimeline.record(
+                this,
+                com.azu.bookkeeper.automation.runtime.TimelineEvent.PROCESS_START,
+                "pid=${android.os.Process.myPid()} v=${BuildConfig.VERSION_NAME} sdk=${android.os.Build.VERSION.SDK_INT}"
+            )
+            // 权限维度先用精确组件名匹配填一次真实值（不凭「曾经开启」的本地记录）
+            val granted = com.azu.bookkeeper.automation.permission.PermissionGuide(this)
+                .isAccessibilityEnabled()
+            com.azu.bookkeeper.automation.runtime.AutomationRuntimeController.setPermissionGranted(granted)
+        }
         // 识屏日志：读取上次开关状态（用户开启识屏后开始记录）
         runCatching { com.azu.bookkeeper.core.CaptureLog.init(this) }
         if (BuildConfig.DEBUG) {

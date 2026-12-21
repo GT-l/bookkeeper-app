@@ -8,8 +8,20 @@ import com.azu.bookkeeper.automation.ocr.OcrIpcClient
 import com.azu.bookkeeper.automation.ocr.PaymentTextAnalyzer
 import com.azu.bookkeeper.automation.permission.AccessibilityAnomaly
 import com.azu.bookkeeper.automation.permission.AccessibilityHealth
+import com.azu.bookkeeper.automation.permission.AccessibilityFacts
+import com.azu.bookkeeper.automation.permission.AccessibilityStateClassifier
 import com.azu.bookkeeper.automation.permission.PermissionGuide
+import com.azu.bookkeeper.automation.runtime.AutomationRuntimeController
+import com.azu.bookkeeper.automation.runtime.FaultTimeline
+import com.azu.bookkeeper.automation.runtime.ProcessExitDiagnostics
+import com.azu.bookkeeper.automation.runtime.RecoveryTrigger
+import com.azu.bookkeeper.automation.runtime.RuntimeDimensions
+import com.azu.bookkeeper.automation.runtime.RuntimeDisplayState
+import com.azu.bookkeeper.automation.runtime.RuntimeStateReducer
+import com.azu.bookkeeper.automation.runtime.ServiceRecoveryCoordinator
+import com.azu.bookkeeper.automation.service.PaymentAccessibilityService
 import com.azu.bookkeeper.automation.service.ScreenCaptureManager
+import com.azu.bookkeeper.data.local.datastore.AutomationSettingsDataStore
 import com.azu.bookkeeper.core.CaptureChannel
 import com.azu.bookkeeper.core.CaptureLog
 import com.azu.bookkeeper.core.CaptureDiagnostics
@@ -50,6 +62,7 @@ class CaptureDiagnosticsViewModel @Inject constructor(
     private val ocrIpc: OcrIpcClient,
     private val analyzer: PaymentTextAnalyzer,
     private val permissionGuide: PermissionGuide,
+    private val automationSettings: AutomationSettingsDataStore,
     @IoDispatcher private val io: CoroutineDispatcher
 ) : ViewModel() {
 
@@ -62,7 +75,17 @@ class CaptureDiagnosticsViewModel @Inject constructor(
         val textPreview: String = "",
         /** 无障碍被系统关闭 / 解绑时的一次性异常，调试页弹窗展示。 */
         val accessibilityAnomaly: AccessibilityAnomaly? = null,
-        val message: String? = null
+        val message: String? = null,
+        /** 阶段 I：给普通用户看的简单运行状态（分维度汇总，不再统一显示成「权限被关闭」）。 */
+        val runtime: RuntimeDisplayState = RuntimeDisplayState.DISABLED,
+        val runtimeAdvice: String = "",
+        val runtimeDimensions: RuntimeDimensions = RuntimeDimensions(),
+        /** 阶段 I：13 类细分情境（诊断用，不直接展示给普通用户）。 */
+        val situationLabel: String = "",
+        /** 阶段 I：最近一次进程退出原因（诚实结论）。 */
+        val lastExitText: String = "",
+        /** 阶段 I：最近一次识屏结果摘要。 */
+        val lastCaptureText: String = ""
     )
 
     private val _state = MutableStateFlow(UiState())
@@ -72,6 +95,27 @@ class CaptureDiagnosticsViewModel @Inject constructor(
         // 构造阶段绝不能抛：ViewModel 创建失败会直接让「点自检」变成闪退，
         // 而用户完全看不到原因。这里兜住并把异常显示到页面上。
         com.azu.bookkeeper.core.BootTrace.step("VM", "CaptureDiagnosticsViewModel.init")
+        // 阶段 I：订阅运行时维度 + 用户自动化开关，页面实时显示「运行正常 / 正在连接 / 等待授权…」
+        viewModelScope.launch {
+            runCatching {
+                AutomationRuntimeController.dimensions.collect { d ->
+                    _state.update {
+                        it.copy(
+                            runtime = RuntimeStateReducer.derive(d),
+                            runtimeAdvice = RuntimeStateReducer.advice(d),
+                            runtimeDimensions = d
+                        )
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            runCatching {
+                automationSettings.enabled.collect { enabled ->
+                    AutomationRuntimeController.setUserEnabled(enabled)
+                }
+            }
+        }
         runCatching { refresh() }.onFailure { t ->
             com.azu.bookkeeper.core.BootTrace.step(
                 "VM", "init 失败", "${t.javaClass.simpleName}: ${t.message}"
@@ -96,11 +140,57 @@ class CaptureDiagnosticsViewModel @Inject constructor(
         val last = runCatching { CaptureDiagnostics.last(context) }.getOrNull()
         val interrupted = runCatching { SelfCheckGuard.lastInterruptedStep(context) }.getOrNull()
         val anomaly = runCatching { AccessibilityHealth.detect(context, permissionGuide) }.getOrNull()
+        // 阶段 B/F：把权限 / 暂停 / OCR 可用性同步进运行时总控，再取汇总状态
+        runCatching {
+            AutomationRuntimeController.setPermissionGranted(permissionGuide.isAccessibilityEnabled())
+            AutomationRuntimeController.setPaused(com.azu.bookkeeper.core.AutomationPause.isPaused(context))
+            AutomationRuntimeController.setOcrAvailable(channels.anyChannelReady())
+        }
+        val dims = AutomationRuntimeController.snapshot()
+        val runtime = RuntimeStateReducer.derive(dims)
+        val situation = runCatching {
+            val snap = com.azu.bookkeeper.core.AccessibilityEventStats.snapshot(context)
+            AccessibilityStateClassifier.classify(
+                AccessibilityFacts(
+                    userEnabled = dims.userEnabled,
+                    permissionGranted = dims.permissionGranted,
+                    everConnected = permissionGuide.accessibilityServiceEverConnected(),
+                    bound = dims.bound,
+                    initialized = dims.initialized,
+                    initFailed = dims.initFailed,
+                    processAgeMs = permissionGuide.processAgeMs(),
+                    paused = dims.paused,
+                    fgsRunning = dims.fgsRunning,
+                    eventCountToday = snap.total,
+                    paymentEventCountToday = snap.paymentTotal,
+                    lastCaptureFailed = last?.reason != null,
+                    lastCaptureReasonName = last?.reason?.name.orEmpty(),
+                    screenshotAvailable = channels.anyChannelReady(),
+                    ocrAvailable = dims.ocrAvailable,
+                    pageReadable = dims.pageReadable
+                )
+            )
+        }.getOrNull()
+        val lastExitText = runCatching {
+            ProcessExitDiagnostics.lastExit(context)?.let { "${it.category.label} · ${it.summary()}" }.orEmpty()
+        }.getOrDefault("")
+        val lastCaptureText = last?.let { report ->
+            val fmt = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.getDefault())
+            val time = fmt.format(java.util.Date(report.timeMillis))
+            val result = report.reason?.title ?: "成功"
+            "$time · $result"
+        }.orEmpty()
         _state.update {
             it.copy(
                 last = last,
                 textPreview = last?.textPreview.orEmpty(),
                 accessibilityAnomaly = anomaly,
+                runtime = runtime,
+                runtimeAdvice = RuntimeStateReducer.advice(dims),
+                runtimeDimensions = dims,
+                situationLabel = situation?.label.orEmpty(),
+                lastExitText = lastExitText,
+                lastCaptureText = lastCaptureText,
                 items = buildList {
                     runCatching { crashCheck() }.getOrNull()?.let { add(it) }
                     if (interrupted != null) add(interruptedCheck(interrupted))
@@ -194,18 +284,26 @@ class CaptureDiagnosticsViewModel @Inject constructor(
         val fmt = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.getDefault())
         val connectedText = if (lastConnected > 0L) fmt.format(java.util.Date(lastConnected)) else "从未连上"
         val disconnectedText = if (lastDisconnected > 0L) fmt.format(java.util.Date(lastDisconnected)) else "无记录"
-        val ok = enabled && connected
+        // 阶段 B/F：BOUND 与 READY 分离 —— 只有初始化完成（READY）才算真正可用
+        val dims = AutomationRuntimeController.snapshot()
+        val ready = enabled && connected && dims.initialized && !dims.initFailed
         val detail = when {
             !enabled && everConnected -> "系统开关已关闭（最后连接 $connectedText，最后断开 $disconnectedText）"
             !enabled -> "从未开启过无障碍服务"
             !connected -> "系统开关还开着，但服务未连接（最后连接 $connectedText，最后断开 $disconnectedText）"
-            else -> "开关开启且服务已连接（最后连接 $connectedText）"
+            dims.initFailed -> "服务已连接，但初始化失败：${dims.lastError.ifBlank { "未知步骤" }}（最后连接 $connectedText）"
+            !dims.initialized -> "服务已连接，正在初始化识屏组件（最后连接 $connectedText）"
+            else -> "开关开启、服务已绑定且初始化完成（最后连接 $connectedText）"
         }
-        val advice = if (ok) "" else {
-            "设置 → 无障碍 → 少花点儿，关闭再重新打开；" +
-                "OrangeOS / ColorOS 再把 App 锁定后台，并用 Shevery、Shizuku 等工具的「无障碍服务锁定」锁住本服务。"
+        val advice = if (ready) "" else {
+            when {
+                !enabled -> "点「恢复识屏」或到 设置 → 无障碍 → 少花点儿 重新打开开关（App 不会自动改写系统设置）。"
+                !connected -> "系统可能正在绑定，请等待 15 秒宽限期；仍显示未连接时到 设置 → 无障碍 把「少花点儿」关掉再打开一次。"
+                dims.initFailed -> "初始化失败：${dims.lastError}。点「恢复识屏」重试，或把诊断信息复制反馈。"
+                else -> "正在初始化，稍候几秒；若一直停在此状态请点「恢复识屏」或复制诊断信息反馈。"
+            }
         }
-        return CheckItem("无障碍服务开关", ok, detail, advice)
+        return CheckItem("无障碍服务开关", ready, detail, advice)
     }
 
     /**
@@ -585,6 +683,10 @@ class CaptureDiagnosticsViewModel @Inject constructor(
         sb.appendLine("无障碍服务连接：${channels.accessibilityServiceConnected()}")
         sb.appendLine("无障碍截屏可用：${channels.accessibilityReady()}")
         sb.appendLine("媒体投影会话：${channels.projectionReady()}")
+        sb.appendLine("运行时状态：${AutomationRuntimeController.displayState().label}（${s.situationLabel}）")
+        sb.appendLine("会话 ID：${AutomationRuntimeController.currentSessionId()} · PID：${android.os.Process.myPid()}")
+        sb.appendLine("最近一次识屏：${s.lastCaptureText.ifBlank { "无记录" }}")
+        sb.appendLine("最近一次进程退出原因：${s.lastExitText.ifBlank { "无记录" }}")
         val lastConnected = permissionGuide.accessibilityLastConnectedAt()
         sb.appendLine("最后连接时间：${if (lastConnected > 0) fmt.format(java.util.Date(lastConnected)) else "从未连上"}")
         sb.appendLine("上次截屏能力：${permissionGuide.accessibilityCanTakeScreenshot()}")
@@ -601,8 +703,97 @@ class CaptureDiagnosticsViewModel @Inject constructor(
             sb.appendLine("结果：${report.reason?.title ?: "成功"}")
             report.steps.forEach { sb.appendLine("${if (it.ok) "✓" else "✗"} ${it.name}：${it.detail}") }
         }
+        runCatching { sb.appendLine(advancedDiagnosticsText()) }
         return sb.toString()
     }
 
     fun clearMessage() = _state.update { it.copy(message = null) }
+
+    /**
+     * 阶段 E/I：「恢复识屏」统一入口 —— 走 ServiceRecoveryCoordinator（去重 + 退避 + 不自动改系统授权）。
+     * 系统授权已关闭时只给出引导，不偷偷写回；用户重新打开授权后由系统绑定并校验 READY。
+     */
+    fun recoverRecognition() {
+        val dims = AutomationRuntimeController.snapshot()
+        val enabled = dims.userEnabled
+        if (!permissionGuide.isAccessibilityEnabled()) {
+            _state.update {
+                it.copy(
+                    message = "无障碍授权未开启：请到系统无障碍页打开「少花点儿」，返回本页会自动复核。" +
+                        "（App 不会自动改写系统设置）"
+                )
+            }
+            return
+        }
+        val outcome = runCatching {
+            ServiceRecoveryCoordinator.requestStart(
+                context, RecoveryTrigger.USER_ACTION, userEnabled = enabled
+            )
+        }.getOrNull()
+        _state.update {
+            it.copy(
+                message = when (outcome) {
+                    null -> "恢复请求失败，请查看高级诊断"
+                    else -> "恢复识屏：${outcome.label}" +
+                        if (outcome == com.azu.bookkeeper.automation.runtime.RecoveryOutcome.START_REQUESTED) {
+                            "（已请求启动，等待前台服务确认）"
+                        } else ""
+                }
+            )
+        }
+        refresh()
+    }
+
+    /**
+     * 阶段 I：开发者高级诊断文本（只含运行计数 / 状态 / 脱敏时间线，不含屏幕原文、账单或支付凭证）。
+     */
+    fun advancedDiagnosticsText(): String = runCatching {
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault())
+        val dims = AutomationRuntimeController.snapshot()
+        val svc = PaymentAccessibilityService.diagnostics()
+        val rec = ServiceRecoveryCoordinator.snapshot(context)
+        val sb = StringBuilder()
+        sb.appendLine("=== 高级诊断（开发者） ===")
+        sb.appendLine("当前进程 PID：${android.os.Process.myPid()}")
+        sb.appendLine("当前连接会话 ID：${AutomationRuntimeController.currentSessionId()}")
+        sb.appendLine("运行时状态：${AutomationRuntimeController.displayState().label}（${_state.value.situationLabel}）")
+        sb.appendLine("维度：enabled=${dims.userEnabled} permission=${dims.permissionGranted} bound=${dims.bound} " +
+            "initialized=${dims.initialized} initFailed=${dims.initFailed} paused=${dims.paused} " +
+            "fgs=${dims.fgsRunning} ocr=${dims.ocrAvailable} pageReadable=${dims.pageReadable} backoff=${dims.backoff}")
+        sb.appendLine("最近失败步骤 / 原因：${dims.lastError.ifBlank { "无" }}")
+        val lastConnected = permissionGuide.accessibilityLastConnectedAt()
+        val lastDisconnected = permissionGuide.accessibilityLastDisconnectedAt()
+        sb.appendLine("最后连接时间：${if (lastConnected > 0) fmt.format(java.util.Date(lastConnected)) else "从未连上"}")
+        sb.appendLine("最后断开时间：${if (lastDisconnected > 0) fmt.format(java.util.Date(lastDisconnected)) else "无记录"}")
+        if (svc != null) {
+            val st = svc.scheduler
+            sb.appendLine("服务初始化完成：${svc.initialized} · 截屏能力：${svc.canCaptureScreen}")
+            sb.appendLine("当前识屏任务数：${st.activeTasks} · 队列长度：${st.queueSize} · 队列峰值：${st.peakQueue}")
+            sb.appendLine("调度统计：enqueued=${st.enqueued} merged=${st.merged} evicted=${st.evicted} " +
+                "rejected=${st.rejected} throttled=${st.throttled} executed=${st.executed} failed=${st.failed} " +
+                "timedOut=${st.timedOut} staleDropped=${st.staleDropped} scanRejected=${st.scanRejected}")
+            sb.appendLine("最近任务耗时：${st.lastLatencyMs}ms · 最近失败：${st.lastFailure.ifBlank { "无" }}")
+            sb.appendLine("OCR 连续失败计数：${svc.ocrFailures} · 状态机：${svc.arbiterState} · 重试代号：${svc.retryGeneration}")
+            sb.appendLine("最近一次成功识屏：${if (svc.lastSuccessAt > 0) fmt.format(java.util.Date(svc.lastSuccessAt)) else "无记录"}")
+        } else {
+            sb.appendLine("无障碍服务实例：未连接（无调度统计）")
+        }
+        val ev = com.azu.bookkeeper.core.AccessibilityEventStats.snapshot(context)
+        sb.appendLine("今日事件接收次数：${ev.total}（支付应用 ${ev.paymentTotal}）")
+        sb.appendLine("最近启动失败原因：${ServiceRecoveryCoordinator.lastFailureKind(context)?.label ?: "无"}" +
+            " · 最近恢复结果：${ServiceRecoveryCoordinator.lastOutcome(context)?.label ?: "无"}")
+        sb.appendLine("恢复协调：连续失败=${rec.consecutiveFailures} 用户主动停止=${rec.userStopped} " +
+            "运行确认=${rec.runningConfirmed} 下次重试=${if (rec.nextRetryAtMs > 0) fmt.format(java.util.Date(rec.nextRetryAtMs)) else "无"}")
+        sb.appendLine()
+        sb.appendLine("--- 系统进程退出记录 ---")
+        sb.appendLine(ProcessExitDiagnostics.reportText(context))
+        sb.appendLine()
+        sb.appendLine("--- 故障时间线 ---")
+        sb.appendLine(FaultTimeline.dump(context))
+        CrashLog.last(context)?.let { crash ->
+            sb.appendLine("--- 最近一次异常堆栈（首 40 行）---")
+            sb.appendLine(crash.lineSequence().take(40).joinToString("\n"))
+        }
+        sb.toString()
+    }.getOrElse { t -> "高级诊断生成失败：${t.javaClass.simpleName}: ${t.message}" }
 }

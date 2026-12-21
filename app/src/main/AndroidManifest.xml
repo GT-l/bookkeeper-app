@@ -10,8 +10,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <uses-permission android:name="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" />
-    <uses-permission android:name="android.permission.BIND_ACCESSIBILITY_SERVICE" />
+    <!-- 注：BIND_NOTIFICATION_LISTENER_SERVICE / BIND_ACCESSIBILITY_SERVICE 是签名级权限，
+         只声明在对应 service 的 android:permission 上，不在 uses-permission 里申请 -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- 摇一摇命中后从后台拉起记账表单（高优先级全屏通知兜底） -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
@@ -21,10 +21,13 @@
     <!-- 银行扣款短信捕获（抖音免密支付识别，T6 落地；个人自用需用户主动授权） -->
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <!-- 短信权限会隐含 telephony 硬件要求，显式声明为非必需，避免无电话模块设备被商店过滤 -->
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <!-- 关于页检查 GitHub 更新 → 下载 APK → 拉起系统安装器（系统限制无法静默安装） -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <!-- 签名级权限：普通安装没有；用户用 ADB / Shizuku 授予后，守护服务可自动恢复被撤销的无障碍授权 -->
+    <!-- 签名级权限：普通安装没有；v1.6.1 起不再用于自动写回无障碍授权（只读诊断：检查系统是否允许写安全设置），
+         不会修改系统无障碍开关，也不会重新开启用户主动关闭的无障碍权限 -->
     <uses-permission
         android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />

@@ -71,94 +71,46 @@ object AccessibilityHealth {
     }
 
     /**
-     * v1.3.1 自动恢复：若用户已按 ADB / Shizuku 授予 WRITE_SECURE_SETTINGS，
-     * 守护服务检测到开关被撤销时可直接把本服务写回系统列表，无需用户再手动开一次。
-     * 普通安装没有这个签名级权限 → 返回 false，改由轻弹窗引导。
+     * 阶段 F 整改：默认**停止**通过 WRITE_SECURE_SETTINGS 自动改写系统无障碍设置。
+     *
+     * 旧实现会直接把本服务写回 ENABLED_ACCESSIBILITY_SERVICES，并在 tryRebind 里
+     * 「摘掉再写回」强制系统重新绑定。这有两个问题：
+     * 1. 会覆盖用户主动关闭权限的操作（用户关掉，App 又偷偷打开）；
+     * 2. 反复改写系统设置会导致系统反复解绑，读回开关成功也被错当成功能恢复。
+     *
+     * 现在只做诊断与用户主动恢复引导，返回 false。保留函数签名做迁移兼容。
      */
+    @Deprecated("阶段 F：不再自动改写系统无障碍设置，仅保留诊断与引导")
+    fun tryRestore(context: Context): Boolean {
+        runCatching {
+            CaptureLog.forceInfo(
+                context.applicationContext, "A11Y",
+                "tryRestore 已停用：不自动改写系统无障碍设置，改为引导用户手动开启"
+            )
+        }
+        return false
+    }
+
+    /**
+     * 阶段 F 整改：默认停止「摘掉再写回」强制重绑。保留签名做迁移兼容，恒返回 false。
+     * 正确做法是等待系统重新绑定窗口，超时后提示用户手动关掉再打开。
+     */
+    @Deprecated("阶段 F：不再自动摘除并重写无障碍组件")
+    fun tryRebind(context: Context): Boolean {
+        runCatching {
+            CaptureLog.forceInfo(
+                context.applicationContext, "A11Y",
+                "tryRebind 已停用：不自动摘除/重写无障碍组件，等待系统绑定并提示用户手动恢复"
+            )
+        }
+        return false
+    }
+
+    /** 阶段 F：WRITE_SECURE_SETTINGS 是否授予只作诊断展示，不再用于自动改系统设置。 */
     fun canAutoRestore(context: Context): Boolean = runCatching {
         context.applicationContext.checkCallingOrSelfPermission(
             android.Manifest.permission.WRITE_SECURE_SETTINGS
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-    }.getOrDefault(false)
-
-    fun tryRestore(context: Context): Boolean = runCatching {
-        val app = context.applicationContext
-        if (!canAutoRestore(app)) return@runCatching false
-        val cr = app.contentResolver
-        val component = "${app.packageName}/com.azu.bookkeeper.automation.service.PaymentAccessibilityService"
-        val current = android.provider.Settings.Secure.getString(
-            cr, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ).orEmpty()
-        val services = current.split(':').filter { it.isNotBlank() }.toMutableList()
-        if (services.none {
-                it.contains(app.packageName) &&
-                    it.contains("PaymentAccessibilityService", ignoreCase = true)
-            }
-        ) {
-            services.add(component)
-            android.provider.Settings.Secure.putString(
-                cr,
-                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-                services.joinToString(":")
-            )
-        }
-        android.provider.Settings.Secure.putInt(
-            cr, android.provider.Settings.Secure.ACCESSIBILITY_ENABLED, 1
-        )
-        CaptureLog.forceInfo(
-            app, "A11Y",
-            "守护服务自动恢复无障碍授权成功（WRITE_SECURE_SETTINGS 已授予）"
-        )
-        true
-    }.getOrDefault(false)
-
-    /**
-     * v1.6.0：开关还开着但服务没绑定时的自动重绑。
-     *
-     * 进程被系统杀掉后，部分 ROM 不会自动重新绑定无障碍服务（系统设置里开关仍显示开启，
-     * 功能却完全不可用）。若用户按 ADB / Shizuku 授予了 WRITE_SECURE_SETTINGS，
-     * 这里把本服务从启用列表摘掉再写回，强制系统重新走一遍绑定流程。
-     *
-     * 没有该权限时返回 false，由守护弹窗引导用户手动关掉再打开。
-     */
-    fun tryRebind(context: Context): Boolean = runCatching {
-        val app = context.applicationContext
-        if (!canAutoRestore(app)) return@runCatching false
-        val cr = app.contentResolver
-        val component = "${app.packageName}/com.azu.bookkeeper.automation.service.PaymentAccessibilityService"
-        val current = android.provider.Settings.Secure.getString(
-            cr, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ).orEmpty()
-        val services = current.split(':').filter { it.isNotBlank() }
-        val without = services.filterNot {
-            it.contains(app.packageName) && it.contains("PaymentAccessibilityService", ignoreCase = true)
-        }
-        // 先摘掉再写回，让系统认为是一次全新的授权 → 重新 bindService
-        android.provider.Settings.Secure.putString(
-            cr,
-            android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-            without.joinToString(":")
-        )
-        android.provider.Settings.Secure.putInt(
-            cr,
-            android.provider.Settings.Secure.ACCESSIBILITY_ENABLED,
-            if (without.isEmpty()) 0 else 1
-        )
-        android.provider.Settings.Secure.putString(
-            cr,
-            android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-            (without + component).joinToString(":")
-        )
-        android.provider.Settings.Secure.putInt(
-            cr,
-            android.provider.Settings.Secure.ACCESSIBILITY_ENABLED,
-            1
-        )
-        CaptureLog.forceInfo(
-            app, "A11Y",
-            "守护尝试重新绑定无障碍服务（开关仍开但服务未运行，已写回授权）"
-        )
-        true
     }.getOrDefault(false)
 
     /**
@@ -207,9 +159,25 @@ object AccessibilityHealth {
 
         val connectedText = if (lastConnected > 0L) timeFormat.format(Date(lastConnected)) else "从未连上"
         val disconnectedText = if (lastDisconnected > 0L) timeFormat.format(Date(lastDisconnected)) else "无记录"
+        // 阶段 F：用 13 类情境分类给出更准确的细分原因，不再把所有异常都归成「权限被系统关闭」
+        val situation = runCatching {
+            val runtime = com.azu.bookkeeper.automation.runtime.AutomationRuntimeController.snapshot()
+            AccessibilityStateClassifier.classify(
+                AccessibilityFacts(
+                    userEnabled = true,
+                    permissionGranted = enabled,
+                    everConnected = everConnected,
+                    bound = guide.isAccessibilityServiceBound(),
+                    initialized = runtime.initialized,
+                    initFailed = runtime.initFailed,
+                    processAgeMs = guide.processAgeMs()
+                )
+            )
+        }.getOrNull()
         val detail = buildString {
             append("检测到无障碍服务异常：")
-            append(if (closed) "系统开关已关闭（授权被撤销）" else "开关还开着，但服务已停止运行（进程被系统清理后没有重新绑定，或被系统解绑）")
+            append(if (closed) "系统开关已关闭（授权被撤销）" else "开关还开着，但服务已停止运行（系统尚未重新绑定，或服务被解绑 / 初始化失败）")
+            if (situation != null) append("\n细分原因：${situation.label}")
             append("。\n最后连接：$connectedText")
             append("\n最后断开：$disconnectedText")
             append("\n本次服务存活：${formatDuration(lifespanMs)}")
@@ -225,9 +193,9 @@ object AccessibilityHealth {
                 "③ 重新打开无障碍开关。若仍秒关，只能用 Shevery / Shizuku 的系统级锁定。" +
                 "点「复制 log」可把完整时间线与 ADB 命令一起带走。"
         } else {
-            "开关还亮着但服务已停止运行，多半是进程被系统清理后没有自动重新绑定。" +
-                "请点「去开启」，在系统无障碍页把「少花点儿」关掉再重新打开一次；" +
-                "若反复出现，请把本 App 加入电池白名单 / 允许后台运行，或授予 WRITE_SECURE_SETTINGS 让 App 自动重绑。"
+            "开关还亮着但服务没有就绪：系统可能正在重新绑定（首次授权 / 进程重启后的 15 秒宽限期内属正常）；" +
+                "超过宽限期仍未恢复时，请点「去开启」，在系统无障碍页把「少花点儿」关掉再重新打开一次。" +
+                "App 不会自动改写系统无障碍设置，也不会替你重新打开已关闭的授权。"
         }
         CaptureLog.force(
             app, "A11Y",
@@ -341,9 +309,9 @@ object AccessibilityHealth {
         }
         add("【仍是侧载标记可试】用 SAI / 系统会话安装器覆盖安装同一个 APK，让安装来源不再是「手动装 APK」；" +
             "同签名覆盖安装不丢账单数据。部分 ROM 会因此不再拦截无障碍授权。")
-        add("【长时间运行后被关 → 自动恢复】执行 adb shell pm grant com.azu.bookkeeper " +
-            "android.permission.WRITE_SECURE_SETTINGS（或用 Shizuku 授权）。授予后守护服务每 60 秒检查系统开关，" +
-            "一旦被撤销会自动写回授权；一键脚本 scripts/android_unlock_accessibility.sh restore 可同时完成受限设置与授权。")
+        add("【长时间运行后被关 → 诊断与手动恢复】App 默认不再通过 WRITE_SECURE_SETTINGS 自动改写系统无障碍设置" +
+            "（不会覆盖你主动关闭的授权）。发现开关被关闭或服务未就绪时，自检页会给出实际状态与「恢复识屏」入口，" +
+            "按提示在系统无障碍页重新打开即可；一键脚本 scripts/android_unlock_accessibility.sh restore 仍可用于部署期解除受限设置。")
         add("【系统级锁定】以上都做完仍被自动撤销时，用 Shevery、Shizuku 等工具的「无障碍服务锁定」锁住本服务" +
             "（系统不向第三方 App 提供锁定入口，App 自己实现不了）。")
         add("系统升级或重启后打开一次「少花点儿」，确认自动化设置里「服务状态：运行中」。")
@@ -366,10 +334,10 @@ object AccessibilityHealth {
    adb shell settings get secure enabled_accessibility_services
    adb shell settings put secure enabled_accessibility_services "<上一步结果>:com.azu.bookkeeper/com.azu.bookkeeper.automation.service.PaymentAccessibilityService"
 4. 回到 设置 → 快捷与辅助 → 无障碍 → 已下载的服务，打开少花点儿，静置 5 分钟确认不再被关。
-5. 【长时间运行后开关又被关 → 自动恢复】一次性授予签名级权限：
-   adb shell pm grant com.azu.bookkeeper android.permission.WRITE_SECURE_SETTINGS
-   授予后 App 内的「无障碍守护」每 60 秒检查开关，一旦被系统撤销会自动写回，不用再手动开。
-   若 ROM 拒绝该权限，可用 Shizuku 给 App 授权；守护会退化为限频弹底部轻卡片提醒。
+5. 【长时间运行后开关又被关 → 诊断与手动恢复】
+   App 默认不再自动改写系统无障碍设置（不会覆盖你主动关闭的授权）。
+   系统关闭授权或服务未就绪时，自检页会区分「授权已关闭 / 系统正在绑定 / 已连接但初始化失败 / 暂停」等实际状态，
+   并提供「恢复识屏」入口，按提示到系统无障碍页重新打开即可。
 
 仓库内一键脚本：scripts/android_unlock_accessibility.sh {status|unlock|check|grant|restore}
 """.trimIndent()
@@ -406,8 +374,12 @@ object AccessibilityHealth {
             appendLine("连接时 pid：${guide.accessibilityConnectPid()} · 进程已运行 ${formatDuration(guide.accessibilityProcessAgeAtConnectMs())}")
             appendLine("截屏能力：${guide.accessibilityCanTakeScreenshot()}（v1.2.3 起移除高风险声明，false 属预期）")
             appendLine("安装来源：$source${if (isSideloaded(source)) "（侧载）" else ""}")
-            appendLine("自动恢复权限（WRITE_SECURE_SETTINGS）：" +
-                if (canAutoRestore(app)) "已授予（守护会自动写回）" else "未授予（需跑 ADB restore）")
+            appendLine("WRITE_SECURE_SETTINGS：" +
+                if (canAutoRestore(app)) "已授予（仅作诊断，App 不会自动改写系统无障碍设置）" else "未授予（不影响使用）")
+            appendLine("运行时状态：${com.azu.bookkeeper.automation.runtime.AutomationRuntimeController.displayState().label}" +
+                "（绑定=${guide.isAccessibilityServiceBound()}，就绪=${guide.isAccessibilityServiceReady()}）")
+            appendLine("会话 ID：${com.azu.bookkeeper.automation.runtime.AutomationRuntimeController.currentSessionId()}" +
+                " · 进程 PID：${android.os.Process.myPid()}")
             appendLine()
             appendLine("=== 诊断结论 ===")
             appendLine(diagnose(guide.isAccessibilityEnabled(), guide.accessibilityServiceEverConnected(),

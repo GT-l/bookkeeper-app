@@ -68,16 +68,16 @@ class BootReceiver : BroadcastReceiver() {
         scope.launch {
             try {
                 if (!automationSettings.enabled.first()) return@launch
-                // v1.3.2：无障碍守护已并入自动记账前台服务，不再单独启动（只保留一条常驻通知）
-                // 开机恢复同样尊重失败退避，避免开机后立刻陷入反复拉起。
-                if (!automationSettings.canStartService(System.currentTimeMillis())) return@launch
-                if (automationSettings.serviceRunning.first()) return@launch
                 val appContext = context.applicationContext
-                if (AutoCaptureForegroundService.start(appContext)) {
-                    // v1.5.2：开机/解锁恢复后也挂上低频自检，覆盖夜间被杀的空窗
+                // 阶段 E：所有恢复入口统一走 ServiceRecoveryCoordinator（去重 / 退避 / 不改用户开关）
+                val outcome = com.azu.bookkeeper.automation.runtime.ServiceRecoveryCoordinator.requestStart(
+                    appContext,
+                    com.azu.bookkeeper.automation.runtime.RecoveryTrigger.BOOT,
+                    userEnabled = true
+                )
+                if (outcome == com.azu.bookkeeper.automation.runtime.RecoveryOutcome.START_REQUESTED) {
+                    // 开机/解锁恢复后也挂上低频自检，覆盖夜间被杀的空窗
                     AutoCaptureForegroundService.scheduleKeepAlive(appContext)
-                } else {
-                    AutoCaptureForegroundService.handleStartFailure(appContext, automationSettings)
                 }
                 // v1.3.40：开机后前台服务刚起，守护检查还在等 15s 周期；
                 // Android 13+ 实测会在开机重置第三方无障碍授权，这里立刻跑一次 checkNow，

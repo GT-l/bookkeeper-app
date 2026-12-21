@@ -72,14 +72,25 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import com.azu.bookkeeper.automation.runtime.AutomationRuntimeController
+import com.azu.bookkeeper.automation.runtime.FaultTimeline
+import com.azu.bookkeeper.automation.runtime.RecognitionPriority
+import com.azu.bookkeeper.automation.runtime.RecognitionRequest
+import com.azu.bookkeeper.automation.runtime.RecognitionTrigger
+import com.azu.bookkeeper.automation.runtime.ScreenRecognitionScheduler
+import com.azu.bookkeeper.automation.runtime.TimelineEvent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -110,8 +121,28 @@ class PaymentAccessibilityService : AccessibilityService() {
         )
     }
 
-    private val scope = CoroutineScope(SupervisorJob())
+    /**
+     * 阶段 B：连接会话作用域。每次 onServiceConnected 新建一个（旧会话先 cancel），
+     * 解绑后旧会话里在途的异步结果不会落账。
+     */
+    @Volatile private var scope: CoroutineScope = CoroutineScope(SupervisorJob())
+    private val scopeLock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** 阶段 B/C：当前无障碍连接会话号（0 = 未绑定）。所有识屏任务都带上它做隔离。 */
+    @Volatile private var connectionSessionId: Long = 0L
+    @Volatile private var sessionInitialized = false
+    private var initJob: Job? = null
+    private var sensitivityJob: Job? = null
+
+    /** 阶段 C：统一识屏调度器（有界队列 + 并发上限 + OCR 信号量 + 会话隔离）。 */
+    private val recognitionScheduler = ScreenRecognitionScheduler()
+
+    /** 阶段 C：状态机 / 去重状态 / 重试链的写保护（调度器 worker 可能并发执行任务）。 */
+    private val recognitionLock = Any()
+
+    private fun isSessionAlive(sid: Long = connectionSessionId): Boolean =
+        sid != 0L && sid == connectionSessionId && AutomationRuntimeController.isSessionActive(sid)
 
     /**
      * v1.5.0：已学习页面自动记账。构造失败只关闭这一个旁路，不影响读屏服务存活。
@@ -173,6 +204,11 @@ class PaymentAccessibilityService : AccessibilityService() {
      */
     private val screenPollRunnable = object : Runnable {
         override fun run() {
+            // 阶段 B：会话已失效（解绑 / 销毁）后不再续扫，避免旧 Handler 持有服务实例空转。
+            if (!isSessionAlive()) {
+                runCatching { mainHandler.removeCallbacks(this) }
+                return
+            }
             // v1.4.8：息屏时不再续下一次，等 ACTION_SCREEN_ON 广播重新拉起。
             if (!isScreenInteractive()) {
                 runCatching { mainHandler.removeCallbacks(this) }
@@ -184,12 +220,18 @@ class PaymentAccessibilityService : AccessibilityService() {
                 return
             }
             runCatching {
+                val sid = connectionSessionId
                 val dispatcher = runCatching { deps.ioDispatcher() }.getOrDefault(Dispatchers.IO)
-                scope.launch {
-                    runCatching {
-                        val gotText = withContext(dispatcher) { pollOnce() }
-                        pollMisses = PollIntervalPolicy.nextMisses(pollMisses, gotText)
-                    }.onFailure { t ->
+                // 阶段 C：主动扫描单飞 + 统一队列（上一轮未结束不重复启动，不在主线程读节点）。
+                recognitionScheduler.submitScan(sid, mergeKey = "poll") {
+                    try {
+                        withContext(dispatcher) {
+                            val gotText = pollOnce(sid)
+                            pollMisses = PollIntervalPolicy.nextMisses(pollMisses, gotText)
+                        }
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (t: Throwable) {
                         timber.log.Timber.w(t, "screen poll failed (service kept alive)")
                     }
                 }
@@ -204,7 +246,8 @@ class PaymentAccessibilityService : AccessibilityService() {
     }
 
     /** 后台执行一轮读屏。返回值表示是否读到文本，供自适应降频使用。 */
-    private suspend fun pollOnce(): Boolean {
+    private suspend fun pollOnce(sid: Long = connectionSessionId): Boolean {
+        if (!isSessionAlive(sid)) return false
         // v1.4.8：兜底——广播漏投时也不在息屏下读节点 / 截图。
         if (!isScreenInteractive()) return false
         val now = System.currentTimeMillis()
@@ -235,6 +278,10 @@ class PaymentAccessibilityService : AccessibilityService() {
         // 永远不会被读到，学习结果无法生效。只监控「已有页面被学习」的包名，不是全量监控。
         val inLearnedPackage = ManualPageLearningCache.isWatchedPackage(rawPkg)
         lastPollInPayment = inPayment || inLearnedPackage
+        if (inPayment || inLearnedPackage) {
+            // 阶段 C：记录当前页面包名，旧包名排队中的普通任务作废
+            runCatching { recognitionScheduler.markCurrentPage(rawPkg) }
+        }
         if (!inPayment && !inLearnedPackage) {
             // v1.4.8（C-01）：离开支付包名时立即回 IDLE，避免跨应用残留证据。
             advanceArbiterLeave()
@@ -307,6 +354,7 @@ class PaymentAccessibilityService : AccessibilityService() {
             }
             return snapshot.isNotBlank()
         }
+        if (!isSessionAlive(sid)) return false
         // 空快照照样进共用入口，由 UNKNOWN 分支触发截图 OCR 兜底
         processScreenText(
             PaymentScreenRecognizer.normalizePackage(rawPkg),
@@ -341,7 +389,17 @@ class PaymentAccessibilityService : AccessibilityService() {
             !ManualPageLearningCache.isLearned(pageHash)
         ) return
         val useCase = learnedAutoCapture ?: return
-        scope.launch { runCatching { useCase.tryCapture(pkg, text, parentHash, now) } }
+        val sid = connectionSessionId
+        scope.launch {
+            if (!isSessionAlive(sid)) return@launch
+            try {
+                useCase.tryCapture(pkg, text, parentHash, now)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                timber.log.Timber.w(t, "learned auto capture failed (service kept alive)")
+            }
+        }
     }
 
     /**
@@ -369,7 +427,17 @@ class PaymentAccessibilityService : AccessibilityService() {
         // 但本帧仍返回 true，避免又落回截图 OCR 兜底造成重复。
         if (now - lastLearnedProcessAt >= LEARNED_PROCESS_THROTTLE_MS) {
             lastLearnedProcessAt = now
-            scope.launch { runCatching { useCase.tryCapture(pkg, text, parentHash, now) } }
+            val sid = connectionSessionId
+            scope.launch {
+                if (!isSessionAlive(sid)) return@launch
+                try {
+                    useCase.tryCapture(pkg, text, parentHash, now)
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    timber.log.Timber.w(t, "learned auto capture failed (service kept alive)")
+                }
+            }
         }
         return true
     }
@@ -440,6 +508,10 @@ class PaymentAccessibilityService : AccessibilityService() {
      */
     private val heartbeatRunnable = object : Runnable {
         override fun run() {
+            if (!isSessionAlive()) {
+                runCatching { mainHandler.removeCallbacks(this) }
+                return
+            }
             runCatching {
                 getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                     .edit().putLong(KEY_LAST_HEARTBEAT, System.currentTimeMillis()).apply()
@@ -449,7 +521,7 @@ class PaymentAccessibilityService : AccessibilityService() {
     }
 
     /** 重试链代号：新的读屏事件让旧链失效，避免多条链并行各提交一次。 */
-    private var retryGeneration = 0
+    @Volatile private var retryGeneration = 0
 
     /** v1.3.12：上次截图兜底的时间，15 秒节流，避免在自绘页面上反复截图耗电。 */
     @Volatile private var lastShotFallbackAt = 0L
@@ -472,66 +544,153 @@ class PaymentAccessibilityService : AccessibilityService() {
 
     private fun connectedInternal() {
         super.onServiceConnected()
+        val now = System.currentTimeMillis()
+        // 阶段 B：重复 onServiceConnected（系统重投递 / 配置变化）不重复注册监听、不重复启动轮询或收集 Flow。
+        val existing = connectionSessionId
+        if (existing != 0L && instance === this && AutomationRuntimeController.isSessionActive(existing)) {
+            Log.w(TAG, "重复 onServiceConnected，沿用现有会话 session=$existing")
+            return
+        }
         instance = this
         com.azu.bookkeeper.core.BootTrace.step("A11Y", "onServiceConnected")
+        // 阶段 B：每次连接新建会话作用域；旧作用域先取消，旧会话的在途结果一律作废。
+        val newScope: CoroutineScope
+        synchronized(scopeLock) {
+            runCatching { scope.cancel() }
+            initJob?.cancel()
+            sensitivityJob?.cancel()
+            newScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            scope = newScope
+        }
+        val sessionId = AutomationRuntimeController.onBound(now)
+        connectionSessionId = sessionId
+        sessionInitialized = false
+        runCatching { recognitionScheduler.openSession(sessionId) }
+        runCatching {
+            FaultTimeline.record(applicationContext, TimelineEvent.INIT_START, "session=$sessionId")
+        }
+        // 旧会话遗留的监听 / 回调先做幂等清理（同一实例被系统重复绑定时的残留）
+        runCatching { mainHandler.removeCallbacks(screenPollRunnable) }
+        runCatching { mainHandler.removeCallbacks(heartbeatRunnable) }
+        if (screenReceiverRegistered) {
+            runCatching { unregisterReceiver(screenStateReceiver) }
+            screenReceiverRegistered = false
+        }
+        runCatching { fingerprintCallback?.let { fingerprintController?.unregisterFingerprintGestureCallback(it) } }
+        fingerprintCallback = null
+        QuickGestureCache.onCodeChanged = null
+
         val canShot = runCatching { canCaptureScreen() }.getOrDefault(false)
         // 用 Log.w 而不是 Timber.i：release 的 -assumenosideeffects 会把 i() 整段裁掉，
         // 连不上服务时必须有能在 logcat 里看到的日志。
-        Log.w(TAG, "无障碍服务已连接: canTakeScreenshot=$canShot sdk=${Build.VERSION.SDK_INT}")
-        com.azu.bookkeeper.core.CaptureLog.i(applicationContext, "A11Y", "服务已连接 canTakeScreenshot=$canShot")
+        Log.w(TAG, "无障碍服务已连接: canTakeScreenshot=$canShot sdk=${Build.VERSION.SDK_INT} session=$sessionId")
+        com.azu.bookkeeper.core.CaptureLog.i(
+            applicationContext, "A11Y", "服务已连接 canTakeScreenshot=$canShot session=$sessionId"
+        )
         runCatching { logScreenshotCapability() }
-        // v1.3.8：识屏已恢复，立即撤掉「识屏没在工作」通知，不等守护下一轮
-        runCatching { CaptureHealthNotifier.clear(applicationContext) }
-        // v1.6.0：服务重新绑定成功 → 撤掉「开关开着但服务失效」的弹窗/通知并重置提示节流
-        runCatching { A11yWatchdogService.onRestored(applicationContext) }
-        runCatching { com.azu.bookkeeper.automation.permission.A11yAlertBus.clear() }
         // 心跳 + 进程现场：pid / 进程已运行时长 / 第几次连接。
-        // v1.2.2：连接事件也强制落盘，否则用户复制回来的 log 只有一堆断开 ERROR，
-        // 还原不出「连上 → 1 秒后被撤销」的完整时间线。
-        runCatching {
-            val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val count = prefs.getInt(KEY_CONNECT_COUNT, 0) + 1
-            val pid = Process.myPid()
-            val age = runCatching {
-                SystemClock.uptimeMillis() - Process.getStartUptimeMillis()
-            }.getOrDefault(0L)
-            val previousPid = prefs.getInt(KEY_CONNECT_PID, 0)
-            val pidChanged = previousPid != 0 && previousPid != pid
-            val everChanged = prefs.getBoolean(KEY_PID_CHANGED, false) || pidChanged
-            val now = System.currentTimeMillis()
-            prefs.edit()
-                .putLong(KEY_LAST_CONNECTED, now)
-                .putLong(KEY_LAST_HEARTBEAT, now)
-                .putBoolean(KEY_CAN_SHOT, canShot)
-                .putInt(KEY_CONNECT_COUNT, count)
-                .putInt(KEY_CONNECT_PID, pid)
-                .putBoolean(KEY_PID_CHANGED, everChanged)
-                .putLong(KEY_PROCESS_AGE, age)
-                .apply()
-            com.azu.bookkeeper.core.CaptureLog.forceInfo(
-                applicationContext, "A11Y",
-                "服务已连接 #$count pid=$pid pidChanged=$pidChanged 进程已运行=${age}ms canShot=$canShot " +
-                    "device=${com.azu.bookkeeper.core.RomCompat.displayName()}"
-            )
-        }
+        runCatching { recordConnectPrefs(canShot, now) }
         // 记录「曾经开启」，供调试页识别「连上后又被系统关掉」
         runCatching {
             com.azu.bookkeeper.automation.permission.AccessibilityHealth
                 .onServiceConnected(applicationContext)
         }
-        // 手势选择从持久化值回填；设置页改动会通过 QuickGestureCache 立即同步（同进程）
-        // 设置变更即时同步：关闭 / 切到摇一摇时立刻解绑，不常驻回调
-        QuickGestureCache.onCodeChanged = { runCatching { syncFingerprintGestures() } }
-        scope.launch {
-            runCatching {
-                QuickGestureCache.updateCode(gestureEntryPoint.automationSettings().quickGesture.first())
+        // 阶段 B：关键依赖初始化完成后才宣布恢复（清提示 / 重置守护节流）；
+        // 初始化未完成时绝不报「已恢复」，失败进入 ERROR 并保留有限重试。
+        initJob?.cancel()
+        initJob = newScope.launch {
+            val ok = runInitWithRetry(sessionId)
+            if (!ok || !isSessionAlive(sessionId)) return@launch
+            sessionInitialized = true
+            runCatching { AutomationRuntimeController.onInitCompleted(sessionId) }
+            runCatching { CaptureHealthNotifier.clear(applicationContext) }
+            runCatching { A11yWatchdogService.onRestored(applicationContext) }
+            runCatching { com.azu.bookkeeper.automation.permission.A11yAlertBus.clear() }
+            runCatching { startSessionRuntime(sessionId) }.onFailure {
+                Log.w(TAG, "会话运行态启动失败（服务保持存活）", it)
             }
         }
+    }
+
+    private fun recordConnectPrefs(canShot: Boolean, now: Long) {
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val count = prefs.getInt(KEY_CONNECT_COUNT, 0) + 1
+        val pid = Process.myPid()
+        val age = runCatching {
+            SystemClock.uptimeMillis() - Process.getStartUptimeMillis()
+        }.getOrDefault(0L)
+        val previousPid = prefs.getInt(KEY_CONNECT_PID, 0)
+        val pidChanged = previousPid != 0 && previousPid != pid
+        val everChanged = prefs.getBoolean(KEY_PID_CHANGED, false) || pidChanged
+        prefs.edit()
+            .putLong(KEY_LAST_CONNECTED, now)
+            .putLong(KEY_LAST_HEARTBEAT, now)
+            .putBoolean(KEY_CAN_SHOT, canShot)
+            .putInt(KEY_CONNECT_COUNT, count)
+            .putInt(KEY_CONNECT_PID, pid)
+            .putBoolean(KEY_PID_CHANGED, everChanged)
+            .putLong(KEY_PROCESS_AGE, age)
+            .apply()
+        com.azu.bookkeeper.core.CaptureLog.forceInfo(
+            applicationContext, "A11Y",
+            "服务已连接 #$count pid=$pid pidChanged=$pidChanged 进程已运行=${age}ms canShot=$canShot " +
+                "device=${com.azu.bookkeeper.core.RomCompat.displayName()}"
+        )
+    }
+
+    /** 阶段 B：初始化失败步骤（用于区分 parser / learning / gesture 等哪一环失败）。 */
+    private class InitStepException(val step: String, cause: Throwable) : Exception(cause)
+
+    private suspend fun runInitWithRetry(sessionId: Long): Boolean {
+        var lastStep = "init"
+        var lastReason = "unknown"
+        for (attempt in 1..INIT_MAX_ATTEMPTS) {
+            if (!isSessionAlive(sessionId)) return false
+            try {
+                runInitSteps(sessionId)
+                return true
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                val stepEx = t as? InitStepException
+                lastStep = stepEx?.step ?: "init"
+                val cause = stepEx?.cause ?: t
+                lastReason = "${cause.javaClass.simpleName}: ${cause.message.orEmpty()}".take(100)
+                runCatching {
+                    FaultTimeline.record(
+                        applicationContext, TimelineEvent.INIT_FAILED,
+                        "session=$sessionId attempt=$attempt step=$lastStep $lastReason"
+                    )
+                }
+                Log.w(TAG, "服务初始化失败 attempt=$attempt step=$lastStep $lastReason", cause)
+                if (attempt < INIT_MAX_ATTEMPTS) delay(INIT_RETRY_DELAY_MS)
+            }
+        }
+        if (isSessionAlive(sessionId)) {
+            runCatching { AutomationRuntimeController.onInitFailed(sessionId, lastStep, lastReason) }
+        }
+        return false
+    }
+
+    /** 关键依赖初始化：任何一步失败都带步骤名抛出，由 [runInitWithRetry] 记录并有限重试。 */
+    private suspend fun runInitSteps(sessionId: Long) {
+        try {
+            deps.parser()
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            throw InitStepException("parser", t)
+        }
+        val dispatcher = try {
+            deps.ioDispatcher()
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            throw InitStepException("dispatcher", t)
+        }
         // v1.5.0：把已学习页面指纹装进进程内缓存，轮询时才能识别「这个页面学过」。
-        // 读库失败只是本次连接没生效，下次连接会重试，绝不影响主链路。
-        scope.launch {
-            runCatching {
-                val dispatcher = runCatching { deps.ioDispatcher() }.getOrDefault(Dispatchers.IO)
+        try {
+            val loaded = withTimeoutOrNull(INIT_STEP_TIMEOUT_MS) {
                 withContext(dispatcher) {
                     val pages = deps.manualCapturePageDao().learnedPages()
                     ManualPageLearningCache.update(pages.map { it.pageHash to it.packageName })
@@ -539,28 +698,60 @@ class PaymentAccessibilityService : AccessibilityService() {
                         applicationContext, "LEARN",
                         "已装载学习页面 ${pages.size} 个 / 监控包 ${ManualPageLearningCache.watchedPackageCount()} 个"
                     )
+                    true
                 }
-            }.onFailure { Log.w(TAG, "装载已学习页面失败（自动触发暂不可用）", it) }
+            }
+            if (loaded != true) throw InitStepException("learning", IllegalStateException("timeout"))
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            if (t is InitStepException) throw t
+            throw InitStepException("learning", t)
         }
-        // v1.4.1：此前 arbiterSensitivity 只有字段声明处的 BALANCED 初值，
-        // 设置页写入 DataStore 后服务侧从不读取 —— 用户切「严格 / 宽松」完全无效。
-        // 现在与手势开关共用同一个 DataStore 入口，改动即时生效。
-        scope.launch {
-            runCatching {
+        // 手势选择从持久化值回填（DataStore 读在 IO 上做，生命周期回调不阻塞等待）
+        try {
+            val loaded = withTimeoutOrNull(INIT_STEP_TIMEOUT_MS) {
+                QuickGestureCache.updateCode(gestureEntryPoint.automationSettings().quickGesture.first())
+                true
+            }
+            if (loaded != true) throw InitStepException("gesture", IllegalStateException("timeout"))
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            if (t is InitStepException) throw t
+            throw InitStepException("gesture", t)
+        }
+        try {
+            setupFingerprintGestures()
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            throw InitStepException("fingerprint", t)
+        }
+        if (!isSessionAlive(sessionId)) throw CancellationException("session closed")
+    }
+
+    /** 初始化成功后才启动：灵敏度收集（每次连接一次）、息屏广播、心跳与主动扫描。 */
+    private fun startSessionRuntime(sessionId: Long) {
+        if (!isSessionAlive(sessionId)) return
+        QuickGestureCache.onCodeChanged = { runCatching { syncFingerprintGestures() } }
+        // v1.4.1：识屏灵敏度实时收集。每次连接只启动一条收集协程，重复 onServiceConnected 不会叠加。
+        sensitivityJob?.cancel()
+        sensitivityJob = scope.launch {
+            try {
                 gestureEntryPoint.automationSettings().recognitionSensitivity.collect { code ->
+                    if (!isSessionAlive(sessionId)) return@collect
                     val mapped = PaymentSceneArbiter.Sensitivity.entries.getOrNull(code)
                         ?: PaymentSceneArbiter.Sensitivity.BALANCED
                     arbiterSensitivity = mapped
-                    com.azu.bookkeeper.core.CaptureLog.i(
-                        applicationContext, "A11Y", "识屏灵敏度已应用=${mapped.name}"
-                    )
+                    CaptureLog.i(applicationContext, "A11Y", "识屏灵敏度已应用=${mapped.name}")
                 }
-            }.onFailure { Log.w(TAG, "读取识屏灵敏度失败（保持均衡）", it) }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                Log.w(TAG, "读取识屏灵敏度失败（保持均衡）", t)
+            }
         }
-        runCatching { setupFingerprintGestures() }.onFailure {
-            Log.w(TAG, "指纹手势初始化失败（不影响读屏）", it)
-        }
-        // v1.4.8：注册息屏 / 亮屏广播，并在亮屏时才启动主动扫描。
         registerScreenStateReceiver()
         // v1.6.0：心跳独立于亮屏门控，只要服务绑定着就写；进程被杀后自然停止。
         mainHandler.removeCallbacks(heartbeatRunnable)
@@ -568,13 +759,9 @@ class PaymentAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacks(screenPollRunnable)
         if (isScreenInteractive()) {
             mainHandler.postDelayed(screenPollRunnable, SCREEN_POLL_INTERVAL_MS)
-            com.azu.bookkeeper.core.CaptureLog.i(
-                applicationContext, "A11Y", "主动扫描已启动 间隔=${SCREEN_POLL_INTERVAL_MS}ms"
-            )
+            CaptureLog.i(applicationContext, "A11Y", "主动扫描已启动 间隔=${SCREEN_POLL_INTERVAL_MS}ms")
         } else {
-            com.azu.bookkeeper.core.CaptureLog.i(
-                applicationContext, "A11Y", "息屏，暂停主动扫描（亮屏后自动恢复）"
-            )
+            CaptureLog.i(applicationContext, "A11Y", "息屏，暂停主动扫描（亮屏后自动恢复）")
         }
     }
 
@@ -634,15 +821,37 @@ class PaymentAccessibilityService : AccessibilityService() {
         val className = runCatching { event.className?.toString().orEmpty() }.getOrDefault("")
 
         val parser = runCatching { deps.parser() }.getOrNull() ?: return
-        // v1.3.31：事件的 source 节点在回调返回后会被系统回收，这里先 obtain 一份副本；
-        // 节点遍历本身全部移到 IO，主线程只保留事件字段读取与调度。
-        val sourceNode = runCatching {
-            event.source?.let { AccessibilityNodeInfo.obtain(it) }
-        }.getOrNull()
-        val dispatcher = runCatching { deps.ioDispatcher() }.getOrDefault(Dispatchers.IO)
-        scope.launch {
+        val sid = connectionSessionId
+        if (!isSessionAlive(sid)) return
+        // 阶段 C：支付白名单里的窗口切换 = 高优先级关键页面事件（不合并、不节流）；
+        // 内容变化事件合并 + 节流；被学习的非支付包走低优先级旁路。
+        val isWindowChange = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        val priority = when {
+            isPayment && isWindowChange -> RecognitionPriority.HIGH
+            isPayment -> RecognitionPriority.NORMAL
+            else -> RecognitionPriority.LOW
+        }
+        // 只在不可合并的关键事件上保留 source 节点副本；可合并事件被替换时不持有节点，避免泄漏。
+        val sourceNode = if (priority.rank < RecognitionPriority.NORMAL.rank) {
             runCatching {
+                event.source?.let { AccessibilityNodeInfo.obtain(it) }
+            }.getOrNull()
+        } else null
+        val dispatcher = runCatching { deps.ioDispatcher() }.getOrDefault(Dispatchers.IO)
+        runCatching { recognitionScheduler.markCurrentPage(packageName) }
+        val accepted = recognitionScheduler.submit(
+            RecognitionRequest(
+                trigger = RecognitionTrigger.EVENT,
+                priority = priority,
+                sessionId = sid,
+                mergeKey = "event:$packageName",
+                pageKey = packageName,
+                timeoutMs = EVENT_TASK_TIMEOUT_MS
+            )
+        ) {
+            try {
                 withContext(dispatcher) {
+                    if (!isSessionAlive(sid)) return@withContext
                     val text = readScreenText(parser, sourceNode)
                     // v1.5.0：非支付但被学习过的 App 只走「已学习页面」旁路，
                     // 不进入支付状态机，避免把普通页面误当支付场景。
@@ -663,11 +872,15 @@ class PaymentAccessibilityService : AccessibilityService() {
                     }
                     processScreenText(packageName, className, text)
                 }
-            }.onFailure { t ->
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
                 timber.log.Timber.w(t, "event parse failed (service kept alive)")
+            } finally {
+                runCatching { sourceNode?.recycle() }
             }
-            runCatching { sourceNode?.recycle() }
         }
+        if (!accepted) runCatching { sourceNode?.recycle() }
     }
 
     /**
@@ -675,7 +888,7 @@ class PaymentAccessibilityService : AccessibilityService() {
      * 凭据判定复用 [PaymentEvidence]，不修改冻结对象；状态转移全在纯函数里。
      */
     private fun advanceArbiter(packageName: String, text: String, nowMs: Long) {
-        runCatching {
+        runCatching { synchronized(recognitionLock) {
             val pkg = PaymentScreenRecognizer.normalizePackage(packageName)
             // v1.4.8（C-01）：包名变化 / 距上次证据帧超过 ARMED_TIMEOUT_MS 时轮换会话。
             // 旧实现 sessionId 永不轮换，昨天在微信留下的证据计数今天仍有效，
@@ -724,7 +937,7 @@ class PaymentAccessibilityService : AccessibilityService() {
                     "arbiter pkg=$pkg evidence=$hasEvidence state=${transition.state.name}"
                 )
             }
-        }
+        } }
     }
 
     /**
@@ -760,7 +973,7 @@ class PaymentAccessibilityService : AccessibilityService() {
 
     /** v1.4.8（C-01）：离开支付包名 → PACKAGE_LEFT，状态与证据累计立即归零。 */
     private fun advanceArbiterLeave() {
-        runCatching {
+        runCatching { synchronized(recognitionLock) {
             if (arbiterState != PaymentSceneArbiter.SceneState.IDLE ||
                 arbiterSessionId.isNotBlank()
             ) {
@@ -775,13 +988,14 @@ class PaymentAccessibilityService : AccessibilityService() {
             arbiterLastPackage = ""
             arbiterSessionAnchorAt = 0L
             noEvidenceFrames = 0
-        }
+        } }
     }
 
     /** D2：IDLE 不进识别链；ARMED 只做轻量判定，CAPTURING 才允许 OCR / 全速提交。 */
-    private fun arbiterAllowsRecognition(): Boolean =
+    private fun arbiterAllowsRecognition(): Boolean = synchronized(recognitionLock) {
         arbiterState == PaymentSceneArbiter.SceneState.CAPTURING ||
             arbiterState == PaymentSceneArbiter.SceneState.ARMED
+    }
 
     /**
      * v1.3.38：状态机停在 IDLE 时，是否仍要把这一屏交给截图 OCR 兜底。
@@ -821,10 +1035,15 @@ class PaymentAccessibilityService : AccessibilityService() {
          *  节点本身就是空的，重读多少次都一样，直接交给截图兜底（另有 15s 节流）。 */
         fromPoll: Boolean = false
     ) {
+        if (!isSessionAlive()) {
+            logScreenThrottled("旧会话结果丢弃 pkg=$packageName")
+            return
+        }
         // v1.5.4：无障碍事件路径也记录当前屏（覆盖「非支付 / 未学习」包），
         // 保证用户从任意上一屏进入当前页时，主动识屏能取到上级页指纹。
         if (text.isNotBlank()) {
             AdjacentPageTracker.observe(packageName, text)
+            runCatching { recognitionScheduler.markCurrentPage(packageName) }
         }
         // v1.3.26：不再对空文本早退。微信账单页节点本来就是空的，
         // 早退会让主动扫描永远空转（真机：扫描已启动但零识别）。
@@ -991,8 +1210,8 @@ class PaymentAccessibilityService : AccessibilityService() {
                 if (!fromPoll &&
                     (sparse || (className.isNotBlank() && PaymentScreenRecognizer.looksLikeResultClass(className)))
                 ) {
-                    retryGeneration++
-                    scheduleResultRetry(parser, packageName, className, 1, retryGeneration)
+                    val gen = synchronized(recognitionLock) { ++retryGeneration }
+                    scheduleResultRetry(parser, packageName, className, 1, gen)
                 }
                 // v1.3.12：节点完全读不到（微信账单详情这类自绘 / WebView 页面）时，
                 // 重读多少次都是空。退到截图 OCR —— 这是 realme 用户
@@ -1076,6 +1295,12 @@ class PaymentAccessibilityService : AccessibilityService() {
         ocrLines: List<com.azu.bookkeeper.automation.ocr.OcrLine> = emptyList()
     ) {
         if (text.isBlank()) return
+        // 阶段 B：旧连接会话（已解绑 / 已销毁）的结果一律不得提交账单
+        val sid = connectionSessionId
+        if (!isSessionAlive(sid)) {
+            logScreenThrottled("旧会话结果丢弃（提交前） pkg=$packageName")
+            return
+        }
         // v1.5.4：提交前最后一道抖音视频流门禁——重读 / OCR 期间用户可能滑到下一屏视频。
         if (DouyinVideoFeedGuard.shouldSkip(packageName, text)) {
             logScreenThrottled("抖音视频流提交前拦下 pkg=$packageName preview=${ScreenTextCollector.preview(text)}")
@@ -1090,6 +1315,8 @@ class PaymentAccessibilityService : AccessibilityService() {
             return
         }
         val now = System.currentTimeMillis()
+        // 阶段 C：去重状态 / 静默期 / 同单会话 / 状态机提交后的读写统一加锁，避免并发任务各提交一次。
+        synchronized(recognitionLock) {
         val fingerprint = (packageName + text).hashCode().toLong()
         if (fingerprint == lastSuccessFingerprint && now - lastSuccessAt < SUCCESS_DEDUP_MS) return
         // v1.3.4 核心：同一轮支付成功后，本包名进入静默期。期间成功页/详情页的
@@ -1143,6 +1370,7 @@ class PaymentAccessibilityService : AccessibilityService() {
                 applicationContext, "SCENE", "arbiter 提交后 →${transition.state.name}"
             )
         }
+        }
         val dispatcher = runCatching { deps.ioDispatcher() }.getOrNull() ?: return
         com.azu.bookkeeper.core.CaptureLog.forceInfo(
             applicationContext, "SCREEN",
@@ -1150,11 +1378,15 @@ class PaymentAccessibilityService : AccessibilityService() {
                 "len=${text.length} reason=${recognition.reason} preview=${ScreenTextCollector.preview(text)}"
         )
         scope.launch {
-            runCatching {
+            try {
                 withContext(dispatcher) {
-                    parseAndCapture(packageName, recognition, text, now, parser, dispatcher, ocrLines)
+                    // 阶段 B：旧连接会话的结果不得提交账单
+                    if (!isSessionAlive(sid)) return@withContext
+                    parseAndCapture(packageName, recognition, text, now, parser, dispatcher, ocrLines, sid)
                 }
-            }.onFailure { t ->
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
                 timber.log.Timber.w(t, "accessibility parse failed (service kept alive)")
                 runCatching {
                     com.azu.bookkeeper.core.CaptureLog.w(applicationContext, "A11Y", "读屏解析失败", t)
@@ -1231,22 +1463,36 @@ class PaymentAccessibilityService : AccessibilityService() {
             return
         }
         val dispatcher = runCatching { deps.ioDispatcher() }.getOrNull() ?: return
+        val sid = connectionSessionId
+        if (!isSessionAlive(sid)) return
         lastShotFallbackAt = now
         com.azu.bookkeeper.core.CaptureLog.forceInfo(
             applicationContext, "SCREEN",
             "节点为空，转截图 OCR pkg=$packageName cls=$className"
         )
-        scope.launch {
-            runCatching {
+        // 阶段 C：截图 OCR 走统一调度器（合并 + 并发上限），Bitmap 在所有路径 finally 释放。
+        recognitionScheduler.submit(
+            RecognitionRequest(
+                trigger = RecognitionTrigger.OCR_FALLBACK,
+                priority = RecognitionPriority.NORMAL,
+                sessionId = sid,
+                mergeKey = "ocr:$packageName",
+                pageKey = packageName,
+                timeoutMs = OCR_TASK_TIMEOUT_MS
+            )
+        ) {
+            var bitmap: android.graphics.Bitmap? = null
+            try {
+                if (!isSessionAlive(sid)) return@submit
                 // 派发到真正截图之间可能刚好开始下载更新，这里再判一次，避免抢资源
                 if (CaptureBudget.isBusy) {
                     com.azu.bookkeeper.core.CaptureLog
                         .forceInfo(applicationContext, "SCREEN", "截图兜底放弃：下载更新已开始")
-                    return@runCatching
+                    return@submit
                 }
                 val frame = withContext(dispatcher) { channels.capture() }
-                val bitmap = frame.bitmap
-                if (bitmap == null) {
+                val bmp = frame.bitmap
+                if (bmp == null) {
                     ocrFailures = OcrFailureBackoff.onFailure(ocrFailures)
                     com.azu.bookkeeper.core.CaptureLog.w(
                         applicationContext, "SCREEN",
@@ -1260,26 +1506,44 @@ class PaymentAccessibilityService : AccessibilityService() {
                             )
                         }
                     }
-                    return@runCatching
+                    return@submit
                 }
+                bitmap = bmp
                 // v1.3.28：同一屏不重复跑 OCR。用户停在账单页看时，屏没变就不必每 15s 再识一遍；
                 // 翻页 / 弹窗 / 金额变化都会让指纹变化，立刻恢复识别。
                 val digest = runCatching {
-                    com.azu.bookkeeper.automation.capture.FrameSanity.digest(bitmap)
+                    com.azu.bookkeeper.automation.capture.FrameSanity.digest(bmp)
                 }.getOrDefault(0L)
                 if (ScreenDigestGuard.shouldSkip(
                         lastShotDigest, digest, now - lastShotDigestAt
                     )
                 ) {
-                    runCatching { bitmap.recycle() }
                     com.azu.bookkeeper.core.CaptureLog.forceInfo(
                         applicationContext, "SCREEN",
                         "截图跳过：与上次识别的画面相同（digest=$digest）"
                     )
-                    return@runCatching
+                    return@submit
                 }
-                val ipc = withContext(dispatcher) { deps.ocrIpc().recognize(bitmap) }
-                runCatching { bitmap.recycle() }
+                if (!isSessionAlive(sid)) return@submit
+                // 阶段 C：OCR 并发限制（信号量），拿不到许可直接放弃本轮，不阻塞队列。
+                val ipc = recognitionScheduler.withOcrPermit {
+                    withContext(dispatcher) { deps.ocrIpc().recognize(bmp) }
+                }
+                if (ipc == null) {
+                    ocrFailures = OcrFailureBackoff.onFailure(ocrFailures)
+                    com.azu.bookkeeper.core.CaptureLog.w(
+                        applicationContext, "SCREEN",
+                        "截图 OCR 排队超时或异常（连续 ${ocrFailures} 次）"
+                    )
+                    if (OcrFailureBackoff.shouldNotify(ocrFailures)) {
+                        runCatching {
+                            CaptureHealthNotifier.notifyUnavailable(
+                                applicationContext, "截图 OCR 连续 ${ocrFailures} 次失败"
+                            )
+                        }
+                    }
+                    return@submit
+                }
                 val ocrText = ipc.payload?.text.orEmpty()
                 if (ocrText.isBlank()) {
                     // 识别失败必须清掉指纹，否则同一屏接下来 2 分钟会被判成「已识别过」而彻底不重试
@@ -1297,7 +1561,7 @@ class PaymentAccessibilityService : AccessibilityService() {
                             )
                         }
                     }
-                    return@runCatching
+                    return@submit
                 }
                 // 读到文本即认为通道恢复，退避归零
                 ocrFailures = OcrFailureBackoff.onSuccess()
@@ -1312,7 +1576,7 @@ class PaymentAccessibilityService : AccessibilityService() {
                         applicationContext, "SCREEN",
                         "截图 OCR 命中支付现场，静默跳过 reason=${PaymentSceneSilencer.reason(ocrText)}"
                     )
-                    return@runCatching
+                    return@submit
                 }
                 // v1.3.32：截图 OCR 也可能只拍到下拉通知栏，没有凭据就不进判定链
                 if (ForegroundShadeGuard.shouldSkip(ocrText)) {
@@ -1320,7 +1584,7 @@ class PaymentAccessibilityService : AccessibilityService() {
                         applicationContext, "SCREEN",
                         "截图 OCR 命中通知栏快照，跳过 preview=${ScreenTextCollector.preview(ocrText)}"
                     )
-                    return@runCatching
+                    return@submit
                 }
                 // v1.3.33：OCR 也可能拍到聊天列表，结构门禁与节点链路同口径
                 val ocrNonPayment = WechatNonPaymentPageGuard.evaluate(packageName, ocrText)
@@ -1330,7 +1594,7 @@ class PaymentAccessibilityService : AccessibilityService() {
                         "截图 OCR 命中微信非交易页面，跳过 reason=${ocrNonPayment.reason} " +
                             "preview=${ScreenTextCollector.preview(ocrText)}"
                     )
-                    return@runCatching
+                    return@submit
                 }
                 // v1.5.4：OCR 也可能拍到抖音视频流里的别人订单截图，结构门禁与节点链路同口径
                 val ocrDouyinFeed = DouyinVideoFeedGuard.evaluate(packageName, ocrText)
@@ -1340,11 +1604,9 @@ class PaymentAccessibilityService : AccessibilityService() {
                         "截图 OCR 命中抖音视频流，跳过 reason=${ocrDouyinFeed.reason} " +
                             "preview=${ScreenTextCollector.preview(ocrText)}"
                     )
-                    return@runCatching
+                    return@submit
                 }
                 // v1.3.28：截图链路与节点链路用同一套判定，不再「OCR 出字但没命中词表就丢弃」。
-                // 微信账单详情页 OCR 常只有「商户 / 金额 / 支付方式」，没有「支付成功」字样，
-                // 旧代码 classify 得到 UNKNOWN 直接 return，用户看到的就是点了账单没反应。
                 val base = PaymentScreenRecognizer.classify(
                     packageName,
                     ForegroundShadeGuard.classNameForRecognition(className, ocrText),
@@ -1370,7 +1632,7 @@ class PaymentAccessibilityService : AccessibilityService() {
                         "截图 OCR 完成但仍未识别 len=${ocrText.length} " +
                             "preview=${ScreenTextCollector.preview(ocrText)}"
                     )
-                    return@runCatching
+                    return@submit
                 }
                 com.azu.bookkeeper.core.CaptureLog.forceInfo(
                     applicationContext, "SCREEN",
@@ -1378,18 +1640,26 @@ class PaymentAccessibilityService : AccessibilityService() {
                         "len=${ocrText.length} lang=${ipc.payload?.language.orEmpty()} " +
                         "lines=${ipc.payload?.lines?.size ?: 0}"
                 )
+                if (!isSessionAlive(sid)) return@submit
                 submitCapture(
                     parser, packageName, className, recognition,
                     ScreenTextCollector.refine(packageName, ocrText),
                     ocrLines = ipc.payload?.lines.orEmpty()
                 )
-            }.onFailure { t ->
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
                 timber.log.Timber.w(t, "screenshot fallback failed (service kept alive)")
+            } finally {
+                runCatching { bitmap?.recycle() }
             }
         }
     }
 
-    /** 微信空根节点有界重读：150 / 350 / 650ms，最多 3 次，用主线程 Handler 不阻塞回调。 */
+    /**
+     * 微信空根节点有界重读：150 / 350 / 650ms，最多 3 次。
+     * 阶段 D：不再用主线程 Handler 里读节点 —— 交给调度器的延迟任务，在 worker 线程读窗口。
+     */
     private fun scheduleResultRetry(
         parser: AccessibilityCaptureParser,
         packageName: String,
@@ -1399,15 +1669,25 @@ class PaymentAccessibilityService : AccessibilityService() {
     ) {
         if (attempt > MAX_RETRY) return
         val delayMs = when (attempt) { 1 -> 150L; 2 -> 350L; else -> 650L }
-        mainHandler.postDelayed({
-            if (instance !== this) return@postDelayed
+        val sid = connectionSessionId
+        if (!isSessionAlive(sid)) return
+        recognitionScheduler.scheduleDelayed(
+            sessionId = sid,
+            delayMs = delayMs,
+            priority = RecognitionPriority.HIGH,
+            mergeKey = "retry:$packageName",
+            pageKey = packageName,
+            timeoutMs = RETRY_TASK_TIMEOUT_MS
+        ) {
             // 期间来了新事件 → 旧链作废，避免多条链并行各提交一次
-            if (generation != retryGeneration) return@postDelayed
-            runCatching {
+            if (generation != retryGeneration) return@scheduleDelayed
+            if (!isSessionAlive(sid)) return@scheduleDelayed
+            val dispatcher = runCatching { deps.ioDispatcher() }.getOrDefault(Dispatchers.IO)
+            withContext(dispatcher) {
                 val text = readActiveWindowText(parser)
                 // v1.3.33：重读期间用户可能已切回聊天列表，提交前再判一次非交易页
                 if (WechatNonPaymentPageGuard.shouldSkip(packageName, text)) {
-                    return@runCatching
+                    return@withContext
                 }
                 val recognition = PaymentScreenRecognizer.classify(packageName, className, text)
                 com.azu.bookkeeper.core.CaptureLog.forceInfo(
@@ -1428,7 +1708,7 @@ class PaymentAccessibilityService : AccessibilityService() {
                     scheduleResultRetry(parser, packageName, className, attempt + 1, generation)
                 }
             }
-        }, delayMs)
+        }
     }
 
     private fun readActiveWindowText(parser: AccessibilityCaptureParser): String = runCatching {
@@ -1451,8 +1731,13 @@ class PaymentAccessibilityService : AccessibilityService() {
         eventTime: Long,
         parser: AccessibilityCaptureParser,
         dispatcher: kotlinx.coroutines.CoroutineDispatcher,
-        ocrLines: List<com.azu.bookkeeper.automation.ocr.OcrLine> = emptyList()
+        ocrLines: List<com.azu.bookkeeper.automation.ocr.OcrLine> = emptyList(),
+        sessionId: Long = connectionSessionId
     ) {
+        if (!isSessionAlive(sessionId)) {
+            com.azu.bookkeeper.core.CaptureLog.w(applicationContext, "A11Y", "旧会话结果丢弃（解析前）")
+            return
+        }
         val eventId = generateEventId(packageName, text)
         val tagger = runCatching { deps.tagger() }.getOrNull()
         val businessTag: BusinessTag = tagger?.let { runCatching { it.tag(packageName, text) }.getOrNull() }
@@ -1475,7 +1760,14 @@ class PaymentAccessibilityService : AccessibilityService() {
         // 已带进事件，清掉缓存避免污染下一笔
         if (pending != null) PendingPaymentCache.clear(packageName)
         val coordinator = runCatching { deps.coordinator() }.getOrNull() ?: return
-        withContext(dispatcher) { coordinator.onCapture(captureEvent) }
+        withContext(dispatcher) {
+            // 阶段 B：会话在解析期间被解绑 / 销毁 → 结果作废，不提交协调器
+            if (!isSessionAlive(sessionId)) {
+                com.azu.bookkeeper.core.CaptureLog.w(applicationContext, "A11Y", "旧会话结果丢弃（协调器前）")
+                return@withContext
+            }
+            coordinator.onCapture(captureEvent)
+        }
     }
 
     /**
@@ -1591,9 +1883,47 @@ class PaymentAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
+    /**
+     * 阶段 B：让当前连接会话立即失效并做幂等清理。
+     * onUnbind 和 onDestroy 都会调用；第二次调用因 sessionId 已为 0 直接返回，不重复清理。
+     */
+    private fun invalidateSession(reason: String) {
+        val sid = connectionSessionId
+        if (sid == 0L) return
+        connectionSessionId = 0L
+        sessionInitialized = false
+        // 1. 立即作废旧会话：运行时状态、调度器队列与 worker、会话协程
+        runCatching { AutomationRuntimeController.onUnbound() }
+        runCatching { recognitionScheduler.closeSession(sid) }
+        runCatching { initJob?.cancel() }
+        runCatching { sensitivityJob?.cancel() }
+        initJob = null
+        sensitivityJob = null
+        // 2. 主线程回调 / 监听清理（幂等）
+        runCatching { mainHandler.removeCallbacks(screenPollRunnable) }
+        runCatching { mainHandler.removeCallbacks(heartbeatRunnable) }
+        if (screenReceiverRegistered) {
+            runCatching { unregisterReceiver(screenStateReceiver) }
+            screenReceiverRegistered = false
+        }
+        runCatching { fingerprintCallback?.let { fingerprintController?.unregisterFingerprintGestureCallback(it) } }
+        fingerprintCallback = null
+        QuickGestureCache.onCodeChanged = null
+        // 3. 取消会话作用域，旧会话在途的异步结果全部作废
+        synchronized(scopeLock) {
+            runCatching { scope.cancel() }
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        }
+        runCatching {
+            FaultTimeline.record(applicationContext, TimelineEvent.SERVICE_UNBOUND, "session=$sid reason=$reason")
+        }
+    }
+
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         com.azu.bookkeeper.core.BootTrace.step("A11Y", "onUnbind（系统撤销授权）")
         Log.w(TAG, "无障碍服务被解绑：系统撤销授权或关闭开关")
+        // 阶段 B：onUnbind 立即标记会话失效（不等 onDestroy），旧会话任务 / 结果全部作废
+        invalidateSession("onUnbind")
         com.azu.bookkeeper.core.CaptureLog.w(applicationContext, "A11Y", "服务被解绑（系统撤销授权）")
         val now = System.currentTimeMillis()
         val lifespan = runCatching {
@@ -1625,6 +1955,8 @@ class PaymentAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         com.azu.bookkeeper.core.BootTrace.step("A11Y", "onDestroy")
+        // 阶段 B：幂等清理（onUnbind 已做过的话这里不会重复执行）；未走 onUnbind 的直接销毁也兜底
+        runCatching { invalidateSession("onDestroy") }
         // v1.3.25：服务销毁必须停掉主动扫描，否则 Handler 会继续持有本实例
         mainHandler.removeCallbacks(screenPollRunnable)
         mainHandler.removeCallbacks(heartbeatRunnable)
@@ -1648,7 +1980,7 @@ class PaymentAccessibilityService : AccessibilityService() {
             fingerprintCallback?.let { fingerprintController?.unregisterFingerprintGestureCallback(it) }
         }
         QuickGestureCache.onCodeChanged = null
-        scope.cancel()
+        runCatching { scope.cancel() }
         super.onDestroy()
     }
 
@@ -1670,6 +2002,14 @@ class PaymentAccessibilityService : AccessibilityService() {
         /** v1.4.7：Pipeline 观察模式旁路节流——对识别零贡献；v1.4.8 放宽到 5 分钟。 */
         private const val PIPELINE_THROTTLE_MS = 300_000L
         private const val MAX_RETRY = 3
+        /** 阶段 B：关键依赖初始化最多尝试次数与重试间隔（有限次，失败进入 ERROR）。 */
+        private const val INIT_MAX_ATTEMPTS = 2
+        private const val INIT_RETRY_DELAY_MS = 1_200L
+        private const val INIT_STEP_TIMEOUT_MS = 3_000L
+        /** 阶段 C：调度器单任务超时（超时只作废结果，不假设能中断底层 Binder）。 */
+        private const val EVENT_TASK_TIMEOUT_MS = 1_500L
+        private const val RETRY_TASK_TIMEOUT_MS = 2_000L
+        private const val OCR_TASK_TIMEOUT_MS = 20_000L
 
         /**
          * v1.3.18：页面文案里出现这些词，说明「像交易页面」。
@@ -1702,6 +2042,34 @@ class PaymentAccessibilityService : AccessibilityService() {
         private var instance: PaymentAccessibilityService? = null
 
         fun current(): PaymentAccessibilityService? = instance
+
+        /** 阶段 I：开发者高级诊断快照（只含运行计数与状态，不含屏幕原文 / 账单 / 支付凭证）。 */
+        data class ServiceDiagnostics(
+            val sessionId: Long,
+            val initialized: Boolean,
+            val scheduler: com.azu.bookkeeper.automation.runtime.SchedulerStats,
+            val ocrFailures: Int,
+            val retryGeneration: Int,
+            val arbiterState: String,
+            val pollMisses: Int,
+            val lastSuccessAt: Long,
+            val canCaptureScreen: Boolean
+        )
+
+        fun diagnostics(): ServiceDiagnostics? = runCatching {
+            val s = instance ?: return@runCatching null
+            ServiceDiagnostics(
+                sessionId = s.connectionSessionId,
+                initialized = s.sessionInitialized,
+                scheduler = s.recognitionScheduler.stats(),
+                ocrFailures = s.ocrFailures,
+                retryGeneration = s.retryGeneration,
+                arbiterState = s.arbiterState.name,
+                pollMisses = s.pollMisses,
+                lastSuccessAt = s.lastSuccessAt,
+                canCaptureScreen = canCaptureScreen()
+            )
+        }.getOrNull()
 
         /** 屏幕文本快照：包名 + 拼好的文本 + 文本节点数（诊断用）。 */
         data class ScreenTextSnapshot(

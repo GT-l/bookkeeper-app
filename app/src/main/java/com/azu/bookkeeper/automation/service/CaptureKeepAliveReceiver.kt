@@ -42,7 +42,12 @@ class CaptureKeepAliveReceiver : BroadcastReceiver() {
                 }.getOrNull() ?: return@launch
                 val settings = runCatching { entry.automationSettings() }.getOrNull() ?: return@launch
                 if (!settings.enabled.first()) return@launch
-                AutoCaptureForegroundService.ensureRunning(app, settings)
+                // 阶段 E：统一恢复入口（去重 / 退避 / 与当前进程会话对账）
+                com.azu.bookkeeper.automation.runtime.ServiceRecoveryCoordinator.requestStart(
+                    app,
+                    com.azu.bookkeeper.automation.runtime.RecoveryTrigger.ALARM,
+                    userEnabled = true
+                )
             } catch (t: Throwable) {
                 Timber.w(t, "keep alive check failed (ignored)")
             } finally {

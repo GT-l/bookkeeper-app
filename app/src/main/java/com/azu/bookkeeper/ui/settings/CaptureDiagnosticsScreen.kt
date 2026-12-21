@@ -44,6 +44,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.azu.bookkeeper.automation.runtime.RuntimeDisplayState
 import com.azu.bookkeeper.ui.common.AppTopBar
 import com.azu.bookkeeper.ui.common.CutePrimaryButton
 import com.azu.bookkeeper.ui.common.SoftCard
@@ -67,6 +68,14 @@ fun CaptureDiagnosticsScreen(
     var logSummary by remember { mutableStateOf("读取中…") }
     // v1.4.1：高风险 / 低频操作收进「高级」，首屏只留检查、复制反馈、结果。
     var showAdvanced by remember { mutableStateOf(false) }
+    // 阶段 I：开发者高级诊断（PID / 会话 ID / 调度统计 / 进程退出记录 / 故障时间线）
+    var showDiagnostics by remember { mutableStateOf(false) }
+    var diagText by remember { mutableStateOf("") }
+    LaunchedEffect(state.running, state.last, state.message, state.runtime, state.runtimeDimensions, showDiagnostics) {
+        if (showDiagnostics) {
+            diagText = runCatching { viewModel.advancedDiagnosticsText() }.getOrDefault("读取失败")
+        }
+    }
     LaunchedEffect(state.running, state.last, state.message) {
         com.azu.bookkeeper.core.BootTrace.step("PAGE", "自检页组合/刷新")
         logText = runCatching { viewModel.logPreview(20) }.getOrDefault("")
@@ -142,6 +151,43 @@ fun CaptureDiagnosticsScreen(
                 }
             }
 
+            // 阶段 I：普通用户只看到简单运行状态 + 明确的「恢复识屏」入口
+            SoftCard(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("当前状态：${state.runtime.label}", style = MaterialTheme.typography.titleSmall)
+                    if (state.runtimeAdvice.isNotBlank()) {
+                        Text(
+                            state.runtimeAdvice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                    if (state.lastCaptureText.isNotBlank()) {
+                        Text(
+                            "最近一次识屏：${state.lastCaptureText}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                    if (state.lastExitText.isNotBlank()) {
+                        Text(
+                            "上次进程退出：${state.lastExitText}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                    if (state.runtime != RuntimeDisplayState.READY) {
+                        OutlinedButton(
+                            onClick = { viewModel.recoverRecognition() },
+                            modifier = Modifier.padding(top = 8.dp)
+                        ) { Text("恢复识屏") }
+                    }
+                }
+            }
+
             CutePrimaryButton(
                 onClick = { if (!state.running) viewModel.runEnvironmentOnlyCheck() },
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
@@ -159,6 +205,40 @@ fun CaptureDiagnosticsScreen(
                 },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
             ) { Text("复制诊断 + 日志（反馈点这里）") }
+
+            TextButton(
+                onClick = {
+                    showDiagnostics = !showDiagnostics
+                    if (showDiagnostics) {
+                        diagText = runCatching { viewModel.advancedDiagnosticsText() }.getOrDefault("读取失败")
+                    }
+                },
+                modifier = Modifier.padding(top = 4.dp)
+            ) { Text(if (showDiagnostics) "收起高级诊断" else "高级诊断（开发者）") }
+
+            if (showDiagnostics) {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant
+                    ),
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(
+                            diagText,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                copyText(context, "高级诊断", diagText)
+                                Toast.makeText(context, "高级诊断已复制", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.padding(top = 8.dp)
+                        ) { Text("复制高级诊断") }
+                    }
+                }
+            }
 
             TextButton(
                 onClick = { showAdvanced = !showAdvanced },

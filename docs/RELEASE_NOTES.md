@@ -1,8 +1,24 @@
-# 少花点儿 · 版本变更记录 — v1.6.0
+# 少花点儿 · 版本变更记录 — v1.6.1
 
 一款**完全本地离线**的 Android 原生记账应用。支持手动记账与多路自动捕获，数据经 SQLCipher 加密存储在本地，不联网、不上传、不收集任何个人信息。
 
-> 当前 tag `v1.6.0`，versionCode 66，数据库版本 9。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+> 当前 tag `v1.6.1`，versionCode 67，数据库版本 9。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+
+## v1.6.1
+
+服务稳定性整改 + Lint 清理，**不靠加保活频率、不靠无限重启**，数据库结构未变（仍为版本 9）。
+
+- **进程退出诊断**：新增 `ProcessExitDiagnostics`，Android 11+ 读取 `getHistoricalProcessExitReasons()` 并分类为 Java 崩溃 / Native 崩溃 / ANR / 低内存回收 / 用户主动停止 / 自身退出 / 权限变化 / 应用更新 / 初始化失败 / 系统信号 / 依赖终止 / 冻结 / 未知；记录进程名、PID、退出时间、reason/status、importance、PSS/RSS（KB）、版本与本次进程启动时间；历史记录去重；用单调时钟算进程年龄；Android 8~10 无系统记录时如实说明原因未知，不再把心跳中断说成「被系统杀死」。
+- **统一故障时间线**：新增 `FaultTimeline`（进程启动、无障碍授权变化、系统绑定 / 解绑、初始化开始 / 完成 / 失败、扫描开始 / 停止、识屏失败、前台服务启动 / 停止、恢复请求 / 结果、上次进程退出），48KB / 400 行上限，写入前脱敏。
+- **运行时状态模型**：新增 `AutomationRuntimeController` + 纯函数 `RuntimeStateReducer`：9 个维度（用户开启、系统授权、已绑定、初始化完成、初始化失败、退避、用户暂停、前台服务、OCR 可用、页面可读）汇总为 10 个显示态；`BOUND` 与 `READY` 分离，`onServiceConnected` 不再在初始化未成功时报告恢复；旧会话异步结果不得提交账单（每次连接生成 sessionId / generation）。
+- **识屏统一调度**：新增 `ScreenRecognitionScheduler`：有界队列（16）、重复事件合并、优先级（支付事件 HIGH）、并发上限（2 worker + OCR 信号量 1）、主动扫描单飞、事件节流、旧页面任务作废、单任务超时、队列 / 耗时 / 失败统计；状态机与去重段加锁；`scheduleResultRetry` 不再在主线程 Handler 读节点；`AccessibilityNodeInfo` / `Bitmap` 在异常 / 取消 / 超时路径释放。
+- **恢复协调**：新增 `ServiceRecoveryCoordinator` + 纯函数 `RecoveryPolicy`：开机 / 闹钟 / Worker / 用户操作统一入口，5 秒去重，指数退避 1m→5m→15m→30m→60m 最多 6 次，区分后台启动受限 / 通知异常 / 依赖初始化失败 / 服务崩溃；启动失败**不再自动关闭用户自动化开关**；`START_REQUESTED` 不等于进入前台，需前台确认；用户主动停止后不自动重启；`stopService` 与 `ACTION_STOP` 语义区分。
+- **无障碍与权限**：停用 `WRITE_SECURE_SETTINGS` 自动摘除 / 写回无障碍组件（`tryRestore` / `tryRebind` 标记弃用、恒 false，仅保留诊断）；新增 `AccessibilityStateClassifier` 13 类细分情境与精确组件匹配；只有 `READY` 才撤掉异常提示；授权变化等待 15 秒系统重绑宽限；前台服务改为轻量纯文本通知先行、重量级通知下沉 IO，失败返回 `START_NOT_STICKY`。
+- **数据库安全（P0）**：`CrashGuard` 删除按 SQLite / Room / corrupt 等关键词自动搬库与重建；新增 `DatabaseErrorClassifier` 按异常类型 / SQLite 错误码分类（损坏 / 密钥或格式 / 迁移 / 磁盘满 / 锁定 / IO / SQL 错误 / 未知）；崩溃日志只记录待用户确认的恢复请求；新增 `backupDatabase`（db + WAL + SHM + journal 整组复制并校验长度）与 `performConfirmedRecovery`（先备份，成功后整组移走）；主界面新增确认弹窗，用户明确确认才执行，取消则不改任何文件。
+- **自检页与 UI**：简单状态卡（运行正常 / 正在连接 / 等待授权 / 识屏已暂停 / 识屏服务失效 / 服务暂时不可用）+ 最近一次识屏 + 上次进程退出原因 + 非 READY 时「恢复识屏」按钮；高级诊断折叠区（PID、会话 ID、队列长度、任务数、OCR 成败、时间线、系统退出记录、崩溃栈）一键复制；崩溃弹窗与退出原因弹窗改用系统退出记录优先的文案。
+- **Lint 清理（12 项既有错误）**：通知投递统一走 `NotifyGuard.safeNotify`（Android 13+ 显式检查 `POST_NOTIFICATIONS`）；Manifest 移除签名级 `BIND_NOTIFICATION_LISTENER_SERVICE` / `BIND_ACCESSIBILITY_SERVICE` 的 `uses-permission`（仅保留在 service 的 `android:permission`）并声明 `android.hardware.telephony` 非必需；主题 `windowLightNavigationBar` 标注 `tools:targetApi="27"`；`AutoBackupWorker` / `RecurringBillWorker` 改用 `isSuccess` 属性避免 `RestrictedApi` 误报。
+- **测试**：新增 6 个测试文件 59 例（`ProcessExitClassifierTest` 12、`RuntimeStateReducerTest` 9、`SchedulerPolicyTest` 15、`RecoveryPolicyTest` 7、`AccessibilityStateClassifierTest` 8、`DatabaseErrorClassifierTest` 8）；全量 837 例通过；静态门禁 281/281。
+- 说明：真机 ROM 实测与长时间稳定性测试尚未执行，详见 `deliverables/SERVICE_DEVICE_QA.md`。
 
 ## v1.6.0
 

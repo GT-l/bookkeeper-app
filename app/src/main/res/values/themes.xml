@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Compose 承载实际配色；此主题仅用于启动窗口与系统栏 -->
     <style name="Theme.Bookkeeper" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:colorBackground">@color/background</item>
         <item name="android:statusBarColor">@color/primary</item>
         <item name="android:navigationBarColor">@color/surface</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">true</item>
+        <!-- API 27+ 属性；API 26 系统忽略未知主题属性，不会崩溃 -->
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>
     </style>
 </resources>

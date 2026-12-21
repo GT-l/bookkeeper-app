@@ -6,7 +6,6 @@ import androidx.work.CoroutineWorker
 import androidx.work.ListenableWorker.Result as WorkResult
 import androidx.work.WorkerParameters
 import com.azu.bookkeeper.core.DateTimeUtils
-import com.azu.bookkeeper.core.Result
 import com.azu.bookkeeper.core.getOrNull
 import com.azu.bookkeeper.domain.model.BillSource
 import com.azu.bookkeeper.domain.model.CycleType
@@ -44,18 +43,16 @@ class RecurringBillWorker @AssistedInject constructor(
                 val candidate = template.copy(billId = 0L, billTime = occurrence)
                 val duplicate = billRepository.findDuplicate(candidate.dedupKey()).getOrNull()
                 if (duplicate == null) {
-                    when (billRepository.addWithBalanceTx(
+                    val added = billRepository.addWithBalanceTx(
                         candidate.copy(
                             billId = 0L,
                             source = BillSource.MANUAL,
                             createAt = 0L,
                             updateAt = 0L
                         )
-                    )) {
-                        is Result.Success -> created++
-                        is Result.Error -> Unit
-                        else -> Unit
-                    }
+                    )
+                    // 用 isSuccess 属性判断，避免引用 androidx.work 同名嵌套类触发 RestrictedApi 误报
+                    if (added.isSuccess) created++
                 }
             }
         return WorkResult.success()

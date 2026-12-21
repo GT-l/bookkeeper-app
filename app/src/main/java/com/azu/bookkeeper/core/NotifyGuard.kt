@@ -1,8 +1,12 @@
 package com.azu.bookkeeper.core
 
+import android.Manifest
 import android.app.Notification
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 
 /**
  * 统一的通知投递守卫。
@@ -18,6 +22,14 @@ object NotifyGuard {
 
     /** 通知是否可投递（Android 13+ 等价于 POST_NOTIFICATIONS 是否授予）。 */
     fun canPost(context: Context): Boolean = runCatching {
+        // Android 13+ 显式检查运行时权限：既避免未授权时调用 notify 触发 SecurityException，
+        // 也让 Lint 能静态确认调用点已做权限判断（MissingPermission）。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return@runCatching false
+        }
         NotificationManagerCompat.from(context).areNotificationsEnabled()
     }.getOrDefault(false)
 
@@ -28,6 +40,12 @@ object NotifyGuard {
     fun safeNotify(context: Context, id: Int, notification: Notification): Boolean {
         val app = context.applicationContext
         if (!canPost(app)) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
         return runCatching {
             NotificationManagerCompat.from(app).notify(id, notification)
             true

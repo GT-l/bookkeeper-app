@@ -1,10 +1,22 @@
 package com.azu.bookkeeper.core
 
 import android.content.Context
+import com.azu.bookkeeper.automation.runtime.ExitCategory
+import com.azu.bookkeeper.automation.runtime.ProcessExitDiagnostics
+import com.azu.bookkeeper.automation.runtime.ProcessExitRecord
 
 /**
- * v1.5.4：进程存活心跳 + 「被系统静默杀死」检测。
- *
+ * 冷启动时给用户看的上次退出结论。心跳只作辅助证据，系统退出记录才是权威来源。
+ */
+data class ProcessExitNotice(
+    val lastBeatAt: Long,
+    val exit: ProcessExitRecord?,
+    val heartbeatStale: Boolean,
+    val title: String,
+    val detail: String
+)
+
+/**
  * 真机问题：夜间系统把进程杀掉，用户第二天点开 App 观感上像重启，
  * 但没有走完整的重启复查流程，必须强杀再进一次才会判定「无障碍被关闭」。
  *
@@ -26,6 +38,7 @@ object ProcessLivenessGuard {
     private const val KEY_LAST_BEAT_AT = "last_beat_at"
     private const val KEY_ENABLED = "enabled"
     private const val KEY_KILLED_PENDING = "killed_pending"
+    private const val KEY_LAST_STALE = "last_heartbeat_stale"
 
     /**
      * 心跳间隔 60s。
@@ -60,17 +73,35 @@ object ProcessLivenessGuard {
     }
 
     /**
-     * App 冷启动检测。返回 true 表示「上次是开着自动化被系统杀掉的」，
-     * 此时标记待复查，并保留心跳供 UI 展示「最后一次存活时间」。
+     * App 冷启动检测（阶段 A 整改）。
+     *
+     * 旧实现：心跳超时 → 直接判定「被系统杀死」。深度休眠 / Doze / 改系统时间 / 重启 /
+     * 覆盖安装都会让心跳停，这是误报来源。
+     *
+     * 现在：先读系统退出记录（API 30+）作为权威证据；心跳超时只作辅助证据，
+     * 没有系统记录时只标记「心跳中断（原因未知）」，不谎称系统杀进程。
+     * 返回 true 表示「有需要告知用户的异常退出」，具体结论由 [consumeExitNotice] 给出。
      */
     fun onColdStart(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
         val app = context.applicationContext
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val enabled = prefs.getBoolean(KEY_ENABLED, false)
         val lastBeat = prefs.getLong(KEY_LAST_BEAT_AT, 0L)
-        val killed = wasKilledBySystem(enabled, lastBeat, nowMs)
-        if (killed) prefs.edit().putBoolean(KEY_KILLED_PENDING, true).apply()
-        return killed
+        val exit = runCatching { ProcessExitDiagnostics.onProcessStart(app) }.getOrNull()
+        val heartbeatStale = wasKilledBySystem(enabled, lastBeat, nowMs)
+        val exitActionable = exit != null && (exit.systemInitiated ||
+            exit.category == ExitCategory.JAVA_CRASH ||
+            exit.category == ExitCategory.NATIVE_CRASH ||
+            exit.category == ExitCategory.ANR ||
+            exit.category == ExitCategory.USER_STOPPED)
+        val pending = exitActionable || (enabled && heartbeatStale && exit == null)
+        if (pending) {
+            prefs.edit()
+                .putBoolean(KEY_KILLED_PENDING, true)
+                .putBoolean(KEY_LAST_STALE, heartbeatStale)
+                .apply()
+        }
+        return pending
     }
 
     /** UI 消费一次性标记：读过即清，避免每次 onResume 都弹。 */
@@ -83,7 +114,50 @@ object ProcessLivenessGuard {
         return lastBeat
     }
 
-    /** 纯函数判据，便于 JVM 单测。 */
+    /**
+     * 消费标记并给出诚实结论：系统退出记录优先；无记录时说明「心跳中断、原因未知」，
+     * 不再统一显示「后台被系统清理过」。
+     */
+    fun consumeExitNotice(context: Context): ProcessExitNotice? {
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(KEY_KILLED_PENDING, false)) return null
+        val lastBeat = prefs.getLong(KEY_LAST_BEAT_AT, 0L)
+        val stale = prefs.getBoolean(KEY_LAST_STALE, false)
+        prefs.edit().putBoolean(KEY_KILLED_PENDING, false).apply()
+        val exit = ProcessExitDiagnostics.lastExit(app)
+        val (title, detail) = when {
+            exit != null -> {
+                val crashLike = ProcessExitClassifierCompat.isCrashLike(exit.category)
+                val t = when {
+                    crashLike -> "上次是异常退出：${exit.category.label}"
+                    exit.category == ExitCategory.LOW_MEMORY -> "上次被系统低内存回收"
+                    exit.category == ExitCategory.USER_STOPPED -> "上次由用户主动停止"
+                    exit.category == ExitCategory.PERMISSION_CHANGE -> "上次因权限变化被系统结束"
+                    exit.category == ExitCategory.APP_UPDATE -> "上次因应用更新被系统结束"
+                    else -> "上次退出原因：${exit.category.label}"
+                }
+                t to (exit.summary() + (if (exit.description.isNotBlank()) "\n系统描述：${exit.description.take(120)}" else ""))
+            }
+            stale -> "上次进程心跳中断（原因未知）" to
+                "没有取得系统退出记录（可能为深度休眠/Doze 暂停心跳、设备重启或 Android 8~10 无退出原因接口）。" +
+                "心跳只作辅助证据，不能认定为系统杀进程；当前已重新核对运行状态。"
+            else -> "上次退出原因未知" to "没有取得系统退出记录。"
+        }
+        return ProcessExitNotice(lastBeat, exit, stale, title, detail)
+    }
+
+    /**
+     * 纯函数判据：心跳是否超时。**只表示心跳中断这一事实**，不直接等于「系统杀进程」；
+     * 最终退出原因以 [ProcessExitDiagnostics] 的系统记录为准。保留原函数名兼容既有单测。
+     */
     fun wasKilledBySystem(enabled: Boolean, lastBeatAtMs: Long, nowMs: Long): Boolean =
         enabled && lastBeatAtMs > 0L && nowMs - lastBeatAtMs > STALE_MS
+
+    /** 兼容包装：避免在 core 包直接依赖 automation.runtime 的扩展判断。 */
+    private object ProcessExitClassifierCompat {
+        fun isCrashLike(c: ExitCategory): Boolean =
+            c == ExitCategory.JAVA_CRASH || c == ExitCategory.NATIVE_CRASH ||
+                c == ExitCategory.ANR || c == ExitCategory.INIT_FAILURE
+    }
 }

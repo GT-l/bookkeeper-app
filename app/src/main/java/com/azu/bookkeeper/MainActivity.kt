@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
@@ -30,6 +31,9 @@ import com.azu.bookkeeper.automation.permission.PermissionGuide
 import com.azu.bookkeeper.automation.service.AutoCaptureForegroundService
 import com.azu.bookkeeper.automation.verify.VerificationDialogHost
 import com.azu.bookkeeper.data.local.datastore.AutomationSettingsDataStore
+import com.azu.bookkeeper.core.CrashGuard
+import com.azu.bookkeeper.core.DatabaseErrorClassifier
+import com.azu.bookkeeper.core.DbFailureKind
 import com.azu.bookkeeper.core.SafeMode
 import com.azu.bookkeeper.core.QuickGestureCodes
 import com.azu.bookkeeper.domain.model.QuickCaptureRequest
@@ -56,6 +60,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 import javax.inject.Inject
 
@@ -160,15 +165,17 @@ class MainActivity : FragmentActivity() {
                         )
                     }
 
-                    // v1.5.4：冷启动若发现「自动化开着但心跳超时」= 被系统静默杀死，
-                    // 当场复查无障碍并明确告知，不再要求用户强杀再进一次。
-                    var killRecoveredAt by remember { mutableStateOf<Long?>(null) }
+                    // 阶段 A：冷启动若发现上次异常退出（系统退出记录优先，心跳仅辅助），
+                    // 当场复查无障碍并如实告知原因，不再把「心跳中断」谎称成系统杀进程。
+                    var exitNotice by remember { mutableStateOf<com.azu.bookkeeper.core.ProcessExitNotice?>(null) }
                     LaunchedEffect(Unit) {
-                        val lastBeat = runCatching {
-                            com.azu.bookkeeper.core.ProcessLivenessGuard.consumeKillNotice(this@MainActivity)
+                        val notice = runCatching {
+                            // 旧接口已由 consumeExitNotice 取代（仅保留兼容说明，不再作为 UI 判据）：
+                            // com.azu.bookkeeper.core.ProcessLivenessGuard.consumeKillNotice(this@MainActivity)
+                            com.azu.bookkeeper.core.ProcessLivenessGuard.consumeExitNotice(this@MainActivity)
                         }.getOrNull()
-                        if (lastBeat != null) {
-                            // 当场复查：服务在后台被杀时无障碍常被一起撤销，这里立刻跑一次。
+                        if (notice != null) {
+                            // 当场复查：服务在后台退出时无障碍可能被一起撤销，这里立刻跑一次。
                             runCatching {
                                 com.azu.bookkeeper.automation.service.A11yWatchdogService.checkNow(this@MainActivity)
                             }
@@ -178,23 +185,101 @@ class MainActivity : FragmentActivity() {
                                 )
                             }.getOrNull()
                             if (anomaly != null) A11yAlertBus.publish(anomaly)
-                            killRecoveredAt = lastBeat
+                            exitNotice = notice
                         }
                     }
-                    killRecoveredAt?.let { beatAt ->
+                    exitNotice?.let { notice ->
                         AlertDialog(
-                            onDismissRequest = { killRecoveredAt = null },
-                            title = { Text("后台被系统清理过，已自动恢复") },
+                            onDismissRequest = { exitNotice = null },
+                            title = { Text(notice.title) },
                             text = {
                                 Text(
-                                    "识屏服务在后台被系统结束过，App 已重新启动它并当场复查了无障碍。" +
-                                        "如果无障碍开关被系统一并关掉，下面会再提示你开启。" +
-                                        "\n\n最后一次存活：${com.azu.bookkeeper.core.DateTimeUtils.format(beatAt)}",
+                                    notice.detail +
+                                        if (notice.lastBeatAt > 0L) {
+                                            "\n\n最后一次心跳：${com.azu.bookkeeper.core.DateTimeUtils.format(notice.lastBeatAt)}"
+                                        } else "",
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             },
                             confirmButton = {
-                                TextButton(onClick = { killRecoveredAt = null }) { Text("知道了") }
+                                TextButton(onClick = { exitNotice = null }) { Text("知道了") }
+                            }
+                        )
+                    }
+
+                    // 阶段 G：数据库异常恢复必须由用户明确确认（绝不在启动时静默搬库/建空库）。
+                    // 只有崩溃日志被分类为数据库相关问题时才出现；确认后先做一致性备份，
+                    // 备份校验通过才移走原库；取消则保留原库与现有状态，不做任何修改。
+                    var dbRecoveryKind by remember { mutableStateOf<DbFailureKind?>(null) }
+                    var dbRecoveryBusy by remember { mutableStateOf(false) }
+                    val uiScope = rememberCoroutineScope()
+                    LaunchedEffect(Unit) {
+                        dbRecoveryKind = runCatching {
+                            CrashGuard.pendingDbRecovery(this@MainActivity)
+                        }.getOrNull()
+                    }
+                    dbRecoveryKind?.let { kind ->
+                        AlertDialog(
+                            onDismissRequest = {
+                                if (!dbRecoveryBusy) {
+                                    CrashGuard.clearPendingDbRecovery(this@MainActivity)
+                                    dbRecoveryKind = null
+                                }
+                            },
+                            title = { Text("检测到数据库异常") },
+                            text = {
+                                Text(
+                                    "异常类型：${kind.name}\n${DatabaseErrorClassifier.userMessage(kind)}\n\n" +
+                                        "是否执行安全恢复？\n" +
+                                        "· 先把数据库（含 WAL 等关联文件）完整备份到应用私有目录 crash_backup/ 并校验；\n" +
+                                        "· 备份成功后才移走原库，由应用新建空库；备份文件保留，不会删除；\n" +
+                                        "· 备份失败立即中止，原数据不动；\n" +
+                                        "· 选择「暂不恢复」则什么都不改，稍后可在自检页处理。",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            },
+                            confirmButton = {
+                                TextButton(
+                                    enabled = !dbRecoveryBusy,
+                                    onClick = {
+                                        dbRecoveryBusy = true
+                                        uiScope.launch {
+                                            val result = withContext(Dispatchers.IO) {
+                                                runCatching {
+                                                    CrashGuard.performConfirmedRecovery(
+                                                        this@MainActivity, "用户确认恢复：${kind.name}"
+                                                    )
+                                                }.getOrNull()
+                                            }
+                                            dbRecoveryBusy = false
+                                            dbRecoveryKind = null
+                                            if (result?.success == true) {
+                                                Toast.makeText(
+                                                    this@MainActivity,
+                                                    "已备份到 crash_backup 并重置数据库，应用将重新启动",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                                runCatching { finishAffinity() }
+                                                Runtime.getRuntime().exit(0)
+                                            } else {
+                                                Toast.makeText(
+                                                    this@MainActivity,
+                                                    "恢复未完成：${result?.error ?: "未知错误"}（原数据未改动）",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                        }
+                                    }
+                                ) { Text(if (dbRecoveryBusy) "处理中…" else "备份并恢复") }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    enabled = !dbRecoveryBusy,
+                                    onClick = {
+                                        CrashGuard.clearPendingDbRecovery(this@MainActivity)
+                                        dbRecoveryKind = null
+                                    }
+                                ) { Text("暂不恢复") }
                             }
                         )
                     }
@@ -216,7 +301,7 @@ class MainActivity : FragmentActivity() {
                             // v1.6.0：旧逻辑只看开关，开关开着但服务已失效（进程被杀后未重绑）
                             // 的异常会被当成误报直接吞掉，用户永远看不到提示。
                             if (permissionGuide.isAccessibilityEnabled() &&
-                                permissionGuide.isAccessibilityServiceBound()
+                                permissionGuide.isAccessibilityServiceReady()
                             ) {
                                 a11yAnomaly = null
                                 runCatching {
@@ -354,6 +439,18 @@ class MainActivity : FragmentActivity() {
                     }
                 }
             }
+            // 阶段 B/E：回到前台先按真实设置与系统授权刷新运行时维度，再走统一恢复协调器对账
+            // （ensureRunning 内部委托 ServiceRecoveryCoordinator.reconcile，按进程会话确认前台服务）。
+            runCatching {
+                val enabled = automationSettings.enabled.first()
+                com.azu.bookkeeper.automation.runtime.AutomationRuntimeController.setUserEnabled(enabled)
+                com.azu.bookkeeper.automation.runtime.AutomationRuntimeController.setPaused(
+                    com.azu.bookkeeper.core.AutomationPause.isPaused(this@MainActivity)
+                )
+                com.azu.bookkeeper.automation.runtime.AutomationRuntimeController.setPermissionGranted(
+                    permissionGuide.isAccessibilityEnabled()
+                )
+            }
             runCatching {
                 AutoCaptureForegroundService.ensureRunning(this@MainActivity, automationSettings)
             }
@@ -386,6 +483,10 @@ class MainActivity : FragmentActivity() {
                     kotlinx.coroutines.delay(16_000L)
                     runCatching {
                         com.azu.bookkeeper.automation.service.A11yWatchdogService.checkNow(this@MainActivity)
+                    }
+                    runCatching {
+                        com.azu.bookkeeper.automation.runtime.AutomationRuntimeController
+                            .setPermissionGranted(permissionGuide.isAccessibilityEnabled())
                     }
                     runCatching {
                         AccessibilityHealth.detect(this@MainActivity, permissionGuide)

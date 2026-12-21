@@ -29,11 +29,26 @@ class PermissionGuide @Inject constructor(
             context.contentResolver,
             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         ).orEmpty()
-        return services.split(':').any {
-            it.contains(context.packageName) &&
-                it.contains(PaymentAccessibilityService::class.simpleName.orEmpty(), ignoreCase = true)
-        }
+        // 阶段 B：精确组件名匹配（包名 + 服务类名完全相等），不再用字符串包含判断，
+        // 避免别的应用 / 同前缀组件名被误认成本服务。
+        return AccessibilityComponentMatcher.isOurServiceEnabled(
+            services, context.packageName, PaymentAccessibilityService::class.java.name
+        )
     }
+
+    /**
+     * 阶段 B：系统是否真正授予了无障碍权限且服务已就绪（READY）。
+     * `current() != null` 只代表实例引用存在（BOUND），不代表初始化完成、识屏可用。
+     */
+    fun isAccessibilityServiceReady(): Boolean = runCatching {
+        isAccessibilityServiceBound() &&
+            com.azu.bookkeeper.automation.runtime.AutomationRuntimeController.isFullyReady()
+    }.getOrDefault(false)
+
+    /** 首次授权但从未成功连接（进程启动宽限期过后仍成立）。 */
+    fun isAuthorizedButNeverConnected(): Boolean =
+        isAccessibilityEnabled() && !accessibilityServiceEverConnected() &&
+            processAgeMs() >= REBIND_GRACE_MS
 
     /**
      * 服务是否真的连上过（心跳）。部分 ROM 会把系统开关显示成开、但服务已被杀掉，

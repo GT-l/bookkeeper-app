@@ -211,6 +211,16 @@ class AutomationSettingsViewModel @Inject constructor(
 
     fun setEnabled(enabled: Boolean) = viewModelScope.launch {
         automation.setEnabled(enabled)
+        // 阶段 E：用户期望状态同步给运行时总控与恢复协调器
+        runCatching {
+            com.azu.bookkeeper.automation.runtime.AutomationRuntimeController.setUserEnabled(enabled)
+            if (enabled) {
+                com.azu.bookkeeper.automation.runtime.ServiceRecoveryCoordinator.onUserEnabled(context)
+            } else {
+                // 用户主动关闭：记录 userStopped，之后任何自动恢复入口都不会再拉起服务
+                com.azu.bookkeeper.automation.runtime.ServiceRecoveryCoordinator.onUserStopped(context)
+            }
+        }
         if (!enabled) {
             screenCapture.release()
             AutoCaptureForegroundService.stop(context)

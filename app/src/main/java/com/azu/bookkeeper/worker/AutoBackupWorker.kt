@@ -6,7 +6,6 @@ import androidx.work.CoroutineWorker
 import androidx.work.ListenableWorker.Result as WorkResult
 import androidx.work.WorkerParameters
 import com.azu.bookkeeper.core.DateTimeUtils
-import com.azu.bookkeeper.core.Result
 import com.azu.bookkeeper.domain.repository.SettingsRepository
 import com.azu.bookkeeper.domain.usecase.backup.BackupUseCase
 import dagger.assisted.Assisted
@@ -24,14 +23,13 @@ class AutoBackupWorker @AssistedInject constructor(
 
     override suspend fun doWork(): WorkResult {
         if (!settings.autoBackupEnabled.first()) return WorkResult.success()
-        return when (val result = backupUseCase()) {
-            is Result.Success -> {
-                settings.setLastBackupAt(DateTimeUtils.nowMillis())
-                WorkResult.success()
-            }
-            is Result.Error -> WorkResult.retry()
-            else -> WorkResult.retry()
+        // 用 isSuccess 属性判断，避免引用 androidx.work 同名嵌套类触发 RestrictedApi 误报
+        val result = backupUseCase()
+        if (result.isSuccess) {
+            settings.setLastBackupAt(DateTimeUtils.nowMillis())
+            return WorkResult.success()
         }
+        return WorkResult.retry()
     }
 
     companion object {

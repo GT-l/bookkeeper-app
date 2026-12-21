@@ -26,7 +26,13 @@ import com.azu.bookkeeper.automation.verify.VerificationNotifier
 import com.azu.bookkeeper.core.Constants
 import com.azu.bookkeeper.core.DateTimeUtils
 import com.azu.bookkeeper.core.Money
+import com.azu.bookkeeper.core.NotifyGuard
 import com.azu.bookkeeper.core.ProcessLivenessGuard
+import com.azu.bookkeeper.automation.runtime.AutomationRuntimeController
+import com.azu.bookkeeper.automation.runtime.FaultTimeline
+import com.azu.bookkeeper.automation.runtime.RecoveryFailureKind
+import com.azu.bookkeeper.automation.runtime.ServiceRecoveryCoordinator
+import com.azu.bookkeeper.automation.runtime.TimelineEvent
 import com.azu.bookkeeper.data.local.datastore.AutomationSettingsDataStore
 import com.azu.bookkeeper.data.local.datastore.NotificationDisplayPrefs
 import com.azu.bookkeeper.data.local.datastore.NotificationDisplaySettings
@@ -113,6 +119,9 @@ class AutoCaptureForegroundService : Service() {
     /** 只有真正进入前台后才置 true；失败路径不写回 running=true。 */
     private var startedSuccessfully = false
 
+    /** 阶段 E：STARTING → RUNNING 的真实确认标记（只有 startForeground 成功后才置 true）。 */
+    private var foregroundConfirmed = false
+
     /**
      * v1.3.2：无障碍守护与通知刷新都挂在本服务上，全 App 只保留这一条常驻通知。
      * 两个周期任务都走主线程 Handler，异常全部 runCatching，绝不影响自动记账主链路。
@@ -162,97 +171,143 @@ class AutoCaptureForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                // 用户主动关闭：连低频自检一起取消，关了就别再反复拉起
-                // v1.5.4：主动停用不算「被系统杀死」，清掉存活心跳。
-                ProcessLivenessGuard.setEnabled(applicationContext, false)
-                cancelKeepAlive(applicationContext)
+                // 通知栏 / 显式 ACTION_STOP：用户主动关闭，语义与 stopService 不同——
+                // 必须真正执行状态清理（旧版 stop() 走 stopService，onStartCommand 收不到 ACTION_STOP）
+                handleUserStop()
                 stopSelf()
                 return START_NOT_STICKY
             }
         }
+        // 阶段 D/E：先构造轻量纯文本通知，尽快完成 startForeground（Android 8+ 有 5s 时限），
+        // RemoteViews 重量级通知与金额聚合随后在 IO 线程替换；通知构建失败时降级到最小通知。
+        val lightweight = runCatching { buildLightweightNotification() }.getOrNull()
+            ?: runCatching { buildMinimalNotification() }.getOrNull()
+        if (lightweight == null) {
+            recordStartFailure(RecoveryFailureKind.NOTIFICATION, "build notification failed")
+            stopSelf()
+            return START_NOT_STICKY
+        }
         return try {
-            val notification = buildNotification()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                // Android 14+：调用 createVirtualDisplay 前必须有 mediaProjection 类型的 FGS 在跑。
-                // 识屏链路会先发 ACTION_START_PROJECTION，这里按需把类型并上去；
-                // ROM 若拒绝（未授权投影等），回退为纯 specialUse，保证服务本身不崩。
-                val needsProjection = intent?.action == ACTION_START_PROJECTION
-                val specialUse = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                val started = if (needsProjection) {
-                    runCatching {
-                        ServiceCompat.startForeground(
-                            this,
-                            Constants.FOREGROUND_SERVICE_ID,
-                            notification,
-                            specialUse or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                        )
-                    }.isSuccess
-                } else {
-                    false
-                }
-                if (!started) {
-                    ServiceCompat.startForeground(
-                        this,
-                        Constants.FOREGROUND_SERVICE_ID,
-                        notification,
-                        specialUse
-                    )
-                }
-            } else {
-                startForeground(Constants.FOREGROUND_SERVICE_ID, notification)
-            }
+            enterForeground(lightweight, intent?.action == ACTION_START_PROJECTION)
             val now = System.currentTimeMillis()
             startedSuccessfully = true
-            // v1.5.4：服务真正进入前台 = 自动化在跑，开启存活心跳（冷启动据此判断是否被系统杀过）。
+            foregroundConfirmed = true
+            // 真正进入前台 = 自动化在跑，开启存活心跳并确认服务运行（绑定当前进程会话）
             ProcessLivenessGuard.setEnabled(applicationContext, true)
             ProcessLivenessGuard.beat(applicationContext, now)
-            // 协程内异常必须自己兜住：未捕获异常会直接让进程崩溃（服务场景尤甚）
-            scope.launch {
+            ServiceRecoveryCoordinator.onForegroundConfirmed(applicationContext, now)
+            AutomationRuntimeController.setFgsRunning(true)
+            // 状态落盘异步执行：不在 onStartCommand 里 runBlocking 等 DataStore
+            scope.launch(Dispatchers.IO) {
                 runCatching { automationSettings.markServiceStarted(now) }
                     .onFailure { Timber.w(it, "markServiceStarted failed") }
             }
-            // v1.5.2：夜间被系统清后台后的兜底自检（15 分钟一次、不唤醒设备）
+            // 夜间被系统清后台后的兜底自检（15 分钟一次、不唤醒设备）
             scheduleKeepAlive(applicationContext)
-            // 常驻通知刷新为用户选中的样式与内容，失败保持默认文案，不影响服务
+            // 重量级 RemoteViews 通知刷新下沉 IO；失败保持轻量通知，不影响服务
             refreshSummary()
-            // v1.4.5：通知栏「识屏记账」由前台服务执行（不拉 Activity 抢焦点），
-            // runner 内部先等通知栏收起，再读真正回到前台的页面。
+            // 通知栏「识屏记账」由前台服务执行（不拉 Activity 抢焦点）
             if (intent?.action == ACTION_CAPTURE_NOW) {
                 runCatching { deps.quickScreenCaptureRunner().start(scope) }
                     .onFailure { Timber.w(it, "quick screen capture start failed") }
             }
             START_STICKY
-        } catch (_: Exception) {
-            // 失败状态必须同步落盘后再 stopSelf，否则 onDestroy 取消 scope 会丢掉失败计数。
-            // 落盘本身再兜一层：DataStore 写入异常（磁盘 / ROM 限制）绝不能把崩溃抛回系统，
-            // 否则就是「开启通知权限 → startForeground 失败 → 状态落盘失败 → App 闪退」。
-            runCatching {
-                runBlocking {
-                    withTimeoutOrNull(STATE_WRITE_TIMEOUT_MS) {
-                        AutoCaptureForegroundService.handleStartFailure(this@AutoCaptureForegroundService, automationSettings)
-                    }
-                }
-            }
-            stopSelf()
-            // 关键：失败返回 NOT_STICKY，切断「stopSelf → 系统立即重建 → 再失败」死循环。
+        } catch (t: Throwable) {
+            // 失败状态同步写入 SharedPreferences（RecoveryCoordinator），不阻塞主线程、不崩进程
+            val kind = classifyStartThrowable(t)
+            recordStartFailure(kind, "${t.javaClass.simpleName}: ${t.message}")
+            // 关键：失败返回 NOT_STICKY，切断「stopSelf → 系统立即重建 → 再失败」死循环
             START_NOT_STICKY
         }
     }
 
+    /** 进入前台：API 34+ specialUse（按需叠加 mediaProjection），低版本直接 startForeground。 */
+    private fun enterForeground(notification: Notification, needsProjection: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val specialUse = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            val started = if (needsProjection) {
+                runCatching {
+                    ServiceCompat.startForeground(
+                        this,
+                        Constants.FOREGROUND_SERVICE_ID,
+                        notification,
+                        specialUse or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                    )
+                }.isSuccess
+            } else {
+                false
+            }
+            if (!started) {
+                ServiceCompat.startForeground(
+                    this,
+                    Constants.FOREGROUND_SERVICE_ID,
+                    notification,
+                    specialUse
+                )
+            }
+        } else {
+            startForeground(Constants.FOREGROUND_SERVICE_ID, notification)
+        }
+    }
+
+    private fun classifyStartThrowable(t: Throwable): RecoveryFailureKind = when {
+        t.javaClass.name.contains("ForegroundServiceStartNotAllowedException") ->
+            RecoveryFailureKind.BACKGROUND_START_RESTRICTED
+        t is SecurityException -> RecoveryFailureKind.NOTIFICATION
+        t is IllegalStateException && t.message.orEmpty().contains("foreground", ignoreCase = true) ->
+            RecoveryFailureKind.NOTIFICATION
+        else -> RecoveryFailureKind.UNKNOWN
+    }
+
+    private fun recordStartFailure(kind: RecoveryFailureKind, detail: String) {
+        ServiceRecoveryCoordinator.onStartFailure(applicationContext, kind, detail)
+        runCatching {
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    automationSettings.setServiceRunning(false)
+                    automationSettings.recordServiceStartFailure(System.currentTimeMillis())
+                }
+            }
+        }
+        stopSelf()
+    }
+
+    /** 用户主动停止：幂等清理，取消关联任务，标记 userStopped，之后不得自动重启。 */
+    private fun handleUserStop() {
+        ProcessLivenessGuard.setEnabled(applicationContext, false)
+        cancelKeepAlive(applicationContext)
+        ServiceRecoveryCoordinator.onUserStopped(applicationContext)
+        AutomationRuntimeController.setFgsRunning(false)
+        scope.cancel()
+    }
+
     override fun onDestroy() {
         runCatching { maintenanceHandler.removeCallbacks(maintenanceRunnable) }
-        // 先取消未完成的异步写入（如 markServiceStarted），杜绝销毁后继续写库/反向覆盖。
+        // 先取消未完成的异步写入，杜绝销毁后继续写库/反向覆盖
         scope.cancel()
+        val app = applicationContext
+        // 区分 stopService 与 ACTION_STOP：stop() 用 stopService，onStartCommand 收不到 ACTION_STOP，
+        // 这里用持久化标记识别「用户主动停止」并执行同等清理。
+        val userStopRequested = consumeUserStopRequested(app)
+        if (userStopRequested) {
+            ProcessLivenessGuard.setEnabled(app, false)
+            cancelKeepAlive(app)
+            ServiceRecoveryCoordinator.onUserStopped(app)
+        } else if (startedSuccessfully) {
+            ServiceRecoveryCoordinator.onForegroundStopped(app)
+        }
         if (startedSuccessfully) {
-            // onDestroy 里抛异常会直接崩进程（且发生在服务销毁路径，最难排查）→ 必须兜住
-            runCatching {
-                runBlocking {
+            // 不阻塞主线程：用独立 IO 作用域异步落盘（带超时），失败只记日志
+            CoroutineScope(Dispatchers.IO).launch {
+                runCatching {
                     withTimeoutOrNull(STATE_WRITE_TIMEOUT_MS) {
                         automationSettings.setServiceRunning(false)
                     }
-                }
-            }.onFailure { Timber.w(it, "setServiceRunning(false) failed in onDestroy") }
+                }.onFailure { Timber.w(it, "setServiceRunning(false) failed in onDestroy") }
+            }
         }
+        startedSuccessfully = false
+        foregroundConfirmed = false
         super.onDestroy()
     }
 
@@ -260,6 +315,42 @@ class AutoCaptureForegroundService : Service() {
 
     /** 进入前台时的默认通知；随后 refreshSummary 会替换成用户选中的样式。 */
     private fun buildNotification(): Notification = buildNotificationFor(this, NotificationPayload())
+
+    /** 阶段 D：轻量纯文本通知（无 RemoteViews），用于 onStartCommand 快速 startForeground。 */
+    private fun buildLightweightNotification(): Notification {
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val contentIntent = PendingIntent.getActivity(
+            this, 0, AppEntryRouter.openAutomationSettingsIntent(this), flags
+        )
+        val quickIntent = QuickCaptureLauncher.pendingIntent(
+            this, QuickCaptureRequest(entry = QuickEntry.FG_NOTIFICATION),
+            Constants.FOREGROUND_SERVICE_ID + 1
+        )
+        return NotificationCompat.Builder(this, Constants.CHANNEL_AUTO_CAPTURE)
+            .setSmallIcon(R.drawable.ic_quick_add)
+            .setContentTitle(getString(R.string.auto_capture_notification_title))
+            .setContentText(getString(R.string.auto_capture_notification_text))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(contentIntent)
+            .addAction(
+                NotificationCompat.Action.Builder(
+                    R.drawable.ic_quick_add, getString(R.string.quick_add), quickIntent
+                ).build()
+            )
+            .build()
+    }
+
+    /** 兜底最小通知：连字符串资源 / 自定义布局都失败时仍要满足 startForeground 的通知要求。 */
+    private fun buildMinimalNotification(): Notification =
+        NotificationCompat.Builder(this, Constants.CHANNEL_AUTO_CAPTURE)
+            .setSmallIcon(R.drawable.ic_quick_add)
+            .setContentTitle("少花点儿")
+            .setContentText("自动记账运行中")
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
 
     private fun createChannel() = ensureAutoCaptureChannel(this)
 
@@ -275,11 +366,11 @@ class AutoCaptureForegroundService : Service() {
     private suspend fun refreshSummaryNow() {
         runCatching {
             val payload = collectPayload(applicationContext)
-            NotificationManagerCompat.from(this@AutoCaptureForegroundService)
-                .notify(
-                    Constants.FOREGROUND_SERVICE_ID,
-                    buildNotificationFor(this@AutoCaptureForegroundService, payload)
-                )
+            NotifyGuard.safeNotify(
+                this@AutoCaptureForegroundService,
+                Constants.FOREGROUND_SERVICE_ID,
+                buildNotificationFor(this@AutoCaptureForegroundService, payload)
+            )
         }.onFailure { Timber.w(it, "refresh fgs notification failed") }
     }
 
@@ -294,6 +385,8 @@ class AutoCaptureForegroundService : Service() {
         const val ACTION_START_PROJECTION = "com.azu.bookkeeper.action.AUTO_CAPTURE_START_PROJECTION"
 
         private const val AUTO_DISABLED_NOTIFICATION_ID = 1004
+        private const val PREFS = "auto_capture_fgs"
+        private const val KEY_PENDING_USER_STOP = "pending_user_stop"
         /** 无障碍守护检查周期：15 秒（关闭提示要及时）。 */
         private const val MAINTENANCE_INTERVAL_MS = 15_000L
         /** v1.4.8：通知摘要从每 4 轮 / 60 秒放宽到每 20 轮 / 5 分钟；账单变动有 refreshNow() 兜底。 */
@@ -332,26 +425,51 @@ class AutoCaptureForegroundService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
+        /** 启动请求结果：accepted 只表示系统接受请求，不代表服务已进入前台。 */
+        data class StartAttempt(
+            val accepted: Boolean,
+            val errorClassName: String? = null,
+            val errorMessage: String? = null
+        )
+
         /**
          * 拉起服务；不向调用方抛异常，避免后台启动受限时把设置页 / Worker / 开机广播打崩。
-         * @return 系统是否接受了启动请求（不代表服务随后一定能成功进入前台）。
+         * 需要区分失败原因（后台限制 / 通知 / 其他）时用 [startDetailed]。
          */
-        fun start(context: Context): Boolean = try {
+        fun start(context: Context): Boolean = startDetailed(context).accepted
+
+        fun startDetailed(context: Context): StartAttempt = try {
             val intent = Intent(context, AutoCaptureForegroundService::class.java).setAction(ACTION_START)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {
                 context.startService(intent)
             }
-            true
-        } catch (_: Exception) {
-            false
+            StartAttempt(true)
+        } catch (t: Throwable) {
+            StartAttempt(false, t.javaClass.name, t.message)
         }
 
+        /**
+         * 停止服务：先落「用户主动停止」标记再 stopService。
+         * 这样即使系统只回调 onDestroy 不回调 onStartCommand(ACTION_STOP)，也能执行完整清理。
+         */
         fun stop(context: Context) {
+            runCatching {
+                context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit().putBoolean(KEY_PENDING_USER_STOP, true).apply()
+            }
             val intent = Intent(context, AutoCaptureForegroundService::class.java).setAction(ACTION_STOP)
             context.stopService(intent)
         }
+
+        /** 读取并清除「用户主动停止」标记（onDestroy 使用）。 */
+        fun consumeUserStopRequested(context: Context): Boolean = runCatching {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val flag = prefs.getBoolean(KEY_PENDING_USER_STOP, false)
+            if (flag) prefs.edit().putBoolean(KEY_PENDING_USER_STOP, false).apply()
+            flag
+        }.getOrDefault(false)
 
         /**
          * 以 mediaProjection 类型拉起（或升级）前台服务；失败不抛异常。
@@ -391,8 +509,7 @@ class AutoCaptureForegroundService : Service() {
                     ?: return
                 if (manager.activeNotifications.none { it.id == Constants.FOREGROUND_SERVICE_ID }) return
                 val payload = collectPayload(app)
-                NotificationManagerCompat.from(app)
-                    .notify(Constants.FOREGROUND_SERVICE_ID, buildNotificationFor(app, payload))
+                NotifyGuard.safeNotify(app, Constants.FOREGROUND_SERVICE_ID, buildNotificationFor(app, payload))
             }.onFailure { Timber.w(it, "refresh fgs notification failed") }
         }
 
@@ -588,22 +705,27 @@ class AutoCaptureForegroundService : Service() {
         }
 
         /**
-         * 统一记录一次启动失败；达到上限时关闭自动化开关并提示用户。
-         * @return 本次失败是否触发了自动关闭。
+         * 记录一次启动失败（阶段 E）：**不再把用户的自动化开关自动改成 false**。
+         * 启动失败进入退避（ServiceRecoveryCoordinator），达到上限也只是停止自动重试，
+         * 等用户重新打开 App / 手动恢复；用户期望状态保持不变。
+         * @return 是否达到自动重试上限（仅为兼容旧签名，调用方不应据此关闭开关）。
          */
         suspend fun handleStartFailure(
             context: Context,
             settings: AutomationSettingsDataStore,
             nowMillis: Long = System.currentTimeMillis()
         ): Boolean {
-            val shouldDisable = settings.recordServiceStartFailure(nowMillis)
-            if (shouldDisable) {
-                settings.setEnabled(false)
-                ProcessLivenessGuard.setEnabled(context.applicationContext, false)
-                cancelKeepAlive(context.applicationContext)
-                showAutoDisabledNotice(context.applicationContext)
+            val app = context.applicationContext
+            val kind = ServiceRecoveryCoordinator.lastFailureKind(app) ?: RecoveryFailureKind.UNKNOWN
+            ServiceRecoveryCoordinator.onStartFailure(app, kind, "start failure", nowMillis)
+            runCatching { settings.recordServiceStartFailure(nowMillis) }
+            runCatching { settings.setServiceRunning(false) }
+            val snap = ServiceRecoveryCoordinator.snapshot(app)
+            if (snap.consecutiveFailures >= com.azu.bookkeeper.automation.runtime.RecoveryPolicy.MAX_ATTEMPTS) {
+                showAutoDisabledNotice(app)
+                return true
             }
-            return shouldDisable
+            return false
         }
 
         /** 用现有自动化通知渠道告知用户「已降级」，不新增 strings 资源。 */
@@ -611,17 +733,14 @@ class AutoCaptureForegroundService : Service() {
             ensureAutoCaptureChannel(context)
             val notification = NotificationCompat.Builder(context, Constants.CHANNEL_AUTO_CAPTURE)
                 .setSmallIcon(R.drawable.ic_quick_add)
-                .setContentTitle("后台自动化已关闭")
-                .setContentText("本机无法稳定启动后台服务，已自动关闭；请检查电池优化或改用手动记账")
+                .setContentTitle("后台服务暂时不可用")
+                .setContentText("自动记账服务多次启动失败，已暂停自动重试；你的自动化开关保持不变，打开 App 可重新恢复")
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setAutoCancel(true)
                 .build()
-            try {
-                NotificationManagerCompat.from(context).notify(AUTO_DISABLED_NOTIFICATION_ID, notification)
-            } catch (_: Exception) {
-                // 无通知权限时静默降级（部分 ROM 阻塞主线程而非抛 SecurityException，一并吞掉）；
-                // 开关状态已在 DataStore 中关闭。
-            }
+            // 无通知权限时静默降级（统一走 NotifyGuard：先查权限再投递，部分 ROM 阻塞主线程而非抛
+            // SecurityException，safeNotify 内部 runCatching 一并兜住）。自动化开关状态保持不变。
+            NotifyGuard.safeNotify(context, AUTO_DISABLED_NOTIFICATION_ID, notification)
         }
 
         /**
@@ -635,14 +754,15 @@ class AutoCaptureForegroundService : Service() {
          */
         suspend fun ensureRunning(context: Context, settings: AutomationSettingsDataStore): Boolean {
             val appContext = context.applicationContext
-            if (!settings.enabled.first()) return false
-            val running = settings.serviceRunning.first()
-            if (running) {
-                if (isForegroundNotificationVisible(appContext)) return true
-                if (!areNotificationsEnabled(appContext)) return false
+            val enabled = settings.enabled.first()
+            if (!enabled) {
+                // 用户关闭自动化：标记 userStopped，之后任何恢复入口都不会自动拉起
+                ServiceRecoveryCoordinator.onUserStopped(appContext)
+                return false
             }
-            if (!settings.canStartService(System.currentTimeMillis())) return false
-            return start(appContext)
+            val outcome = ServiceRecoveryCoordinator.reconcile(appContext, userEnabled = true)
+            return outcome == com.azu.bookkeeper.automation.runtime.RecoveryOutcome.START_REQUESTED ||
+                outcome == com.azu.bookkeeper.automation.runtime.RecoveryOutcome.ALREADY_RUNNING
         }
 
         /** 常驻通知是否还在通知栏里（Android 13+ 等价于「服务前台通知真的可见」）。 */

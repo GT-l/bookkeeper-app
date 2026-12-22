@@ -342,8 +342,8 @@ fun AutomationSettingsScreen(
                 ).show()
             }
             Text(
-                "默认关闭：无障碍截屏无需录屏授权，但在部分国产 ROM 上会直接崩溃，故改为实验开关。" +
-                    "关闭时识屏走「媒体投影」（需一次性录屏授权，稳定）。",
+                "默认开启。无障碍截屏无需录屏授权，是微信转账等自绘页面「读不到文字时转截图识别」的主力通道；" +
+                    "若某机型上它导致闪退会自动停用（熔断），可在自检页手动恢复。关闭后只能靠媒体投影（重启 App 后需重新授权）。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

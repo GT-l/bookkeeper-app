@@ -2,6 +2,7 @@ package com.azu.bookkeeper.automation.capture
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Build
 import com.azu.bookkeeper.automation.service.AccessibilityScreenshotSource
 import com.azu.bookkeeper.automation.service.ScreenCaptureManager
 import com.azu.bookkeeper.core.A11yShotOptIn
@@ -46,13 +47,23 @@ class CaptureChannels @Inject constructor(
     fun accessibilityEnabledByUser(): Boolean = A11yShotOptIn.isEnabled(context)
 
     /**
-     * 无障碍通道可用 = 服务具备截屏能力 + 未被熔断 + **用户显式开启实验开关**。
-     * 默认关闭：部分 ROM 上该通道会 native 崩溃，不能让用户被动承受闪退。
+     * v1.6.2：无障碍截屏是否值得尝试。
+     *
+     * 只判断「系统版本支持 + 服务已连 + 开关开着 + 未熔断」，**不把
+     * serviceInfo.capabilities 当硬门槛**。原因：旧版本升级上来（或系统缓存旧 ServiceInfo）
+     * 时，capabilities 里可能没有 CAPABILITY_CAN_TAKE_SCREENSHOT，但 takeScreenshot 实际能调；
+     * 死等 capability 会让微信转账这类自绘页（节点无文字）永远走不到截图 OCR，
+     * 表现就是「识屏也识别不到文字」。
+     * 真没能力时 takeScreenshot 会抛异常/返回错误码，被 runCatching 接住并如实报原因。
      */
-    fun accessibilityReady(): Boolean =
-        A11yShotOptIn.isEnabled(context) &&
-            accessibility.isReady() &&
+    fun accessibilityAttemptable(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            A11yShotOptIn.isEnabled(context) &&
+            accessibility.isServiceConnected() &&
             !CaptureBreakerStore.isOpen(context, CaptureChannel.ACCESSIBILITY)
+
+    /** 无障碍通道能力完整可用（用于自检页展示与日志，不用于阻断尝试）。 */
+    fun accessibilityReady(): Boolean = accessibilityAttemptable() && accessibility.isReady()
 
     /** 无障碍有截屏能力（不考虑熔断），用于自检页区分「没能力」和「被停用」。 */
     fun accessibilityCapable(): Boolean = accessibility.isReady()
@@ -63,7 +74,27 @@ class CaptureChannels @Inject constructor(
     fun isChannelDisabled(channel: CaptureChannel): Boolean =
         CaptureBreakerStore.isOpen(context, channel)
 
-    fun anyChannelReady(): Boolean = accessibilityReady() || projectionReady()
+    /** 任一通道可尝试：无障碍只要服务连着就尝试（capability 只做展示），媒体投影要求有会话。 */
+    fun anyChannelReady(): Boolean = accessibilityAttemptable() || projectionReady()
+
+    /** 两条通道都走不了时，给用户一句能照着修的原因（写进失败提示与诊断）。 */
+    fun unavailableSummary(): String {
+        val a11y = when {
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.R -> "系统低于 Android 11"
+            !accessibility.isServiceConnected() -> "无障碍服务未连接"
+            !A11yShotOptIn.isEnabled(context) -> "无障碍截屏开关已关闭（设置→自动化）"
+            CaptureBreakerStore.isOpen(context, CaptureChannel.ACCESSIBILITY) ->
+                "无障碍截屏已因上次崩溃自动停用（设置→自动化或自检页可恢复）"
+            else -> "无障碍截屏不可用"
+        }
+        val proj = when {
+            CaptureBreakerStore.isOpen(context, CaptureChannel.PROJECTION) ->
+                "媒体投影已因上次崩溃自动停用"
+            !projection.hasActiveSession() -> "媒体投影未授权或会话已失效（需重新授权）"
+            else -> "媒体投影不可用"
+        }
+        return "无障碍截屏：$a11y；媒体投影：$proj"
+    }
 
     fun needsAuthorization(): Boolean = !anyChannelReady()
 
@@ -83,11 +114,18 @@ class CaptureChannels @Inject constructor(
         var accessibilityDetail = ""
 
         // ---- 通道 1：无障碍截屏（API 30+，免授权）----
+        // v1.6.2：只要服务连着就尝试（不因 capabilities 缓存缺失而直接放弃），
+        // 真实能力以 takeScreenshot 的返回码为准。
         if (CaptureGate.shouldAttempt(
-                accessibility.isReady() && A11yShotOptIn.isEnabled(context),
+                accessibilityAttemptable(),
                 CaptureBreakerStore.isOpen(context, CaptureChannel.ACCESSIBILITY)
             )
         ) {
+            if (!accessibility.isReady()) {
+                com.azu.bookkeeper.core.CaptureLog.w(
+                    context, "CHANNEL", "无障碍截屏 capability 未上报，仍按服务已连尝试 takeScreenshot"
+                )
+            }
             CaptureBreakerStore.markInflight(context, CaptureChannel.ACCESSIBILITY)
             com.azu.bookkeeper.core.CaptureLog.i(context, "CHANNEL", "尝试无障碍截屏")
             var shot = accessibility.capture()
@@ -147,12 +185,14 @@ class CaptureChannels @Inject constructor(
             }
         } else {
             attempts += when {
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.R ->
+                    "无障碍截屏：系统低于 Android 11 不支持"
                 CaptureBreakerStore.isOpen(context, CaptureChannel.ACCESSIBILITY) ->
                     "无障碍截屏：已自动停用（上次使用导致崩溃）"
                 !A11yShotOptIn.isEnabled(context) ->
-                    "无障碍截屏：未开启（实验功能，默认关闭）"
+                    "无障碍截屏：开关已关闭（设置→自动化）"
                 else ->
-                    "无障碍截屏：不可用（${if (accessibility.isServiceConnected()) "服务已连但无截屏能力" else "服务未连接"}）"
+                    "无障碍截屏：服务未连接"
             }
         }
 

@@ -1,6 +1,7 @@
 package com.azu.bookkeeper.automation.capture
 
 import com.azu.bookkeeper.automation.classify.AccountFallbackPolicy
+import com.azu.bookkeeper.automation.classify.CategoryKeywordGuesser
 import com.azu.bookkeeper.automation.classify.ClassificationRuleEngine
 import com.azu.bookkeeper.automation.classify.PurposeKeywordStore
 import com.azu.bookkeeper.automation.classify.PurposeTagResolver
@@ -372,6 +373,13 @@ class CaptureCoordinator @Inject constructor(
             billTime = fields.billTime,
             categoryId = annotatedCategoryId.takeIf { it > 0L } // v1.5.4：标注页选的现有用途优先
                 ?: ruleHit.categoryId.takeIf { it > 0L }
+                // v1.6.2：规则库只有 categoryId>0 的规则才算命中，种子通用词（滴滴/高德/美团…）
+                // 全是 0，导致打车等订单直落默认「其他支出」。这里与手动识屏共用关键词归类。
+                ?: keywordCategoryId(
+                    bookId,
+                    if (billType == BillType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE,
+                    purposeText
+                ).takeIf { it > 0L }
                 ?: purposeTag?.let {
                     categoryIdForPurposeTag(
                         bookId, it,
@@ -530,6 +538,30 @@ class CaptureCoordinator @Inject constructor(
         if (remark.isBlank()) return prefix
         if (remark.contains(prefix)) return remark
         return composeRemark(prefix, remark)
+    }
+
+    /**
+     * v1.6.2：按页面文字粗归类（交通 / 餐饮 / 购物…）→ 用户现有分类。
+     * 与 [com.azu.bookkeeper.domain.usecase.bill.AutoRecordUseCase] 共用
+     * [CategoryKeywordGuesser] 词表，避免「手动识屏能归交通、自动识屏全落其他支出」。
+     * 分类不存在或文本不匹配时返回 0，由后续标签 / 默认分类兜底。
+     */
+    private suspend fun keywordCategoryId(
+        bookId: Long,
+        kind: CategoryKind,
+        text: String
+    ): Long {
+        val guess = CategoryKeywordGuesser.guess(text) ?: return 0L
+        var categories = runCatching {
+            categoryRepository.observeByBook(bookId, kind).first()
+        }.getOrDefault(emptyList())
+        if (categories.isEmpty()) {
+            runCatching { categoryRepository.ensureDefaults(bookId) }
+            categories = runCatching {
+                categoryRepository.observeByBook(bookId, kind).first()
+            }.getOrDefault(emptyList())
+        }
+        return categories.firstOrNull { it.name.contains(guess.categoryKeyword) }?.categoryId ?: 0L
     }
 
     /**

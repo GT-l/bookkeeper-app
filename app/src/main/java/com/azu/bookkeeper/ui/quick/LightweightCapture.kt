@@ -220,7 +220,8 @@ class LightweightCapture @Inject constructor(
                 reason: CaptureFailReason,
                 detail: String,
                 rawText: String = "",
-                needAnnotation: Boolean = false
+                needAnnotation: Boolean = false,
+                userMessage: String? = null
             ) {
                 com.azu.bookkeeper.core.CaptureLog.w(context, "CAPTURE", "失败 ${reason.name}：$detail")
                 steps += DiagnosticStep(reason.title, false, detail)
@@ -229,10 +230,11 @@ class LightweightCapture @Inject constructor(
                 runCatching { progress.showFailed(manualEntryIntent(), reason) }
                 // v1.5.1：完全没识别出文字时给明确文案「该页面无法自动记账」；
                 // 有文字但抽不到金额时不在这里弹 toast，交给上层拉标注界面。
-                val message = if (needAnnotation) {
-                    "这个页面识别到文字，但没认出金额，来标一下下次就认识了"
-                } else {
-                    "识屏失败：${reason.title}"
+                // v1.6.2：参数 userMessage 用于说明「截图兜底为什么没跑起来」。
+                val message = when {
+                    needAnnotation -> "这个页面识别到文字，但没认出金额，来标一下下次就认识了"
+                    userMessage != null -> userMessage
+                    else -> "识屏失败：${reason.title}"
                 }
                 runCatching { toast(message) }
                 onResult(CaptureOutcome(null, "", reason, detail, needAnnotation = needAnnotation))
@@ -474,7 +476,21 @@ class LightweightCapture @Inject constructor(
                             )
                         } else {
                             // v1.5.1：截图都拿不到 → 明确告诉用户该页面无法自动记账
-                            fail(CaptureFailReason.OCR_EMPTY, "该页面无法自动记账：${detail}", "")
+                            // v1.6.2：保留真实失败原因（禁截屏/空白帧/无通道），
+                            // 并把「为什么没跑起来」写清楚，别一律压成 OCR_EMPTY。
+                            val reason = frame.reason ?: CaptureFailReason.OCR_EMPTY
+                            val message = when (frame.reason) {
+                                CaptureFailReason.SECURE_WINDOW ->
+                                    "该页面禁止截屏（FLAG_SECURE），系统截图也是空白，无法从图片识别"
+                                CaptureFailReason.BLACK_FRAME ->
+                                    "读屏无文字，截到的是空白帧（系统没给到真实画面）"
+                                CaptureFailReason.NO_CHANNEL, CaptureFailReason.CHANNEL_DISABLED ->
+                                    "读屏无文字，截图兜底不可用：$detail"
+                                CaptureFailReason.ACCESSIBILITY_NOT_CONNECTED ->
+                                    "读屏无文字，无障碍截屏没成功：$detail"
+                                else -> "该页面无法自动记账：$detail"
+                            }
+                            fail(reason, message, "", userMessage = message)
                         }
                         return@launch
                     }
@@ -557,7 +573,17 @@ class LightweightCapture @Inject constructor(
                         needAnnotation = true)
                 } else {
                     // v1.5.1：一个字都没读到 → 明确「该页面无法自动记账」
-                    fail(CaptureFailReason.OCR_EMPTY, "该页面无法自动记账：无障碍读屏与截图都拿不到文字", "")
+                    // v1.6.2：把每条截图通道为什么不可用写出来，并保留 NO_CHANNEL 让摇一摇
+                    // 等入口能走「拉起媒体投影授权」的兜底（旧版压成 OCR_EMPTY 永远不触发）。
+                    val why = runCatching { channels.unavailableSummary() }
+                        .getOrDefault("截图通道不可用")
+                    val detail = "该页面无法自动记账：无障碍读屏没有读到文字，截图兜底不可用（$why）"
+                    fail(
+                        CaptureFailReason.NO_CHANNEL,
+                        detail,
+                        "",
+                        userMessage = "读屏无文字，截图兜底不可用：$why"
+                    )
                 }
             } catch (t: Throwable) {
                 // 任何异常都不许逃出：抛出会让前台服务/进程崩掉

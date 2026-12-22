@@ -74,10 +74,19 @@ class AccessibilityScreenshotSource @Inject constructor(
                 } }.onFailure { t ->
                     Timber.w(t, "takeScreenshot invoke failed")
                     if (cont.isActive) {
+                        // v1.6.2：capability 没注册 / 权限被收回时系统会抛 SecurityException，
+                        // 给出能照着操作的说明，别只留一个类名。
+                        val insecure = t is SecurityException
                         cont.resume(
                             AccessibilityShotResult(
-                                null, -102, CaptureFailReason.UNKNOWN,
-                                "${t.javaClass.simpleName}: ${t.message}"
+                                null, -102,
+                                if (insecure) CaptureFailReason.ACCESSIBILITY_NOT_CONNECTED
+                                else CaptureFailReason.UNKNOWN,
+                                if (insecure) {
+                                    "系统未给无障碍服务注册截屏能力（到设置→无障碍把少花点儿关掉再打开一次）：${t.message}"
+                                } else {
+                                    "${t.javaClass.simpleName}: ${t.message}"
+                                }
                             )
                         )
                     }

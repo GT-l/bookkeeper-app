@@ -1,8 +1,24 @@
-# 少花点儿 · 版本变更记录 — v1.6.1
+# 少花点儿 · 版本变更记录 — v1.6.2
 
 一款**完全本地离线**的 Android 原生记账应用。支持手动记账与多路自动捕获，数据经 SQLCipher 加密存储在本地，不联网、不上传、不收集任何个人信息。
 
-> 当前 tag `v1.6.1`，versionCode 67，数据库版本 9。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+> 当前 tag `v1.6.2`，versionCode 68，数据库版本 9。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+
+## v1.6.2
+
+微信转账截图兜底与打车订单分类修复，数据库结构未变（仍为版本 9）。
+
+- **微信转账等自绘页读屏无文字时的截图 OCR 兜底**：
+  - 新增 `CaptureChannels.accessibilityAttemptable()`：无障碍截屏只要「服务已连 + API 30+ + 开关开启 + 未熔断」就尝试 `takeScreenshot`，不再把 `serviceInfo.capabilities` 当硬门槛（旧版本升级 / 系统缓存旧 ServiceInfo 时该标记可能缺失，导致兜底永远不跑）；
+  - `AccessibilityScreenshotSource` 对 capability 未注册 / 权限被收回的 `SecurityException` 给出可操作提示（到设置→无障碍把少花点儿关掉再打开一次）；
+  - `CaptureChannels.unavailableSummary()` 汇总两条通道不可用的具体原因；`LightweightCapture` 失败时保留真实原因（`SECURE_WINDOW` / `BLACK_FRAME` / `NO_CHANNEL` / `CHANNEL_DISABLED` / `ACCESSIBILITY_NOT_CONNECTED`），不再一律压成 `OCR_EMPTY`，并在 Toast 里直接说明「截屏开关关了 / 会话失效 / 页面禁止截屏」；
+  - 读屏无文字且两条通道都不可用时返回 `NO_CHANNEL`，摇一摇入口的「拉起媒体投影授权」兜底重新生效（旧版 reason 被压成 OCR 失败，授权引导永远不触发）；
+  - 设置页无障碍截屏说明改为真实口径：默认开启，异常自动熔断可在自检页恢复。
+- **打车订单归「交通」而非「其他支出」**：
+  - 新增纯函数 `CategoryKeywordGuesser`：按页面文字（商户 / 用途 / 原文）粗归类为交通 / 餐饮 / 购物 / 娱乐 / 医疗 / 生活，再对应用户现有分类名；交通词表补齐滴滴 / 打车 / 出租 / 网约车 / 顺风车 / 出行 / 高德 / 花小猪 / 曹操 / 首汽 / T3出行 / 神州专车 / 阳光出行 / 享道 / 如祺 / 快车 / 专车 / 拼车 / 地铁 / 公交 / 高铁 / 火车 / 加油 / 停车 / 航空 / 机票 / 高速 / 过路费 / ETC / 共享单车 / 哈啰 / 青桔；
+  - `CaptureCoordinator` 在规则命中（`categoryId>0`）之后、标签 / 默认分类之前接入关键词归类——种子通用规则（滴滴 / 高德 / 美团…）的 `categoryId` 都是 0 不参与规则命中，旧版自动识屏因此直接落到默认「其他支出」；
+  - `AutoRecordUseCase` 改与自动识屏共用同一份词表，消除两套分类词表漂移。
+- **测试**：新增 `CategoryKeywordGuesserTest` 6 例，全量 843 例通过；静态门禁 281/281。
 
 ## v1.6.1
 

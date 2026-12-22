@@ -263,37 +263,13 @@ class AutoRecordUseCase @Inject constructor(
             ?: 0L
     }
 
-    /** 商户名 → 支出分类名（只做粗粒度归类，用户事后可改）。 */
-    private fun guessCategoryName(merchant: String): String? {
-        if (merchant.isBlank()) return null
-        return when {
-            CATERING.any { it in merchant } -> "餐饮"
-            SHOPPING.any { it in merchant } -> "购物"
-            TRANSPORT.any { it in merchant } -> "交通"
-            FUN.any { it in merchant } -> "娱乐"
-            MEDICAL.any { it in merchant } -> "医疗"
-            LIVING.any { it in merchant } -> "生活"
-            else -> null
-        }
-    }
+    /** 商户名 → 支出分类名（只做粗粒度归类，用户事后可改）。v1.6.2：与自动识屏共用词表。 */
+    private fun guessCategoryName(merchant: String): String? =
+        com.azu.bookkeeper.automation.classify.CategoryKeywordGuesser.guess(merchant)?.categoryKeyword
 
     private companion object {
         /** 疑似重复的回溯窗口：24 小时（跨零点也认，避免半夜前后两笔漏判）。 */
         const val DUPLICATE_WINDOW_MILLIS = 24L * 60 * 60 * 1000
-
-        val CATERING = listOf(
-            "餐", "饭", "食", "咖啡", "奶茶", "茶", "火锅", "烧烤", "面", "粉", "饺",
-            "肯德基", "麦当劳", "星巴克", "瑞幸", "蜜雪", "喜茶", "奈雪", "汉堡", "寿司",
-            "烘焙", "小吃", "外卖", "饿了么", "美团外卖"
-        )
-        val SHOPPING = listOf(
-            "超市", "便利", "商场", "百货", "购物", "旗舰店", "专营店", "店",
-            "淘宝", "天猫", "京东", "拼多多", "唯品会"
-        )
-        val TRANSPORT = listOf("滴滴", "打车", "出租", "地铁", "公交", "高铁", "火车", "加油", "停车", "航空", "机票")
-        val FUN = listOf("电影", "游戏", "娱乐", "KTV", "音乐", "视频", "网吧", "剧本", "密室")
-        val MEDICAL = listOf("药", "医院", "诊所", "体检", "口腔", "眼科")
-        val LIVING = listOf("话费", "宽带", "流量", "电费", "水费", "燃气", "物业", "快递")
     }
 }
 

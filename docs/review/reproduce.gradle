@@ -1,0 +1,6 @@
+// 仅在显式传 -I 时加载尚未修复的验收用例。
+gradle.beforeProject { project ->
+    project.pluginManager.withPlugin('com.android.application') {
+        project.android.sourceSets.test.java.srcDir(project.rootProject.file('docs/review/cases'))
+    }
+}

@@ -2,6 +2,7 @@ package com.azu.bookkeeper.data.local.db.dao
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import com.azu.bookkeeper.data.local.db.entity.ReimbursementEntity
@@ -26,4 +27,13 @@ interface ReimbursementDao {
 
     @Query("DELETE FROM reimbursements WHERE reimbursement_id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("SELECT * FROM reimbursements")
+    suspend fun getAll(): List<ReimbursementEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<ReimbursementEntity>): List<Long>
+
+    @Query("DELETE FROM reimbursements")
+    suspend fun deleteAll()
 }

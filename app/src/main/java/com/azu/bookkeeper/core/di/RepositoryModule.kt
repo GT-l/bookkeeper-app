@@ -7,6 +7,7 @@ import com.azu.bookkeeper.data.repository.BookRepositoryImpl
 import com.azu.bookkeeper.data.repository.BudgetRepositoryImpl
 import com.azu.bookkeeper.data.repository.CategoryRepositoryImpl
 import com.azu.bookkeeper.data.repository.ImportRepositoryImpl
+import com.azu.bookkeeper.data.repository.RecurringRepositoryImpl
 import com.azu.bookkeeper.data.repository.SettingsRepositoryImpl
 import com.azu.bookkeeper.data.repository.TagRepositoryImpl
 import com.azu.bookkeeper.domain.repository.AccountRepository
@@ -16,6 +17,7 @@ import com.azu.bookkeeper.domain.repository.BookRepository
 import com.azu.bookkeeper.domain.repository.BudgetRepository
 import com.azu.bookkeeper.domain.repository.CategoryRepository
 import com.azu.bookkeeper.domain.repository.ImportRepository
+import com.azu.bookkeeper.domain.repository.RecurringRepository
 import com.azu.bookkeeper.domain.repository.SettingsRepository
 import com.azu.bookkeeper.domain.repository.TagRepository
 import dagger.Binds
@@ -64,4 +66,8 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindBackupRepository(impl: BackupRepositoryImpl): BackupRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindRecurringRepository(impl: RecurringRepositoryImpl): RecurringRepository
 }

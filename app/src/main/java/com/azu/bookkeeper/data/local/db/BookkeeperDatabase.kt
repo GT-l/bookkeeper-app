@@ -6,6 +6,7 @@ import androidx.room.TypeConverters
 import com.azu.bookkeeper.data.local.db.dao.AccountDao
 import com.azu.bookkeeper.data.local.db.dao.AnnualBudgetDao
 import com.azu.bookkeeper.data.local.db.dao.BillDao
+import com.azu.bookkeeper.data.local.db.dao.BillTagCrossRefDao
 import com.azu.bookkeeper.data.local.db.dao.DebtDao
 import com.azu.bookkeeper.data.local.db.dao.InstallmentDao
 import com.azu.bookkeeper.data.local.db.dao.BookDao
@@ -18,6 +19,7 @@ import com.azu.bookkeeper.data.local.db.dao.PageTextAnnotationDao
 import com.azu.bookkeeper.data.local.db.dao.PageSignatureDao
 import com.azu.bookkeeper.data.local.db.dao.PlatformRegistryDao
 import com.azu.bookkeeper.data.local.db.dao.RecognitionFeedbackDao
+import com.azu.bookkeeper.data.local.db.dao.RecurringDao
 import com.azu.bookkeeper.data.local.db.dao.RefundDao
 import com.azu.bookkeeper.data.local.db.dao.ReimbursementDao
 import com.azu.bookkeeper.data.local.db.dao.RuleDao
@@ -45,6 +47,8 @@ import com.azu.bookkeeper.data.local.db.entity.PageTextAnnotationEntity
 import com.azu.bookkeeper.data.local.db.entity.PageSignatureEntity
 import com.azu.bookkeeper.data.local.db.entity.PlatformEntity
 import com.azu.bookkeeper.data.local.db.entity.RecognitionFeedbackEntity
+import com.azu.bookkeeper.data.local.db.entity.RecurringOccurrenceEntity
+import com.azu.bookkeeper.data.local.db.entity.RecurringTemplateEntity
 import com.azu.bookkeeper.data.local.db.entity.RefundEntity
 import com.azu.bookkeeper.data.local.db.entity.ReimbursementEntity
 import com.azu.bookkeeper.data.local.db.entity.TagEntity
@@ -81,7 +85,10 @@ import com.azu.bookkeeper.data.local.db.entity.UnknownPageEntity
         // v1.5.0：手动识屏页面学习
         ManualCapturePageEntity::class,
         // v1.5.1：页面文字逐行标注（失败兜底 / 记错了回灌）
-        PageTextAnnotationEntity::class
+        PageTextAnnotationEntity::class,
+        // v1.6.3：周期账单模板与发生记录分离（R04）
+        RecurringTemplateEntity::class,
+        RecurringOccurrenceEntity::class
     ],
     version = Constants.DATABASE_VERSION,
     exportSchema = false
@@ -132,4 +139,9 @@ abstract class BookkeeperDatabase : RoomDatabase() {
 
     // ---------- v1.5.1 页面文字逐行标注 ----------
     abstract fun pageTextAnnotationDao(): PageTextAnnotationDao
+
+    // ---------- v1.6.3 周期账单模板 / 发生记录 ----------
+    abstract fun recurringDao(): RecurringDao
+
+    abstract fun billTagCrossRefDao(): BillTagCrossRefDao
 }

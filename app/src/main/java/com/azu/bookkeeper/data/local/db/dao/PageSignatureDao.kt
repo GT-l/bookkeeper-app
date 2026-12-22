@@ -29,4 +29,7 @@ interface PageSignatureDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(signatures: List<PageSignatureEntity>)
+
+    @Query("DELETE FROM page_signatures")
+    suspend fun deleteAll()
 }

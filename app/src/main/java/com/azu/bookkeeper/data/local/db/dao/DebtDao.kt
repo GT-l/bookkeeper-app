@@ -2,6 +2,7 @@ package com.azu.bookkeeper.data.local.db.dao
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import com.azu.bookkeeper.data.local.db.entity.DebtEntity
@@ -33,4 +34,22 @@ interface DebtDao {
 
     @Insert
     suspend fun insertRepayment(repayment: DebtRepaymentEntity): Long
+
+    @Query("SELECT * FROM debts")
+    suspend fun getAll(): List<DebtEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(debts: List<DebtEntity>): List<Long>
+
+    @Query("DELETE FROM debts")
+    suspend fun deleteAll()
+
+    @Query("SELECT * FROM debt_repayments")
+    suspend fun getAllRepayments(): List<DebtRepaymentEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAllRepayments(items: List<DebtRepaymentEntity>): List<Long>
+
+    @Query("DELETE FROM debt_repayments")
+    suspend fun deleteAllRepayments()
 }

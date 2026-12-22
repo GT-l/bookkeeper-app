@@ -27,6 +27,7 @@ import com.azu.bookkeeper.domain.repository.AccountRepository
 import com.azu.bookkeeper.domain.repository.BillRepository
 import com.azu.bookkeeper.domain.repository.BookRepository
 import com.azu.bookkeeper.domain.repository.CategoryRepository
+import com.azu.bookkeeper.domain.repository.RecurringRepository
 import com.azu.bookkeeper.domain.repository.SettingsRepository
 import com.azu.bookkeeper.domain.usecase.bill.AddBillUseCase
 import com.azu.bookkeeper.domain.usecase.bill.UpdateBillUseCase
@@ -55,7 +56,8 @@ class BillEditViewModel @Inject constructor(
     private val categoryRepository: CategoryRepository,
     private val accountRepository: AccountRepository,
     private val settings: SettingsRepository,
-    private val annotationUseCase: PageTextAnnotationUseCase
+    private val annotationUseCase: PageTextAnnotationUseCase,
+    private val recurringRepository: RecurringRepository
 ) : ViewModel() {
 
     data class UiState(
@@ -92,7 +94,11 @@ class BillEditViewModel @Inject constructor(
         val selectedRemarkLines: List<String> = emptyList(),
         /** v1.5.3 沿用；v1.5.4：标注页选中的是软件现有用途（分类），这里存分类 id / 名称。 */
         val savedPurposeTagName: String = "",
-        val savedPurposeCategoryId: Long = 0L
+        val savedPurposeCategoryId: Long = 0L,
+        /** R08：编辑旧账单时的原始记录，保存时复制识别上下文与校对状态，避免重建 Bill 丢字段。 */
+        val originalBill: Bill? = null,
+        /** R04：周期截止时间；0 表示无截止日期（按本地日历持续生成）。 */
+        val cycleEndTime: Long = 0L
     )
 
     private val _uiState = MutableStateFlow(UiState(billTime = DateTimeUtils.nowMillis()))
@@ -161,8 +167,10 @@ class BillEditViewModel @Inject constructor(
                     remark = existing?.remark ?: prefill?.merchant.orEmpty(),
                     imagePaths = existing?.imagePaths ?: emptyList(),
                     cycleType = existing?.cycleType ?: CycleType.NONE,
+                    cycleEndTime = existing?.cycleEndTime ?: 0L,
                     source = existing?.source ?: prefill?.source ?: BillSource.MANUAL,
-                    fromCaptureEventId = prefill?.fromCaptureEventId
+                    fromCaptureEventId = prefill?.fromCaptureEventId,
+                    originalBill = existing
                 )
             }
 
@@ -317,21 +325,47 @@ class BillEditViewModel @Inject constructor(
         val state = _uiState.value
         if (state.isSaving || state.duplicateHandled) return
         val amountFen = Money.parse(state.amountText.replace(",", ""))
-        val bill = Bill(
-            billId = state.billId,
-            bookId = state.bookId,
-            billType = state.billType,
-            amountFen = amountFen ?: 0L,
-            categoryId = state.categoryId,
-            tagIds = emptyList(),
-            accountFrom = state.accountFrom,
-            accountTo = state.accountTo,
-            billTime = state.billTime,
-            remark = state.remark,
-            imagePaths = state.imagePaths,
-            cycleType = state.cycleType,
-            source = state.source
-        )
+        // R08：编辑旧账单时从原始记录复制不可编辑字段（来源包名、识别原文、截图路径、
+        // 抓取方式、OCR 置信度、创建时间等），只覆盖表单可编辑的字段，避免重建 Bill 把识别上下文清空。
+        val original = state.originalBill
+        val bill = if (original != null) {
+            original.copy(
+                billType = state.billType,
+                amountFen = amountFen ?: 0L,
+                categoryId = state.categoryId,
+                accountFrom = state.accountFrom,
+                accountTo = state.accountTo,
+                billTime = state.billTime,
+                remark = state.remark,
+                imagePaths = state.imagePaths,
+                cycleType = state.cycleType,
+                cycleEndTime = state.cycleEndTime,
+                // 校对状态由明确动作更新：用户主动改过自动入账账单后标记为已人工纠正；
+                // 其余状态保持不变（不把用户已确认/待校对重置）。
+                verifyStatus = if (original.verifyStatus == VerifyStatus.AUTO_PASSED) {
+                    VerifyStatus.USER_CORRECTED
+                } else {
+                    original.verifyStatus
+                }
+            )
+        } else {
+            Bill(
+                billId = state.billId,
+                bookId = state.bookId,
+                billType = state.billType,
+                amountFen = amountFen ?: 0L,
+                categoryId = state.categoryId,
+                tagIds = emptyList(),
+                accountFrom = state.accountFrom,
+                accountTo = state.accountTo,
+                billTime = state.billTime,
+                remark = state.remark,
+                imagePaths = state.imagePaths,
+                cycleType = state.cycleType,
+                cycleEndTime = state.cycleEndTime,
+                source = state.source
+            )
+        }
         addBillUseCase.validate(bill)?.let { error ->
             _uiState.update { it.copy(error = error.userMessage) }
             return
@@ -349,8 +383,14 @@ class BillEditViewModel @Inject constructor(
             }
             when (result) {
                 is Result.Success -> {
+                    val savedId = result.data
+                    // R04：保存成功后同步周期模板（新建/改周期/改金额/改账本都会更新模板；
+                    // 周期改为「不重复」则移除模板与尚未入账的登记）。
+                    runCatching {
+                        recurringRepository.syncFromBill(savedId, bill.copy(billId = savedId))
+                    }
                     _uiState.update { it.copy(isSaving = false) }
-                    onSaved(result.data)
+                    onSaved(savedId)
                 }
                 is Result.Error -> _uiState.update {
                     it.copy(isSaving = false, error = result.error.userMessage)

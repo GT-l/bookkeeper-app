@@ -203,7 +203,7 @@ fun BackupScreen(viewModel: BackupViewModel = hiltViewModel()) {
                                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                                     horizontalArrangement = Arrangement.End
                                 ) {
-                                    TextButton(onClick = { viewModel.onRestorePicked(backup.path) }) {
+                                    TextButton(onClick = { viewModel.onRestoreLocal(backup.path) }) {
                                         Text("恢复", style = MaterialTheme.typography.labelMedium)
                                     }
                                     TextButton(onClick = { share(context, backup.path) }) {
@@ -224,9 +224,10 @@ fun BackupScreen(viewModel: BackupViewModel = hiltViewModel()) {
     state.pendingRestorePath?.let { path ->
         ConfirmDialog(
             title = "确认恢复备份",
-            message = "恢复将覆盖当前全部账本、账单、分类与账户数据（文件名：${
+            message = "恢复将覆盖当前全部账本、账单、分类、账户及相关财务数据（文件名：${
                 state.pendingRestoreName.ifBlank { path }
-            }）。此操作不可撤销，建议先创建一份当前备份。",
+            }）。" + state.pendingRestoreSummary.let { if (it.isBlank()) "" else "\n\n$it" } +
+                "\n\n此操作不可撤销，建议先创建一份当前备份。备份使用本机密钥加密，只支持在当前安装环境恢复：卸载重装或更换设备后无法解密。",
             confirmText = "确认覆盖恢复",
             onConfirm = { viewModel.confirmRestore() },
             onDismiss = { viewModel.cancelRestore() }

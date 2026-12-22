@@ -9,6 +9,7 @@ import com.azu.bookkeeper.domain.model.ImportRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -70,7 +71,8 @@ class ImportCleaningTest {
     }
 
     @Test
-    fun `转账去重键不区分账户方向以外字段`() {
+    fun `转账去重键区分转入账户`() {
+        // R05：转入不同账户的两笔转账不是重复账单，去重键必须包含 accountTo。
         val transfer = Bill(
             bookId = 1L,
             billType = BillType.TRANSFER,
@@ -79,7 +81,10 @@ class ImportCleaningTest {
             accountTo = 12L,
             billTime = 1_700_000_000_000L
         )
-        assertEquals(transfer.dedupKey().asString(), transfer.copy(accountTo = 99L).dedupKey().asString())
+        assertNotEquals(
+            transfer.dedupKey().asString(),
+            transfer.copy(accountTo = 99L).dedupKey().asString()
+        )
     }
 
     // ---------- 缺陷复现：当前源码预期失败 ----------

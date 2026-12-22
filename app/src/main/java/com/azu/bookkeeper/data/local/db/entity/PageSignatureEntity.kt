@@ -4,6 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import kotlinx.serialization.Serializable
 
 /**
  * 页面签名表（v1.4.0 新增，Migration 2→3）。
@@ -25,6 +26,7 @@ import androidx.room.PrimaryKey
         Index(value = ["signature_id"], unique = true, name = "index_signature_id_unique")
     ]
 )
+@Serializable
 data class PageSignatureEntity(
     @PrimaryKey(autoGenerate = true)
     @ColumnInfo(name = "row_id")

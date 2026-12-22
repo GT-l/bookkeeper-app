@@ -208,7 +208,9 @@ class DuplicateDetector @Inject constructor(
         billTime = DateTimeUtils.truncateToSecond(candidate.billTime ?: 0L),
         amountFen = candidate.amountFen ?: 0L,
         accountFrom = candidate.accountId ?: 0L,
-        remark = candidate.merchant.normalizeRemark()
+        remark = candidate.merchant.normalizeRemark(),
+        billType = candidate.billType,
+        accountTo = 0L
     )
 
     private companion object {

@@ -4,11 +4,13 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import kotlinx.serialization.Serializable
 
 @Entity(
     tableName = "debt_repayments",
     indices = [Index(value = ["debt_id"], name = "index_debt_repayments_debt")]
 )
+@Serializable
 data class DebtRepaymentEntity(
     @PrimaryKey(autoGenerate = true)
     @ColumnInfo(name = "repayment_id") val repaymentId: Long = 0L,

@@ -4,6 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import kotlinx.serialization.Serializable
 
 /**
  * 页面文字标注表（v1.5.1 新增，Migration 6→7）。
@@ -26,6 +27,7 @@ import androidx.room.PrimaryKey
         Index(value = ["updated_at"], name = "index_page_text_annotations_updated_at")
     ]
 )
+@Serializable
 data class PageTextAnnotationEntity(
     /** PageFingerprint.of(packageName, rawText)，与 recognition_feedback / manual_capture_pages 共用口径。 */
     @PrimaryKey

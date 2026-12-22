@@ -49,11 +49,11 @@ db = read("app/src/main/java/com/azu/bookkeeper/data/local/db/BookkeeperDatabase
 db_module = read("app/src/main/java/com/azu/bookkeeper/core/di/DatabaseModule.kt")
 migrations_kt = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migrations.kt")
 
-check("T-VER-01 versionCode 68", "versionCode = 68" in gradle)
-check("T-VER-02 versionName 1.6.2", 'versionName = "1.6.2"' in gradle)
-check("T-VER-03 Release tag v1.6.2", "tag_name: v1.6.2" in workflow)
-check("T-VER-04 Release name 1.6.2", "少花点儿 v1.6.2" in workflow)
-check("T-VER-05 DATABASE_VERSION 9", "DATABASE_VERSION = 9" in constants)
+check("T-VER-01 versionCode 69", "versionCode = 69" in gradle)
+check("T-VER-02 versionName 1.6.3", 'versionName = "1.6.3"' in gradle)
+check("T-VER-03 Release tag v1.6.3", "tag_name: v1.6.3" in workflow)
+check("T-VER-04 Release name 1.6.3", "少花点儿 v1.6.3" in workflow)
+check("T-VER-05 DATABASE_VERSION 10", "DATABASE_VERSION = 10" in constants)
 check("T-VER-11 Migration 7→8 存在", os.path.isfile(
     "app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_7_8.kt"))
 m78 = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_7_8.kt")
@@ -80,6 +80,33 @@ check("T-VER-09 Migration_5_6 只新增 manual_capture_pages",
 check("T-VER-10 Migration_5_6 已注册",
       "MIGRATION_5_6" in db_module and "MIGRATION_5_6" in read(
           "app/src/main/java/com/azu/bookkeeper/core/di/DatabaseModule.kt"))
+
+check("T-VER-16 Migration 9→10 存在", os.path.isfile(
+    "app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_9_10.kt"))
+m910 = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_9_10.kt")
+check("T-VER-17 Migration 9→10 只新增周期模板/发生记录且已注册",
+      "CREATE TABLE IF NOT EXISTS recurring_templates" in m910
+      and "CREATE TABLE IF NOT EXISTS recurring_occurrences" in m910
+      and "ALTER TABLE" not in m910 and "DROP TABLE" not in m910
+      and "MIGRATION_9_10" in db_module)
+check("T-163-R02 备份快照版本 2 且覆盖财务关联表",
+      "BACKUP_VERSION = 2" in read("app/src/main/java/com/azu/bookkeeper/data/repository/BackupRepositoryImpl.kt")
+      and "refunds" in read("app/src/main/java/com/azu/bookkeeper/data/repository/BackupRepositoryImpl.kt")
+      and "validate(payload" in read("app/src/main/java/com/azu/bookkeeper/data/repository/BackupRepositoryImpl.kt"))
+check("T-163-R01 外部备份保留原文件名并支持丢弃临时副本",
+      "discardImportCandidate" in read("app/src/main/java/com/azu/bookkeeper/data/local/file/EncryptedFileDataSource.kt")
+      and "discardIncomingBackup" in read("app/src/main/java/com/azu/bookkeeper/data/local/file/BackupDataSource.kt"))
+check("T-163-R04 周期模板/发生记录与仓储已接线",
+      "RecurringTemplateEntity" in read("app/src/main/java/com/azu/bookkeeper/data/local/db/BookkeeperDatabase.kt")
+      and "syncFromBill" in read("app/src/main/java/com/azu/bookkeeper/ui/bill/BillEditViewModel.kt"))
+check("T-163-R08 编辑账单保留识别上下文",
+      "originalBill" in read("app/src/main/java/com/azu/bookkeeper/ui/bill/BillEditViewModel.kt")
+      and "sourcePackage" in read("app/src/main/java/com/azu/bookkeeper/ui/bill/BillEditViewModel.kt"))
+check("T-163-R09 分类关键词剥离导航文案",
+      "CHROME_PHRASES" in read("app/src/main/java/com/azu/bookkeeper/automation/classify/CategoryKeywordGuesser.kt"))
+check("T-163-R10 导出查询失败不写表",
+      "ExportTableBuilder" in read("app/src/main/java/com/azu/bookkeeper/ui/export/ExportViewModel.kt")
+      and os.path.isfile("app/src/main/java/com/azu/bookkeeper/ui/export/ExportTable.kt"))
 
 m23 = read("app/src/main/java/com/azu/bookkeeper/data/local/db/Migration_2_3.kt")
 check("T-MIG-01 Migration_2_3 创建 platform_registry",
@@ -638,10 +665,10 @@ check("T-153-PURPOSE-02 自动入账链路消费用途标签",
           "app/src/main/java/com/azu/bookkeeper/domain/usecase/bill/AutoRecordUseCase.kt")
       and "PurposeTagResolver.match" in read(
           "app/src/main/java/com/azu/bookkeeper/automation/capture/CaptureCoordinator.kt"))
-check("T-153-DOC-01 关于页标到 v1.6.2",
-      "v1.6.2 · 最新" in about and "v1.4.2 · 最新" not in about)
-check("T-153-DOC-02 README 标到 v1.6.2",
-      "当前版本 **v1.6.2**" in readme and "versionCode 68" in readme)
+check("T-153-DOC-01 关于页标到 v1.6.3",
+      "v1.6.3 · 最新" in about and "v1.6.2 · 最新" not in about)
+check("T-153-DOC-02 README 标到 v1.6.3",
+      "当前版本 **v1.6.3**" in readme and "versionCode 69" in readme)
 check("T-153-DOC-03 README 静态门禁命令已更新",
       "python3 scripts/verify_v1_4_2.py" in readme
       and "python3 scripts/verify_v1_3_39.py" not in readme)

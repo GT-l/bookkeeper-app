@@ -96,29 +96,55 @@ class PreviewImportUseCase @Inject constructor(
             options = options
         )
         val (accountId, accountName, needCreateAccount) = matchAccount(rawAccountFrom, accounts, options)
-        val (accountToId, accountToName, needCreateAccountTo) = if (billType == BillType.TRANSFER) {
+        var accountToId = 0L
+        var accountToName = ""
+        var needCreateAccountTo = false
+        if (billType == BillType.TRANSFER) {
             if (rawAccountTo.isBlank()) {
-                Triple(accountId, accountName, false)
+                // R06：缺失转入账户必须阻止导入，不能静默改成转出账户（自己转自己净额 0）。
+                if (error == null) error = com.azu.bookkeeper.domain.usecase.bill.BillValidation.MSG_TRANSFER_TARGET_MISSING
             } else {
-                matchAccount(rawAccountTo, accounts, options)
+                val matchedTo = matchTransferAccount(rawAccountTo, accounts, options)
+                accountToId = matchedTo.first
+                accountToName = matchedTo.second
+                needCreateAccountTo = matchedTo.third
             }
-        } else {
-            Triple(0L, "", false)
+        }
+        if (error == null && accountId <= 0L && !needCreateAccount) {
+            error = com.azu.bookkeeper.domain.usecase.bill.BillValidation.MSG_SELECT_ACCOUNT
+        }
+        if (error == null && billType == BillType.TRANSFER) {
+            val sameResolved = accountToId > 0L && accountToId == accountId
+            val samePending = accountToId <= 0L && accountId <= 0L &&
+                needCreateAccountTo && needCreateAccount &&
+                accountToName.trim().equals(accountName.trim(), ignoreCase = true)
+            if (sameResolved || samePending) {
+                error = com.azu.bookkeeper.domain.usecase.bill.BillValidation.MSG_TRANSFER_SAME_ACCOUNT
+            } else if (accountToId <= 0L && !needCreateAccountTo) {
+                error = "转入账户未匹配：$accountToName"
+            }
         }
 
         var duplicate = false
-        if (error == null) {
-            val dedupAccountId = if (accountId > 0L) accountId else accountName.hashCode().toLong()
+        // R05：关闭去重时不标记重复；去重字段统一为
+        // 账本 + 秒级时间 + 金额 + 方向 + 转出账户 + 转入账户 + 归一化备注。
+        if (error == null && options.dedupEnabled) {
+            val dedupFromId = accountDedupId(accountId, accountName)
+            val dedupToId = if (billType == BillType.TRANSFER) {
+                accountDedupId(accountToId, accountToName)
+            } else 0L
             val key = DedupKey(
                 bookId = options.bookId,
                 billTime = DateTimeUtils.truncateToSecond(time ?: 0L),
                 amountFen = amountFen,
-                accountFrom = dedupAccountId,
-                remark = remark.normalizeRemark()
+                accountFrom = dedupFromId,
+                remark = remark.normalizeRemark(),
+                billType = billType,
+                accountTo = dedupToId
             )
             if (!seenKeys.add(key.asString())) {
                 duplicate = true
-            } else if (options.dedupEnabled) {
+            } else {
                 duplicate = when (val found = billRepository.findDuplicate(key)) {
                     is Result.Success -> found.data != null
                     is Result.Error -> false // 去重查询失败不阻断导入，写入事务仍保证原子性
@@ -216,12 +242,46 @@ class PreviewImportUseCase @Inject constructor(
         return Triple(options.defaultAccountId, options.defaultAccountName, false)
     }
 
+    /**
+     * R06：转入账户未匹配时绝不回落到默认账户（可能恰好等于转出账户），
+     * 自动建账开启时标记待建，否则保留未解析状态交给错误提示阻止导入。
+     */
+    private fun matchTransferAccount(
+        rawName: String,
+        accounts: List<Account>,
+        options: PreviewOptions
+    ): Triple<Long, String, Boolean> {
+        val name = rawName.trim()
+        val matched = accounts.firstOrNull { it.name.equals(name, ignoreCase = true) }
+            ?: accounts.firstOrNull { it.name.contains(name) || name.contains(it.name) }
+        if (matched != null) return Triple(matched.accountId, matched.name, false)
+        return if (options.autoCreateMissing) {
+            Triple(0L, name, true)
+        } else {
+            Triple(0L, name, false)
+        }
+    }
+
+    /** 未建账户使用稳定负向临时身份，避免 hashCode 随进程/字段漂移导致批内去重漏判。 */
+    private fun accountDedupId(accountId: Long, accountName: String): Long {
+        if (accountId > 0L) return accountId
+        val normalized = accountName.trim().lowercase()
+        if (normalized.isEmpty()) return 0L
+        var hash = -3750763034362895579L // FNV-1a 64 offset basis
+        for (byte in normalized.toByteArray(Charsets.UTF_8)) {
+            hash = hash xor (byte.toLong() and 0xffL)
+            hash *= 1099511628211L
+        }
+        val positive = hash and Long.MAX_VALUE
+        return if (positive == 0L) -1L else -positive
+    }
+
     private fun buildSummary(rows: List<ImportRow>): ImportPreviewSummary = ImportPreviewSummary(
         totalRows = rows.size,
         validRows = rows.count { it.isImportable },
         failedRows = rows.count { it.isFailed && !it.skipped },
         skippedRows = rows.count { it.skipped },
-        duplicateRows = rows.count { it.duplicate },
+        duplicateRows = rows.count { it.isPendingDuplicate },
         balanceDeltaFen = rows.filter { it.isImportable && it.billType != BillType.TRANSFER }
             .sumOf { row ->
                 if (row.billType == BillType.INCOME) row.amountFen else -row.amountFen

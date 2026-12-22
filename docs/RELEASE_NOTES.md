@@ -1,8 +1,32 @@
-# 少花点儿 · 版本变更记录 — v1.6.2
+# 少花点儿 · 版本变更记录 — v1.6.3
 
 一款**完全本地离线**的 Android 原生记账应用。支持手动记账与多路自动捕获，数据经 SQLCipher 加密存储在本地，不联网、不上传、不收集任何个人信息。
 
-> 当前 tag `v1.6.2`，versionCode 68，数据库版本 9。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+> 当前 tag `v1.6.3`，versionCode 69，数据库版本 10。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+
+## v1.6.3
+
+按 v1.6.2 功能审查清单 R01–R10 逐项整改；数据库版本 9→10（只新增 `recurring_templates` / `recurring_occurrences` 两张表及索引，不改既有表结构）。
+
+- **备份与恢复（R01 / R02）**
+  - 本地备份列表「恢复」直接走只读校验（`inspectBackup`），不再把绝对路径交给 ContentResolver 导入；路径必须位于应用私有 `backups/` 或 `backup_import/` 目录内。
+  - 外部文件复制到独立临时目录 `backup_import/<uuid>/` 并保留原始文件名（`EncryptedFile` 以 `File.getName()` 为 AAD，旧版改名 `restored_...` 导致同一设备也解密失败）；校验失败 / 取消 / 恢复结束后 `discardImportedBackup` 清理临时副本。
+  - 备份格式 v2：同一 Room 读事务生成一致快照；新增账单标签关联、退款、报销、债务与还款、分期与还款记录、年度预算、周期模板与发生记录，以及平台注册表、页面签名、未知页面、识别反馈、手动识屏页面、页面文字标注；新增附件清单（路径 / 存在性 / 大小）。
+  - 恢复前校验：版本范围、主键重复、外键引用完整、每个账户 `balanceFen == initialBalanceFen + Σ流水净变动`；失败直接返回，不改数据库。
+  - 恢复在单事务内执行，异常整体回滚；v1 旧包兼容——只替换原有 12 张表，v2 新增表保持现状并在确认框与恢复结果中列出 `preservedSections`。备份只支持当前安装环境恢复（换机 / 卸载重装无法解密），确认框与关于页、README 已同步说明。
+- **账单编辑 / 删除与余额（R03）**：`updateWithBalanceTx` / `deleteWithBalanceTx` 在事务内读取旧账 + 条件写（影响行数必须为 1）+ 调整余额，冲突抛 `ConcurrentModificationException` 并映射为 `E_DB_CONFLICT`；`BillDao.update` 与 `deleteById` 返回受影响行数。
+- **周期账单（R04）**
+  - 新增 `RecurringTemplateEntity` / `RecurringOccurrenceEntity` / `RecurringDao` / `RecurringRepository(Impl)` / `RecurringSchedule`（纯本地日历推算）与 `Migration_9_10`（旧 `cycle_type != 0` 账单迁为停用模板）。
+  - `BillEditViewModel.save()` 成功后调用 `syncFromBill`；0 表示无截止日期；编辑页补充周期说明。
+  - `RecurringBillWorker` 改为调用 `generateDue`，扫描全部账本、按模板锚点补齐缺失日期、`(template_id, occurrence_date)` 唯一保证同日重跑不重复，生成账单 `cycleType=NONE`，失败写 `lastError` 并 `WorkResult.retry()`。
+- **导入（R05 / R06 / R07）**
+  - `DedupKey` 增加 `billType` 与 `accountTo`，`Bill.dedupKey().asString()`、`BillDao.findDuplicate`、预览与提交统一字段；`ImportRow.forcedKeep` 与自动 `duplicate` 分离，提交 / 批量写入不再二次吞掉手动保留行。
+  - `BillValidation` 共享手动与导入校验；预览对转账缺目标 / 同账户 / 未解析账户报错不可导入。
+  - 提交分类缓存键含账本 + 方向 + 规范化名称；批量写入返回 `BulkInsertOutcome`（已提交边界），`ImportReport` 增加 `failures`（带原始行号）与 `uncommittedRows`；`ImportViewModel.retryUncommitted()` 只重试未提交行，`confirmImport` 防整批重放；报告四类计数互斥且总和等于源行数（自检 `check`）。
+- **编辑保留识别来源（R08）**：`BillEditViewModel` 保存旧账单时从 `originalBill` 复制不可编辑字段（`sourcePackage` / `ocrRawText` / `captureType` / `captureImagePath` / `ocrConfidence` / `createAt` / 标签等），`verifyStatus` 仅在原为 `AUTO_PASSED` 且用户主动编辑后更新为 `USER_CORRECTED`。
+- **关键词分类（R09）**：`CategoryKeywordGuesser` 剥离导航文案、多字词计长度×2、单字计 1、首行商户 +2，并列最高返回 null。
+- **导出（R10）**：新增纯函数 `ExportTableBuilder`；`ExportViewModel` 查询失败返回并设置 `error`，不调用 `writeTable`；空区间提示已导出 0 条；`ExportScreen` 展示错误。
+- **测试**：新增 `RecurringScheduleTest`（10）、`BackupPayloadValidatorTest`（7）、`BillEditViewModelTest`（2），迁移 `docs/review/cases` 两项验收测试入常规源集并补强制保留端到端用例；全量 878 例通过。仍未执行的设备验证（Room 并发集成、真机备份往返 / 失败回滚、可控时钟 Worker）列在 `docs/review/README.md`。
 
 ## v1.6.2
 

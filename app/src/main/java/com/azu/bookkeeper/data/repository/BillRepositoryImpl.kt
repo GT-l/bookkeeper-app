@@ -98,14 +98,20 @@ class BillRepositoryImpl @Inject constructor(
 
     override suspend fun updateWithBalanceTx(bill: Bill): Result<Unit> = safeResult {
         withContext(ioDispatcher) {
-            val old = billDao.findById(bill.billId)
-                ?: throw IllegalArgumentException("bill ${bill.billId} not found")
-            val updated = bill.normalized().copy(
-                billId = bill.billId,
-                createAt = old.createAt
-            ).toEntity()
+            val normalized = bill.normalized()
+            // R03：旧值读取、条件更新（校验影响恰好 1 行）与余额差额调整全部放进同一个事务；
+            // 并发删除/改额交错时后到者读到旧值也只会影响 0 行 → 整体回滚，绝不二次调余额。
             database.withTransaction {
-                billDao.update(updated)
+                val old = billDao.findById(bill.billId)
+                    ?: throw java.util.ConcurrentModificationException("账单已被删除，请刷新后重试")
+                val updated = normalized.copy(
+                    billId = bill.billId,
+                    createAt = old.createAt
+                ).toEntity()
+                val affected = billDao.update(updated)
+                if (affected != 1) {
+                    throw java.util.ConcurrentModificationException("账单已被修改或删除，请刷新后重试")
+                }
                 applyDeltas(old.netDeltas().merge(updated.netDeltas(), reverseOld = true))
             }
         }
@@ -113,10 +119,15 @@ class BillRepositoryImpl @Inject constructor(
 
     override suspend fun deleteWithBalanceTx(billId: Long): Result<Unit> = safeResult {
         withContext(ioDispatcher) {
-            val old = billDao.findById(billId)
-                ?: throw IllegalArgumentException("bill $billId not found")
+            // R03：读旧账、条件删除与余额回滚同一事务；删除影响 0 行（并发已删）直接冲突，
+            // 绝不重复加回余额。
             database.withTransaction {
-                billDao.deleteById(billId)
+                val old = billDao.findById(billId)
+                    ?: throw java.util.ConcurrentModificationException("账单已被删除，请刷新后重试")
+                val affected = billDao.deleteById(billId)
+                if (affected != 1) {
+                    throw java.util.ConcurrentModificationException("账单已被删除，请刷新后重试")
+                }
                 applyDeltas(old.netDeltas().negated())
             }
         }
@@ -148,7 +159,9 @@ class BillRepositoryImpl @Inject constructor(
                 billTime = key.billTime,
                 amountFen = key.amountFen,
                 accountFrom = key.accountFrom,
-                remark = key.remark.normalizeRemark()
+                remark = key.remark.normalizeRemark(),
+                billType = key.billType.code,
+                accountTo = key.accountTo
             )?.toDomain()
         }
     }

@@ -203,6 +203,17 @@ fun ExportScreen(viewModel: ExportViewModel = hiltViewModel()) {
                 }
             }
 
+            state.error?.let { error ->
+                item {
+                    Text(
+                        text = error,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
+            }
+
             item {
                 CutePrimaryButton(
                     onClick = {

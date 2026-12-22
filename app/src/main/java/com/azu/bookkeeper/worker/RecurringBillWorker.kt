@@ -5,82 +5,31 @@ import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.ListenableWorker.Result as WorkResult
 import androidx.work.WorkerParameters
-import com.azu.bookkeeper.core.DateTimeUtils
-import com.azu.bookkeeper.core.getOrNull
-import com.azu.bookkeeper.domain.model.BillSource
-import com.azu.bookkeeper.domain.model.CycleType
-import com.azu.bookkeeper.domain.repository.BillRepository
-import com.azu.bookkeeper.domain.repository.BookRepository
-import com.azu.bookkeeper.domain.repository.SettingsRepository
+import com.azu.bookkeeper.core.Result as CoreResult
+import com.azu.bookkeeper.domain.repository.RecurringRepository
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
-import kotlinx.coroutines.flow.first
+import java.time.LocalDate
 
-/** 周期账单：每天扫描模板，命中当天则经 BillRepository 事务入口生成账单。 */
+/**
+ * 周期账单 Worker（R04）。
+ *
+ * 不再只扫默认账本、也不再要求 cycleEndTime > now：模板表里所有账本的启用模板都会被补跑，
+ * 缺失的周期按本地日历逐日补齐（唯一发生记录保证不重复），失败模板保留错误并触发重试。
+ */
 @HiltWorker
 class RecurringBillWorker @AssistedInject constructor(
     @Assisted context: Context,
     @Assisted workerParams: WorkerParameters,
-    private val billRepository: BillRepository,
-    private val bookRepository: BookRepository,
-    private val settings: SettingsRepository
+    private val recurringRepository: RecurringRepository
 ) : CoroutineWorker(context, workerParams) {
 
     override suspend fun doWork(): WorkResult {
-        val bookId = settings.defaultBookId.first().takeIf { it > 0L }
-            ?: bookRepository.findDefault().getOrNull()?.bookId
-            ?: return WorkResult.success()
-        val now = DateTimeUtils.nowMillis()
-        val dayStart = DateTimeUtils.startOfDay(now)
-        val dayEnd = DateTimeUtils.endOfDay(now)
-        val existing = billRepository.observeBills(bookId).first()
-        var created = 0
-
-        existing.filter { it.cycleType != CycleType.NONE && it.cycleEndTime > now }
-            .forEach { template ->
-                val occurrence = nextOccurrence(template.billTime, template.cycleType, dayStart, dayEnd)
-                    ?: return@forEach
-                val candidate = template.copy(billId = 0L, billTime = occurrence)
-                val duplicate = billRepository.findDuplicate(candidate.dedupKey()).getOrNull()
-                if (duplicate == null) {
-                    val added = billRepository.addWithBalanceTx(
-                        candidate.copy(
-                            billId = 0L,
-                            source = BillSource.MANUAL,
-                            createAt = 0L,
-                            updateAt = 0L
-                        )
-                    )
-                    // 用 isSuccess 属性判断，避免引用 androidx.work 同名嵌套类触发 RestrictedApi 误报
-                    if (added.isSuccess) created++
-                }
-            }
-        return WorkResult.success()
-    }
-
-    /** 从模板时间推进到 [dayStart]~[dayEnd] 窗口内的下一次发生时间。 */
-    private fun nextOccurrence(
-        templateTime: Long,
-        cycle: CycleType,
-        dayStart: Long,
-        dayEnd: Long
-    ): Long? {
-        var cursor = templateTime
-        repeat(MAX_ITERATIONS) {
-            if (cursor in dayStart..dayEnd) return cursor
-            if (cursor > dayEnd) return null
-            cursor = when (cycle) {
-                CycleType.DAILY -> DateTimeUtils.plusMonths(cursor, 0L) + 86_400_000L
-                CycleType.WEEKLY -> DateTimeUtils.plusMonths(cursor, 0L) + 7L * 86_400_000L
-                CycleType.MONTHLY -> DateTimeUtils.plusMonths(cursor, 1L)
-                CycleType.YEARLY -> DateTimeUtils.plusMonths(cursor, 12L)
-                CycleType.NONE -> return null
-            }
+        return when (val result = recurringRepository.generateDue(LocalDate.now())) {
+            is CoreResult.Success ->
+                if (result.data.failedTemplates > 0) WorkResult.retry() else WorkResult.success()
+            is CoreResult.Error -> WorkResult.retry()
+            CoreResult.Loading -> WorkResult.retry()
         }
-        return null
-    }
-
-    private companion object {
-        const val MAX_ITERATIONS = 500
     }
 }

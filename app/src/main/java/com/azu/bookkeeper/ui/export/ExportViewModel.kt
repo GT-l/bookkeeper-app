@@ -82,7 +82,9 @@ class ExportViewModel @Inject constructor(
         val customEnd: Long = DateTimeUtils.endOfMonth(DateTimeUtils.nowMillis()),
         val selectedFields: Set<String> = ExportField.ALL_VALUES.map { it.key }.toSet(),
         val exporting: Boolean = false,
-        val message: String? = null
+        val message: String? = null,
+        /** 读取 / 写入失败：可重试错误，与成功提示分开展示。 */
+        val error: String? = null
     ) {
         val selectedCount: Int get() = selectedFields.size
 
@@ -143,44 +145,72 @@ class ExportViewModel @Inject constructor(
             _uiState.update { it.copy(message = "请选择账本和至少一个导出字段") }
             return
         }
-        _uiState.update { it.copy(exporting = true, message = null) }
+        _uiState.update { it.copy(exporting = true, message = null, error = null) }
         viewModelScope.launch {
             val (start, end) = state.bounds
-            val bills = billRepository.findByTimeRange(state.bookId, start, end).getOrDefault(emptyList())
-            val categoryNames = (
-                categoryRepository.observeByBook(state.bookId, CategoryKind.EXPENSE).first() +
-                    categoryRepository.observeByBook(state.bookId, CategoryKind.INCOME).first()
-                ).associate { it.categoryId to it.name }
-            val accountNames = accountRepository.observeAll(state.bookId).first().associate { it.accountId to it.name }
+            // R10：查询失败绝不能降级成空列表去写表（会把目标文件覆盖成空表还提示成功）。
+            // 只有 Result.Success 才允许进入 writeTable；失败提示可重试，原文件保持不动。
+            val bills = when (val result = billRepository.findByTimeRange(state.bookId, start, end)) {
+                is Result.Success -> result.data
+                is Result.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            exporting = false,
+                            error = "读取账单失败：${result.error.userMessage}，请重试"
+                        )
+                    }
+                    return@launch
+                }
+                Result.Loading -> {
+                    _uiState.update { it.copy(exporting = false, error = "读取账单失败，请重试") }
+                    return@launch
+                }
+            }
+            val categoryNames = runCatching {
+                (
+                    categoryRepository.observeByBook(state.bookId, CategoryKind.EXPENSE).first() +
+                        categoryRepository.observeByBook(state.bookId, CategoryKind.INCOME).first()
+                    ).associate { it.categoryId to it.name }
+            }.getOrElse { throwable ->
+                _uiState.update {
+                    it.copy(
+                        exporting = false,
+                        error = "读取分类失败：${throwable.message ?: "请重试"}"
+                    )
+                }
+                return@launch
+            }
+            val accountNames = runCatching {
+                accountRepository.observeAll(state.bookId).first().associate { it.accountId to it.name }
+            }.getOrElse { throwable ->
+                _uiState.update {
+                    it.copy(
+                        exporting = false,
+                        error = "读取账户失败：${throwable.message ?: "请重试"}"
+                    )
+                }
+                return@launch
+            }
             val fields = ExportField.ALL_VALUES.filter { it.key in state.selectedFields }
-            val header = fields.map { it.label }
-            val rows = bills.map { bill -> fields.map { field -> cellOf(bill, field, categoryNames, accountNames) } }
+            val table = ExportTableBuilder.build(fields, bills, categoryNames, accountNames)
 
-            when (val result = importRepository.writeTable(uriString, state.format.fileKind, header, rows)) {
+            when (val result = importRepository.writeTable(uriString, state.format.fileKind, table.header, table.rows)) {
                 is Result.Success -> _uiState.update {
-                    it.copy(exporting = false, message = "已导出 ${rows.size} 条账单（${state.format.name}）")
+                    it.copy(
+                        exporting = false,
+                        error = null,
+                        message = if (table.rows.isEmpty()) {
+                            "已导出 0 条账单（所选时间范围内没有流水，表头已写入 ${state.format.name}）"
+                        } else {
+                            "已导出 ${table.rows.size} 条账单（${state.format.name}）"
+                        }
+                    )
                 }
                 is Result.Error -> _uiState.update {
-                    it.copy(exporting = false, message = result.error.userMessage)
+                    it.copy(exporting = false, error = "写入导出文件失败：${result.error.userMessage}，请重试")
                 }
                 Result.Loading -> Unit
             }
         }
-    }
-
-    private fun cellOf(
-        bill: Bill,
-        field: ExportField,
-        categoryNames: Map<Long, String>,
-        accountNames: Map<Long, String>
-    ): String = when (field) {
-        ExportField.TIME -> DateTimeUtils.format(bill.billTime, "yyyy-MM-dd HH:mm:ss")
-        ExportField.TYPE -> bill.billType.label
-        ExportField.AMOUNT -> Money.toYuan(bill.amountFen).toPlainString()
-        ExportField.CATEGORY -> categoryNames[bill.categoryId].orEmpty()
-        ExportField.ACCOUNT_FROM -> accountNames[bill.accountFrom].orEmpty()
-        ExportField.ACCOUNT_TO -> if (bill.billType == BillType.TRANSFER) accountNames[bill.accountTo].orEmpty() else ""
-        ExportField.REMARK -> bill.remark
-        ExportField.SOURCE -> bill.source.label
     }
 }

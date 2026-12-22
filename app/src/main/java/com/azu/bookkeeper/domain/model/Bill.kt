@@ -42,23 +42,32 @@ data class Bill(
 
     val isAdjustment: Boolean get() = source == BillSource.ADJUSTMENT
 
-    /** 统一去重键：账本 + 秒级时间 + 金额 + 账户 + 归一化备注（AC-6 / §8.2）。 */
+    /** 统一去重键：账本 + 秒级时间 + 金额 + 方向 + 转出账户 + 转入账户 + 归一化备注（R05）。 */
     fun dedupKey(): DedupKey = DedupKey(
         bookId = bookId,
         billTime = DateTimeUtils.truncateToSecond(billTime),
         amountFen = amountFen,
         accountFrom = accountFrom,
-        remark = remark.normalizeRemark()
+        remark = remark.normalizeRemark(),
+        billType = billType,
+        accountTo = accountTo
     )
 }
 
-/** 去重键；billTime 已在构造时按秒取整，DAO 直接等值匹配。 */
+/**
+ * 去重键；billTime 已在构造时按秒取整，DAO 直接等值匹配。
+ *
+ * v1.6.3（R05）：补齐收支方向与转入账户——同秒同额同账户的一收一支、以及
+ * 向两个不同账户的转账都不是重复账单。预览、提交与数据库查询共用这一份字段。
+ */
 data class DedupKey(
     val bookId: Long,
     val billTime: Long,
     val amountFen: Long,
     val accountFrom: Long,
-    val remark: String
+    val remark: String,
+    val billType: BillType = BillType.EXPENSE,
+    val accountTo: Long = 0L
 ) {
     /**
      * 稳定字符串键，供内存 LRU（双路捕获）与导入去重共用。
@@ -66,7 +75,7 @@ data class DedupKey(
      * 避免「超市  购物」与「超市 购物」被当成两条账单（QA F-07）。
      */
     fun asString(): String =
-        "$bookId|$billTime|$amountFen|$accountFrom|${remark.normalizeRemark().md5()}"
+        "$bookId|$billTime|$amountFen|${billType.code}|$accountFrom|$accountTo|${remark.normalizeRemark().md5()}"
 }
 
 /** 搜索 / 高级筛选条件（PRD §15）。 */

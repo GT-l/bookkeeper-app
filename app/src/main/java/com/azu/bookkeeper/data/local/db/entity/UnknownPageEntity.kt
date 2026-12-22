@@ -4,6 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import kotlinx.serialization.Serializable
 
 /**
  * 未知页面记录表（v1.4.0 新增，Migration 2→3）。
@@ -21,6 +22,7 @@ import androidx.room.PrimaryKey
         Index(value = ["event_time"], name = "index_unknown_time")
     ]
 )
+@Serializable
 data class UnknownPageEntity(
     @PrimaryKey(autoGenerate = true)
     @ColumnInfo(name = "row_id")

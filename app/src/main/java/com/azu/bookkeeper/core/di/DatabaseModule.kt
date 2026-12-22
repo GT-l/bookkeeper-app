@@ -15,6 +15,7 @@ import com.azu.bookkeeper.data.local.db.MIGRATION_5_6
 import com.azu.bookkeeper.data.local.db.MIGRATION_6_7
 import com.azu.bookkeeper.data.local.db.MIGRATION_7_8
 import com.azu.bookkeeper.data.local.db.MIGRATION_8_9
+import com.azu.bookkeeper.data.local.db.MIGRATION_9_10
 import com.azu.bookkeeper.data.local.db.dao.AccountDao
 import com.azu.bookkeeper.data.local.db.dao.AnnualBudgetDao
 import com.azu.bookkeeper.data.local.db.dao.BillDao
@@ -89,7 +90,8 @@ object DatabaseModule {
             MIGRATION_5_6,
             MIGRATION_6_7,
             MIGRATION_7_8,
-            MIGRATION_8_9
+            MIGRATION_8_9,
+            MIGRATION_9_10
         )
         .build()
 
@@ -155,4 +157,7 @@ object DatabaseModule {
 
     @Provides
     fun providePageTextAnnotationDao(database: BookkeeperDatabase): com.azu.bookkeeper.data.local.db.dao.PageTextAnnotationDao = database.pageTextAnnotationDao()
+
+    @Provides
+    fun provideRecurringDao(database: BookkeeperDatabase): com.azu.bookkeeper.data.local.db.dao.RecurringDao = database.recurringDao()
 }

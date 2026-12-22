@@ -29,8 +29,10 @@ object Constants {
      * v1.5.0 从 5 → 6：Migration_5_6 只新建 manual_capture_pages 表，
      * 记录「用户手动识屏的页面指纹 + 次数」，用于学习后在原页面自动触发记账。
      * 不改既有列、不重建表，账单与反馈数据完全不受影响。
+     * v1.6.3 从 9 → 10：Migration_9_10 新建 recurring_templates / recurring_occurrences，
+     * 把周期模板与发生账单分离（R04）；旧周期账单迁为 disabled 模板，不改 bills 结构。
      */
-    const val DATABASE_VERSION = 9
+    const val DATABASE_VERSION = 10
     const val DATABASE_KEY_PREF = "bk_db_key_prefs"
     const val DATABASE_KEY_ENTRY = "passphrase"
 
@@ -41,6 +43,8 @@ object Constants {
     // ---------- 文件目录 ----------
     const val DIR_CAPTURES = "captures"
     const val DIR_BACKUPS = "backups"
+    /** R01：外部备份文件先复制到独立临时目录并保留原文件名（EncryptedFile 以文件名为 AAD）。 */
+    const val DIR_BACKUP_IMPORT = "backup_import"
     const val DIR_IMPORTS = "imports"
     const val MAX_IMPORT_FILE_BYTES = 10L * 1024L * 1024L
 

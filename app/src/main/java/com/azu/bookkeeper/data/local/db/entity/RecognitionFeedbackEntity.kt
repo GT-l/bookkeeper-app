@@ -4,6 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import kotlinx.serialization.Serializable
 
 /**
  * 误报反馈记录表（v1.4.2 新增，Migration 3→4）。
@@ -14,6 +15,7 @@ import androidx.room.PrimaryKey
 @Entity(tableName = "recognition_feedback", indices = [
     Index("page_hash"), Index("signature_id"), Index("event_time")
 ])
+@Serializable
 data class RecognitionFeedbackEntity(
     @PrimaryKey(autoGenerate = true) val rowId: Long = 0L,
     @ColumnInfo(name = "page_hash") val pageHash: String,

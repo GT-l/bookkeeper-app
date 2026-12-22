@@ -4,6 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import kotlinx.serialization.Serializable
 
 /**
  * 手动识屏页面学习表（v1.5.0 新增，Migration 5→6）。
@@ -22,6 +23,7 @@ import androidx.room.PrimaryKey
         Index(value = ["last_seen_at"], name = "index_manual_capture_pages_last_seen_at")
     ]
 )
+@Serializable
 data class ManualCapturePageEntity(
     @PrimaryKey
     @ColumnInfo(name = "page_hash")

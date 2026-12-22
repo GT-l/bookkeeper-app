@@ -4,6 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import kotlinx.serialization.Serializable
 
 /**
  * 平台注册表（v1.4.0 新增，Migration 2→3）。
@@ -21,6 +22,7 @@ import androidx.room.PrimaryKey
         Index(value = ["enabled"], name = "index_platform_enabled")
     ]
 )
+@Serializable
 data class PlatformEntity(
     @PrimaryKey(autoGenerate = true)
     @ColumnInfo(name = "row_id")

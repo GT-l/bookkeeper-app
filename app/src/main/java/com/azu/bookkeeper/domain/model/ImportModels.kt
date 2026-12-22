@@ -242,13 +242,20 @@ data class ImportRow(
     val remark: String = "",
     val errorMessage: String? = null,
     val skipped: Boolean = false,
+    /** 自动检测命中重复（系统判定，不随用户「仍然导入」而清除）。 */
     val duplicate: Boolean = false,
+    /** R05：用户在预览页明确选择「仍然导入这一行」——独立于自动重复与跳过状态。 */
+    val forcedKeep: Boolean = false,
     val createCategory: Boolean = false,
     val createAccount: Boolean = false,
     val edited: Boolean = false
 ) {
     val isFailed: Boolean get() = errorMessage != null
-    val isImportable: Boolean get() = !isFailed && !skipped && !duplicate && billTime > 0L && amountFen > 0L
+    val isImportable: Boolean get() =
+        !isFailed && !skipped && (!duplicate || forcedKeep) && billTime > 0L && amountFen > 0L
+
+    /** 互斥归类：跳过 > 失败 > 重复（自动拦截且未手动保留）> 可导入。 */
+    val isPendingDuplicate: Boolean get() = !skipped && !isFailed && duplicate && !forcedKeep
 }
 
 /** 预览摘要（顶部统计卡片）。 */
@@ -299,7 +306,11 @@ data class ImportReport(
     val duplicateRows: Int = 0,
     val createdCategories: List<String> = emptyList(),
     val createdAccounts: List<String> = emptyList(),
-    val reportPath: String = ""
+    val reportPath: String = "",
+    /** R07：按原始行号记录的失败原因（解析失败、解析账户/分类失败、写入批次失败）。 */
+    val failures: List<ImportFailure> = emptyList(),
+    /** R07：尚未提交、可安全重试的行（已提交批次绝不出现在这里）。 */
+    val uncommittedRows: List<ImportRow> = emptyList()
 )
 
 /** 超过 10MB 上限：仓储层将其映射为 AppError.File(E_FILE_001)。 */

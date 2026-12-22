@@ -33,4 +33,13 @@ class CommitAcceptanceTest {
         fixture.submit(listOf(expense, income))
         assertEquals(listOf(11L, 12L), fixture.batches.flatten().map { it.categoryId })
     }
+
+    @Test fun forcedKeepDuplicateIsCommittedOnceAndPlainDuplicateSkipped() = runTest {
+        val kept = fixture.row(1).copy(duplicate = true, forcedKeep = true)
+        val dropped = fixture.row(2).copy(duplicate = true)
+        val report = fixture.submit(listOf(kept, dropped))
+        assertEquals(1, report.successRows)
+        assertEquals(1, report.duplicateRows)
+        assertEquals(listOf(kept.billTime), fixture.batches.flatten().map { it.billTime })
+    }
 }

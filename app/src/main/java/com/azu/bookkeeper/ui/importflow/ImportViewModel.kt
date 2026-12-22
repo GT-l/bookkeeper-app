@@ -125,7 +125,7 @@ class ImportViewModel @Inject constructor(
             get() = when (rowFilter) {
                 RowFilter.ALL -> rows
                 RowFilter.FAILED -> rows.filter { it.isFailed }
-                RowFilter.DUPLICATE -> rows.filter { it.duplicate }
+                RowFilter.DUPLICATE -> rows.filter { it.isPendingDuplicate }
                 RowFilter.SKIPPED -> rows.filter { it.skipped }
                 RowFilter.VALID -> rows.filter { it.isImportable }
             }
@@ -402,6 +402,7 @@ class ImportViewModel @Inject constructor(
                     remark = edit.remark,
                     errorMessage = error,
                     duplicate = if (error == null) false else row.duplicate,
+                    forcedKeep = if (error == null) false else row.forcedKeep,
                     edited = true
                 )
             }
@@ -472,9 +473,11 @@ class ImportViewModel @Inject constructor(
         state.copy(rows = updated, summary = summarize(updated))
     }
 
+    /** R05：自动检测重复与用户强制保留分离；这里只切换「仍然导入」标记，不改系统重复判定。 */
     fun toggleDuplicate(lineNo: Int) = _uiState.update { state ->
         val updated = state.rows.map { row ->
-            if (row.lineNo != lineNo) row else row.copy(duplicate = !row.duplicate)
+            if (row.lineNo != lineNo || !row.duplicate) row
+            else row.copy(forcedKeep = !row.forcedKeep)
         }
         state.copy(rows = updated, summary = summarize(updated))
     }
@@ -484,7 +487,8 @@ class ImportViewModel @Inject constructor(
     fun confirmImport() {
         val state = _uiState.value
         if (state.importing) return
-        _uiState.update { it.copy(importing = true, progress = 0, error = null, report = null) }
+        // R07：已经生成过报告时不允许整批重放（已提交行会重复入账），只能重试未提交行。
+        if (state.report != null) return
         val input = CommitImportInput(
             rows = state.rows,
             options = state.options,
@@ -492,17 +496,43 @@ class ImportViewModel @Inject constructor(
             sourceUri = state.fileUri,
             dedupEnabled = state.dedupEnabled
         )
+        launchCommit(input)
+    }
+
+    /** R07：只重试上一次报告中尚未提交的行，已提交批次绝不重发。 */
+    fun retryUncommitted() {
+        val state = _uiState.value
+        if (state.importing) return
+        val retryRows = state.report?.uncommittedRows.orEmpty()
+        if (retryRows.isEmpty()) return
+        val input = CommitImportInput(
+            rows = retryRows,
+            options = state.options,
+            templateId = state.selectedTemplateId,
+            sourceUri = state.fileUri,
+            dedupEnabled = state.dedupEnabled
+        )
+        launchCommit(input)
+    }
+
+    private fun launchCommit(input: CommitImportInput) {
+        _uiState.update { it.copy(importing = true, progress = 0, error = null, report = null) }
         viewModelScope.launch {
             when (val result = commitImport(input) { done, total ->
                 val percent = if (total > 0) (done * 100 / total).coerceIn(0, 100) else 100
                 _uiState.update { it.copy(progress = percent) }
             }) {
-                is Result.Success -> _uiState.update {
-                    it.copy(
+                is Result.Success -> _uiState.update { state ->
+                    val report = result.data
+                    state.copy(
                         importing = false,
                         progress = 100,
-                        report = result.data,
-                        message = "成功导入 ${result.data.successRows} 条账单"
+                        report = report,
+                        message = if (report.failedRows > 0) {
+                            "导入完成：成功 ${report.successRows} 条，失败 ${report.failedRows} 条"
+                        } else {
+                            "成功导入 ${report.successRows} 条账单"
+                        }
                     )
                 }
                 is Result.Error -> _uiState.update {
@@ -548,7 +578,7 @@ class ImportViewModel @Inject constructor(
         validRows = rows.count { it.isImportable },
         failedRows = rows.count { it.isFailed && !it.skipped },
         skippedRows = rows.count { it.skipped },
-        duplicateRows = rows.count { it.duplicate },
+        duplicateRows = rows.count { it.isPendingDuplicate },
         balanceDeltaFen = rows.filter { it.isImportable && it.billType != BillType.TRANSFER }
             .sumOf { if (it.billType == BillType.INCOME) it.amountFen else -it.amountFen }
     )

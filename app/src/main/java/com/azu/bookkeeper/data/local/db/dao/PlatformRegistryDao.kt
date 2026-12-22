@@ -26,4 +26,7 @@ interface PlatformRegistryDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(platforms: List<PlatformEntity>)
+
+    @Query("DELETE FROM platform_registry")
+    suspend fun deleteAll()
 }

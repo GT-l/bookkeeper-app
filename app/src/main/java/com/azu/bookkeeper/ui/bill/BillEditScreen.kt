@@ -301,6 +301,16 @@ fun BillEditScreen(
             ) {
                 Text("周期：${state.cycleType.label}")
             }
+            Text(
+                text = if (state.cycleType == CycleType.NONE) {
+                    "不重复：只记这一笔"
+                } else {
+                    "按周期自动记账：以本笔日期为起点按本地日历逐期生成，不设截止日期；改回「不重复」即停止"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp)
+            )
             DropdownMenu(expanded = cycleExpanded, onDismissRequest = { cycleExpanded = false }) {
                 CycleType.entries.forEach { type ->
                     DropdownMenuItem(

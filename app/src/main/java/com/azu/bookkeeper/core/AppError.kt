@@ -103,6 +103,11 @@ sealed class AppError(
             is SQLException -> Database(cause = throwable)
             is IOException -> File(cause = throwable)
             is SecurityException -> Permission(cause = throwable)
+            is java.util.ConcurrentModificationException -> Database(
+                code = "E_DB_CONFLICT",
+                userMessage = throwable.message ?: "数据已被其他操作修改，请刷新后重试",
+                cause = throwable
+            )
             is GeneralSecurityException -> File(
                 code = "E_FILE_003",
                 userMessage = "解密失败，文件可能已损坏",

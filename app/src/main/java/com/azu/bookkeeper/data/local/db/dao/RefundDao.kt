@@ -2,6 +2,7 @@ package com.azu.bookkeeper.data.local.db.dao
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import com.azu.bookkeeper.data.local.db.entity.RefundEntity
 import kotlinx.coroutines.flow.Flow
@@ -22,4 +23,13 @@ interface RefundDao {
 
     @Query("DELETE FROM refunds WHERE refund_id = :refundId")
     suspend fun deleteById(refundId: Long)
+
+    @Query("SELECT * FROM refunds")
+    suspend fun getAll(): List<RefundEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<RefundEntity>): List<Long>
+
+    @Query("DELETE FROM refunds")
+    suspend fun deleteAll()
 }

@@ -140,19 +140,23 @@ interface BillDao {
     suspend fun countExpenseBetween(bookId: Long, startMillis: Long, endMillis: Long): Int
 
     /**
-     * 全局去重键查询（架构 §4 关键契约）：
-     * 账本 + 秒级 bill_time + 金额分 + 转出账户 + 归一化备注。
+     * 全局去重键查询（架构 §4 关键契约，R05 起补齐方向与转入账户）：
+     * 账本 + 秒级 bill_time + 金额分 + 收支类型 + 转出账户 + 转入账户 + 归一化备注。
      */
     @Query(
         "SELECT * FROM bills WHERE book_id = :bookId AND bill_time = :billTime " +
-            "AND amount_fen = :amountFen AND account_from = :accountFrom AND remark = :remark LIMIT 1"
+            "AND amount_fen = :amountFen AND bill_type = :billType " +
+            "AND account_from = :accountFrom AND account_to = :accountTo " +
+            "AND remark = :remark LIMIT 1"
     )
     suspend fun findDuplicate(
         bookId: Long,
         billTime: Long,
         amountFen: Long,
         accountFrom: Long,
-        remark: String
+        remark: String,
+        billType: Int,
+        accountTo: Long
     ): BillEntity?
 
     /**
@@ -248,11 +252,13 @@ interface BillDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(bills: List<BillEntity>): List<Long>
 
+    /** R03：返回实际影响行数，调用方必须在事务内校验恰好为 1，否则回滚且不调整余额。 */
     @Update
-    suspend fun update(bill: BillEntity)
+    suspend fun update(bill: BillEntity): Int
 
+    /** R03：返回实际删除行数，0 表示并发下已被别的操作删掉，不得再次回滚余额。 */
     @Query("DELETE FROM bills WHERE bill_id = :billId")
-    suspend fun deleteById(billId: Long)
+    suspend fun deleteById(billId: Long): Int
 
     @Query("DELETE FROM bills WHERE book_id = :bookId")
     suspend fun deleteAllByBook(bookId: Long)

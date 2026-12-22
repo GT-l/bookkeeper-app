@@ -28,4 +28,13 @@ interface PageTextAnnotationDao {
 
     @Query("DELETE FROM page_text_annotations")
     suspend fun clearAll()
+
+    @Query("SELECT * FROM page_text_annotations")
+    suspend fun getAll(): List<PageTextAnnotationEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<PageTextAnnotationEntity>)
+
+    @Query("DELETE FROM page_text_annotations")
+    suspend fun deleteAll()
 }

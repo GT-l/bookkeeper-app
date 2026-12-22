@@ -53,6 +53,30 @@ fun ConfirmStep(viewModel: ImportViewModel) {
             if (report.createdAccounts.isNotEmpty()) {
                 Text("新建账户：${report.createdAccounts.joinToString("、")}")
             }
+            if (report.failures.isNotEmpty()) {
+                Text("失败明细（按原始行号）：", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 10.dp))
+                report.failures.take(8).forEach { failure ->
+                    Text(
+                        text = "第 ${failure.rowIndex} 行：${failure.reason}",
+                        color = ErrorRed,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+                if (report.failures.size > 8) {
+                    Text("…… 其余 ${report.failures.size - 8} 条见失败明细 CSV", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            if (report.uncommittedRows.isNotEmpty()) {
+                Text(
+                    text = "有 ${report.uncommittedRows.size} 行尚未提交（已提交的 ${report.successRows} 行不会重复导入）。",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+                OutlinedButton(
+                    onClick = { viewModel.retryUncommitted() },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                ) { Text("只重试未提交的 ${report.uncommittedRows.size} 行") }
+            }
             if (report.reportPath.isNotBlank()) {
                 Button(
                     onClick = { share(context, report.reportPath) },

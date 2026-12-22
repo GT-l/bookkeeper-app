@@ -26,4 +26,13 @@ interface UnknownPageDao {
 
     @Query("DELETE FROM unknown_pages WHERE review_status = :status")
     suspend fun deleteByStatus(status: String): Int
+
+    @Query("SELECT * FROM unknown_pages")
+    suspend fun getAll(): List<UnknownPageEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<UnknownPageEntity>): List<Long>
+
+    @Query("DELETE FROM unknown_pages")
+    suspend fun deleteAll()
 }

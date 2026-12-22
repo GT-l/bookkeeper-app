@@ -89,7 +89,11 @@ fun BillPreviewRow(
                     Text(text = row.errorMessage.orEmpty(), color = ExpenseRed, style = MaterialTheme.typography.labelSmall)
                 }
                 if (row.duplicate) {
-                    Text(text = "疑似重复，默认不导入", color = ExpenseRed, style = MaterialTheme.typography.labelSmall)
+                    Text(
+                        text = if (row.forcedKeep) "疑似重复 · 已选择仍然导入" else "疑似重复，默认不导入",
+                        color = if (row.forcedKeep) MaterialTheme.colorScheme.primary else ExpenseRed,
+                        style = MaterialTheme.typography.labelSmall
+                    )
                 }
             }
             TextButtonSmall(text = if (expanded) "收起" else "编辑", onClick = { expanded = !expanded })
@@ -179,7 +183,7 @@ fun BillPreviewRow(
             }
             if (row.duplicate) {
                 OutlinedButton(onClick = onForceImportDuplicate, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                    Text("仍然导入这一行")
+                    Text(if (row.forcedKeep) "取消保留（按重复跳过）" else "仍然导入这一行")
                 }
             }
         }

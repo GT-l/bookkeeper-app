@@ -33,4 +33,13 @@ interface ManualCapturePageDao {
             "WHERE last_seen_at < :beforeMs AND last_auto_at < :beforeMs"
     )
     suspend fun deleteStaleBefore(beforeMs: Long): Int
+
+    @Query("SELECT * FROM manual_capture_pages")
+    suspend fun getAll(): List<ManualCapturePageEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<ManualCapturePageEntity>)
+
+    @Query("DELETE FROM manual_capture_pages")
+    suspend fun deleteAll()
 }

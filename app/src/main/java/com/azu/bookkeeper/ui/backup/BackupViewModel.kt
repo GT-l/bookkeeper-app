@@ -11,6 +11,7 @@ import com.azu.bookkeeper.core.DateTimeUtils
 import com.azu.bookkeeper.core.Result
 import com.azu.bookkeeper.core.getOrDefault
 import com.azu.bookkeeper.domain.repository.BackupFileInfo
+import com.azu.bookkeeper.domain.repository.BackupInspection
 import com.azu.bookkeeper.domain.repository.BackupRepository
 import com.azu.bookkeeper.domain.repository.SettingsRepository
 import com.azu.bookkeeper.domain.usecase.backup.BackupUseCase
@@ -43,6 +44,10 @@ class BackupViewModel @Inject constructor(
         val lastBackupAt: Long = 0L,
         val pendingRestorePath: String? = null,
         val pendingRestoreName: String = "",
+        /** R01：待恢复文件是否来自外部导入的临时副本（取消/失败要清理）。 */
+        val pendingRestoreImported: Boolean = false,
+        /** R01/R02：恢复前检查结果摘要，展示在确认弹窗里。 */
+        val pendingRestoreSummary: String = "",
         val busy: Boolean = false,
         val message: String? = null
     )
@@ -84,16 +89,22 @@ class BackupViewModel @Inject constructor(
         }
     }
 
-    /** SAF 选中的备份先复制进私有目录，再由用户二次确认覆盖。 */
-    fun onRestorePicked(uriString: String) {
+    /**
+     * R01：本地备份列表的「恢复」——直接对私有目录内的原文件做只读检查，不走外部导入，
+     * 也不改名。检查（可解密/格式/版本/关联与余额）通过后才弹覆盖确认。
+     */
+    fun onRestoreLocal(path: String) {
+        if (_uiState.value.busy) return
         _uiState.update { it.copy(busy = true, message = null) }
         viewModelScope.launch {
-            when (val result = backupRepository.importBackupFile(uriString)) {
+            when (val result = backupRepository.inspectBackup(path)) {
                 is Result.Success -> _uiState.update {
                     it.copy(
                         busy = false,
-                        pendingRestorePath = result.data,
-                        pendingRestoreName = java.io.File(result.data).name
+                        pendingRestorePath = path,
+                        pendingRestoreName = java.io.File(path).name,
+                        pendingRestoreImported = false,
+                        pendingRestoreSummary = formatInspection(result.data)
                     )
                 }
                 is Result.Error -> _uiState.update { it.copy(busy = false, message = result.error.userMessage) }
@@ -102,13 +113,69 @@ class BackupViewModel @Inject constructor(
         }
     }
 
-    fun confirmRestore() {
-        val path = _uiState.value.pendingRestorePath ?: return
-        _uiState.update { it.copy(busy = true, message = null, pendingRestorePath = null) }
+    /**
+     * R01：SAF 选中的外部备份先复制到独立临时目录（保留原文件名，EncryptedFile 的 AAD
+     * 就是文件名），解密/格式/版本检查通过才提示覆盖；失败立即清除临时副本，不动数据库。
+     */
+    fun onRestorePicked(uriString: String) {
+        if (_uiState.value.busy) return
+        _uiState.update { it.copy(busy = true, message = null) }
         viewModelScope.launch {
-            when (val result = restoreUseCase(path)) {
-                is Result.Success -> _uiState.update {
-                    it.copy(busy = false, message = "恢复完成，请重新启动 App 以刷新全部页面")
+            when (val imported = backupRepository.importBackupFile(uriString)) {
+                is Result.Success -> {
+                    val tempPath = imported.data
+                    when (val inspected = backupRepository.inspectBackup(tempPath)) {
+                        is Result.Success -> _uiState.update {
+                            it.copy(
+                                busy = false,
+                                pendingRestorePath = tempPath,
+                                pendingRestoreName = java.io.File(tempPath).name,
+                                pendingRestoreImported = true,
+                                pendingRestoreSummary = formatInspection(inspected.data)
+                            )
+                        }
+                        is Result.Error -> {
+                            backupRepository.discardImportedBackup(tempPath)
+                            _uiState.update { it.copy(busy = false, message = inspected.error.userMessage) }
+                        }
+                        Result.Loading -> Unit
+                    }
+                }
+                is Result.Error -> _uiState.update { it.copy(busy = false, message = imported.error.userMessage) }
+                Result.Loading -> Unit
+            }
+        }
+    }
+
+    fun confirmRestore() {
+        val state = _uiState.value
+        val path = state.pendingRestorePath ?: return
+        val imported = state.pendingRestoreImported
+        _uiState.update { it.copy(busy = true, message = null, pendingRestorePath = null, pendingRestoreSummary = "") }
+        viewModelScope.launch {
+            val result = restoreUseCase(path)
+            // 临时副本用完即删（无论成功失败）；私有备份列表里的原文件不动。
+            if (imported) backupRepository.discardImportedBackup(path)
+            when (result) {
+                is Result.Success -> {
+                    val outcome = result.data
+                    val extra = buildString {
+                        if (outcome.preservedSections.isNotEmpty()) {
+                            append("；这是旧版 v${outcome.fromVersion} 备份，未包含：")
+                            append(outcome.preservedSections.joinToString("、"))
+                            append("，这些数据保持现状")
+                        }
+                        if (outcome.missingAttachments > 0) {
+                            append("；有 ${outcome.missingAttachments} 个附件文件不在本机，无法随备份恢复")
+                        }
+                    }
+                    _uiState.update {
+                        it.copy(
+                            busy = false,
+                            message = "恢复完成（${outcome.restoredBooks} 个账本 / ${outcome.restoredBills} 笔账单 / " +
+                                "${outcome.restoredAccounts} 个账户）$extra。请重新启动 App 以刷新全部页面"
+                        )
+                    }
                 }
                 is Result.Error -> _uiState.update { it.copy(busy = false, message = result.error.userMessage) }
                 Result.Loading -> Unit
@@ -117,7 +184,30 @@ class BackupViewModel @Inject constructor(
         }
     }
 
-    fun cancelRestore() = _uiState.update { it.copy(pendingRestorePath = null) }
+    fun cancelRestore() {
+        val state = _uiState.value
+        val path = state.pendingRestorePath
+        val imported = state.pendingRestoreImported
+        _uiState.update {
+            it.copy(pendingRestorePath = null, pendingRestoreSummary = "", pendingRestoreImported = false)
+        }
+        if (path != null && imported) {
+            viewModelScope.launch { backupRepository.discardImportedBackup(path) }
+        }
+    }
+
+    private fun formatInspection(info: BackupInspection): String = buildString {
+        append("备份版本 v${info.version}")
+        if (info.exportedAt > 0L) append(" · 导出于 ${DateTimeUtils.format(info.exportedAt)}")
+        append("\n包含 ${info.books} 个账本 / ${info.bills} 笔账单 / ${info.accounts} 个账户 / ${info.categories} 个分类")
+        if (info.attachments > 0) {
+            append(" · 附件清单 ${info.attachments} 个")
+            if (info.missingAttachments > 0) append("（其中 ${info.missingAttachments} 个文件当前不在本机）")
+        }
+        if (info.missingSections.isNotEmpty()) {
+            append("\n注意：这是旧版备份，未包含 ${info.missingSections.joinToString("、")}；恢复时这些数据保持现状，不会被清空。")
+        }
+    }
 
     fun deleteBackup(path: String) {
         viewModelScope.launch {

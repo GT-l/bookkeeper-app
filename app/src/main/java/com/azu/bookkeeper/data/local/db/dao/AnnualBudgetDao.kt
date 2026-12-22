@@ -20,4 +20,13 @@ interface AnnualBudgetDao {
 
     @Query("DELETE FROM annual_budgets WHERE book_id = :bookId AND year = :year")
     suspend fun delete(bookId: Long, year: Int)
+
+    @Query("SELECT * FROM annual_budgets")
+    suspend fun getAll(): List<AnnualBudgetEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<AnnualBudgetEntity>): List<Long>
+
+    @Query("DELETE FROM annual_budgets")
+    suspend fun deleteAll()
 }

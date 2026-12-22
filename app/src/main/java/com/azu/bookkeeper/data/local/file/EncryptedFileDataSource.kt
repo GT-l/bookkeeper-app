@@ -99,4 +99,21 @@ class EncryptedFileDataSource @Inject constructor(
     fun capturesDirectory(): File = dirOf(Constants.DIR_CAPTURES)
 
     fun backupsDirectory(): File = dirOf(Constants.DIR_BACKUPS)
+
+    /** R01：外部备份的临时导入目录（每次导入建独立子目录，取消/失败整目录清理）。 */
+    fun importDirectory(): File = dirOf(Constants.DIR_BACKUP_IMPORT)
+
+    /** 删除导入临时副本（文件 + 空父目录）；只处理 importDirectory 下的文件，不碰私有备份列表。 */
+    fun discardImportCandidate(absolutePath: String): Boolean {
+        val file = File(absolutePath)
+        val root = importDirectory().canonicalFile
+        val canonical = runCatching { file.canonicalFile }.getOrNull() ?: return false
+        if (!canonical.path.startsWith(root.path + File.separator)) return false
+        val deleted = runCatching { canonical.delete() }.getOrDefault(false)
+        val parent = canonical.parentFile
+        if (parent != null && parent != root && (parent.listFiles()?.isEmpty() == true)) {
+            runCatching { parent.delete() }
+        }
+        return deleted
+    }
 }

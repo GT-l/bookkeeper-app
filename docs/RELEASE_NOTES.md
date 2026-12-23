@@ -1,8 +1,19 @@
-# 少花点儿 · 版本变更记录 — v1.7.0
+# 少花点儿 · 版本变更记录 — v1.7.1
 
 一款**完全本地离线**的 Android 原生记账应用。支持手动记账与多路自动捕获，数据经 SQLCipher 加密存储在本地，不联网、不上传、不收集任何个人信息。
 
-> 当前 tag `v1.7.0`，versionCode 70，数据库版本 10。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+> 当前 tag `v1.7.1`，versionCode 71，数据库版本 10。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+
+## v1.7.1
+
+无障碍识屏可靠性修复（合并 `fix/accessibility-bill-detection`，5a68cf2），**数据库版本仍为 10**，界面 / 动效同 v1.7.0，识别 / 记账 / 备份逻辑未改。
+
+- **扫描停摆**（`runtime/ScreenRecognitionScheduler.kt`、`service/PaymentAccessibilityService.kt`）：队列满时高优先级事件挤掉排队中的扫描后扫描标记未释放，后续扫描一直被拒；子任务取消可能让常驻协程退出。改为分别释放占位、隔离任务取消，旧会话结束回调不能关闭新会话。
+- **重绑误报**（`permission/AccessibilityHealth.kt`、`permission/PermissionGuide.kt`、`runtime/AutomationRuntimeController.kt`、`service/A11yWatchdogService.kt`、`ui/settings/CaptureDiagnosticsViewModel.kt`）：服务初始化、截图可用性与学习缓存 / 指纹手势分开判断；解绑与进程启动留 15 秒重绑观察期；「恢复识屏」重新尝试初始化或补排扫描，用户已暂停时保持暂停；诊断文案去掉「系统撤销授权 / 被撤销 N 次」等无依据归因。
+- **活动窗口隔离**（`capture/BillPagePolicy.kt` 新增、`service/PaymentAccessibilityService.kt`、`ui/quick/LightweightCapture.kt`、`ui/quick/QuickScreenCaptureRunner.kt`、`ui/quick/ShakeQuickAddService.kt`）：自动轮询 / 事件 / 重读只取活动窗口可见文本并核对事件包名与窗口编号；自绘页无根节点时仅当系统核实活动应用窗口与事件编号一致才允许截图 OCR 兜底；切窗口后丢弃过期结果；快捷识屏不再混合前后两页文字。
+- **实付金额**（`ocr/PaidAmount.kt` 新增、`dedup/MoneyKey.kt`、`ocr/PaymentTextAnalyzer.kt`）：实付 / 实际支付 / 实际扣款等标签只绑定紧跟的数字（最多跨一个换行），解析与去重统一优先取明确实付；零实付或多笔不同实付不自动入账、不猜原价。
+- **否定信号优先**（`capture/BillPagePolicy.kt`）：待付款 / 支付失败 / 已取消 / 聊天 / 通知栏 / 多笔列表等否定信号不能被付款结果类名或订单字段单独覆盖；标题晚于金额加载时不提前占用去重窗口；快捷入口缺凭据保留人工确认。
+- **验证**：新增 `BillPagePolicyTest` / `PaidAmountTest` / `ReaderRecoveryTest` 共 10 例；JVM 全量 105 类 888 例通过（0 失败 0 跳过）；Android Lint 0 错误 / 82 警告；真机验收清单见 `docs/review/ACCESSIBILITY_RECHECK.md`（未连真机，待实测）。
 
 ## v1.7.0
 

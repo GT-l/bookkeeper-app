@@ -1,5 +1,10 @@
 package com.azu.bookkeeper.ui.home
 
+import com.azu.bookkeeper.ui.common.SoftCard
+import androidx.compose.foundation.layout.height
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -198,6 +203,9 @@ fun HomeScreen(
                 onClick = { navController.navigate(Screen.Statistics.route) }
             )
 
+            // v1.7.2：近 7 日支出柱状条（方案 H 补齐），数据取自已加载日分组
+            WeekBarCard(dayGroups = groups)
+
             // A1：预算已常驻底部 Tab，这里不再重复放一个跳转入口
             ShortcutRow(
                 onAccounts = { navController.navigate(Screen.Accounts.route) },
@@ -381,5 +389,87 @@ private fun ShortcutItem(
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(top = 4.dp)
         )
+    }
+}
+
+/** v1.7.2：首页近 7 日支出柱状条（方案 H 补齐），默认按日分组数据生长。 */
+@Composable
+private fun WeekBarCard(dayGroups: List<HomeViewModel.DayGroup>) {
+    val days = remember(dayGroups) {
+        val byStart = dayGroups.associate { it.dayStart to it.expenseFen }
+        val todayStart = DateTimeUtils.startOfDay(DateTimeUtils.nowMillis())
+        (6 downTo 0).map { offset ->
+            val start = todayStart - offset * 86_400_000L
+            start to (byStart[start] ?: 0L)
+        }
+    }
+    val maxFen = days.maxOfOrNull { it.second } ?: 0L
+    SoftCard(flat = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "近 7 日支出",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "合计 ${Money.format(days.sumOf { it.second })}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                days.forEachIndexed { index, (start, fen) ->
+                    val target = if (maxFen > 0L) (fen.toFloat() / maxFen).coerceIn(0.10f, 1f) else 0.10f
+                    var entered by remember { mutableStateOf(false) }
+                    LaunchedEffect(Unit) { entered = true }
+                    val barFraction by animateFloatAsState(
+                        targetValue = if (entered) target else 0f,
+                        animationSpec = tween(720, easing = FastOutSlowInEasing),
+                        label = "weekBar$index"
+                    )
+                    val isToday = index == days.lastIndex
+                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            contentAlignment = Alignment.BottomCenter
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height((48f * barFraction).coerceAtLeast(2f).dp)
+                                    .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 3.dp, bottomEnd = 3.dp))
+                                    .background(
+                                        if (isToday) {
+                                            Brush.verticalGradient(
+                                                listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
+                                            )
+                                        } else {
+                                            Brush.verticalGradient(
+                                                listOf(
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
+                                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f)
+                                                )
+                                            )
+                                        }
+                                    )
+                            )
+                        }
+                        Text(
+                            text = if (isToday) "今" else DateTimeUtils.format(start, "d"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isToday) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
     }
 }

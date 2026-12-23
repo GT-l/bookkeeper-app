@@ -1,5 +1,7 @@
 package com.azu.bookkeeper.ui.importflow.step
 
+import com.azu.bookkeeper.ui.common.CutePrimaryButton
+import com.azu.bookkeeper.ui.common.CuteOutlinedButton
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -110,7 +112,7 @@ fun PreviewStep(viewModel: ImportViewModel) {
                     )
                 }
             }
-            Button(onClick = { categoryMenu = true }, modifier = Modifier.padding(start = 8.dp)) { Text("批量分类") }
+            CutePrimaryButton(onClick = { categoryMenu = true }, modifier = Modifier.padding(start = 8.dp)) { Text("批量分类") }
 
             androidx.compose.material3.DropdownMenu(
                 expanded = accountMenu,
@@ -127,8 +129,8 @@ fun PreviewStep(viewModel: ImportViewModel) {
                     )
                 }
             }
-            Button(onClick = { accountMenu = true }, modifier = Modifier.padding(start = 8.dp)) { Text("批量账户") }
-            OutlinedButton(onClick = { viewModel.batchSkip(true) }, modifier = Modifier.padding(start = 8.dp)) {
+            CutePrimaryButton(onClick = { accountMenu = true }, modifier = Modifier.padding(start = 8.dp)) { Text("批量账户") }
+            CuteOutlinedButton(onClick = { viewModel.batchSkip(true) }, modifier = Modifier.padding(start = 8.dp)) {
                 Text("批量跳过")
             }
         }

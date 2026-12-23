@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.ui.settings
 
+import com.azu.bookkeeper.ui.common.SoftCard
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -171,11 +172,7 @@ fun AutomationSettingsScreen(
                 .padding(16.dp)
         ) {
             // 能力说明固定文案（AC-13 / AC-8）
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer
-                )
-            ) {
+            SoftCard(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
                     Text(
                         stringResource(R.string.automation_capability_title),
@@ -384,12 +381,7 @@ fun AutomationSettingsScreen(
             // A3：快捷入口总览——只展示真实状态并导航，不重写任何入口的实现
             Text("快捷入口总览", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
             state.quickEntries.forEach { entry ->
-                Card(
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                    )
-                ) {
+                SoftCard(flat = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
                     Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                         Text(entry.name, style = MaterialTheme.typography.bodyMedium)
                         Text(

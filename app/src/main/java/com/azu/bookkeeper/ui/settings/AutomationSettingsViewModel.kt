@@ -325,6 +325,11 @@ class AutomationSettingsViewModel @Inject constructor(
         }
         automation.setSmsEnabled(enabled)
         SmsBroadcastReceiver.setEnabled(context, enabled)
+        // v1.7.2：短信接收器同时看总开关（enabled）与短信开关；用户单独打开短信识别时
+        // 顺手把总开关也打开，避免「短信识别已开但什么也收不到」的静默失效。
+        if (enabled && !automation.enabled.first()) {
+            setEnabled(true)
+        }
         refreshPermissions()
     }
 
@@ -336,6 +341,9 @@ class AutomationSettingsViewModel @Inject constructor(
         if (allGranted) {
             automation.setSmsEnabled(true)
             SmsBroadcastReceiver.setEnabled(context, true)
+            if (!automation.enabled.first()) {
+                setEnabled(true)
+            }
         } else {
             _uiState.update {
                 it.copy(message = "短信权限被拒绝，短信识别保持关闭；读屏 / 通知 / 截屏识别继续工作")

@@ -1,8 +1,22 @@
-# 少花点儿 · 版本变更记录 — v1.7.1
+# 少花点儿 · 版本变更记录 — v1.7.2
 
 一款**完全本地离线**的 Android 原生记账应用。支持手动记账与多路自动捕获，数据经 SQLCipher 加密存储在本地，不联网、不上传、不收集任何个人信息。
 
-> 当前 tag `v1.7.1`，versionCode 71，数据库版本 10。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+> 当前 tag `v1.7.2`，versionCode 72，数据库版本 10。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+
+## v1.7.2
+
+全界面补齐极光玻璃风格 + 短信识别修复 + 成功浮层错位修复，**数据库版本仍为 10**，识别 / 记账 / 备份核心逻辑未改。
+
+- **界面全量补齐**（38 个文件）：v1.7.0 仅覆盖 5 个核心页，本轮把剩余页面统一换成极光组件——搜索筛选（`SearchScreen`）、年度预算（`AnnualBudgetScreen`）、账单详情（`BillDetailScreen`）、日历趋势（`CalendarStatsScreen`）、资金往来 6 页（`FinanceHubScreen` / `ReimbursementsScreen` / `RefundsScreen` / `DebtsScreen` / `InstallmentsScreen` / `BatchAddScreen`）、`BookManageScreen` / `CategoryManageScreen` / `AccountListScreen` / `AccountEditScreen`、设置类（`NotificationSettingsScreen` / `AutomationSettingsScreen` / `CaptureDiagnosticsScreen` / `PermissionStatusCard` / `QuickGestureSettingsScreen`）、`ExportScreen` / `BackupScreen` / `AppLockScreen` / `ImportWizardScreen` 及 5 个步骤、`QuickConfirmActivity` / `TextAnnotationActivity`。全部改用 `SoftCard` 玻璃卡、`AuroraSelectPill` 渐变胶囊、`AnimatedMoney` 金额滚动、`AuroraLinearProgress` 进度生长与 `auroraSheen` 流光。
+- **方案缺项补齐**：首页新增「近 7 日支出」柱状条（`WeekBarCard`，入场逐根生长）；记一笔选中分类后展示「本月同类累计 / 占本月支出」进度条（`BillEditViewModel.refreshCategoryStats` 读当月真实账单）；轻确认弹窗换极光玻璃卡。
+- **成功浮层错位修复**（`OverlayVerifyView`）：粒子层在 `WRAP_CONTENT` 悬浮窗里用 `MATCH_PARENT` 被量成整屏高，把成功卡顶到屏幕上方；改为卡片容器显式 `LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)` + `SparkleBurstView.onMeasure` 跟随卡片尺寸。
+- **短信漏识别修复**（`BankSmsRule.kt`、`SmsCaptureParser.kt`、`AutomationSettingsViewModel.kt`）
+  - 开关联动：单独开「短信识别」时自动联动打开「启用自动记账」，避免接收器被总开关静默拦截。
+  - 白名单扩容：补广发 / 兴业 / 光大 / 华夏 / 北京 / 上海 / 宁波 / 浙商 / 渤海 / 恒丰 10 家短号；发件人 `+86 / 0086 / 86` 前缀归一；支持 `ICBC` / `CMBCHK` 等字母代码；`1069` 通道号仅正文点出银行名时放行。
+  - 关键词：新增「动账 / 转支 / 代扣 / 扣费 / 划扣 / 取现 / 取款 / 付款 / 透支 / 预授权」，移除「积分」硬排除（信用卡消费常附积分）。
+  - 金额：`labelledAmountRegex` 支持无小数与「元」后缀，新增 `yuanSuffixRegex` 兜底无标签的「xx 元」写法。
+- **验证**：`SmsCaptureParserTest` 新增 6 例（动账金额、国家码前缀、1069 通道校验、新增银行短号与无小数金额、积分不误杀、元后缀兜底）；全量单测 894 例 0 失败 0 跳过；静态门禁 289/289；真机视觉与短信实机链路待安装后验证。
 
 ## v1.7.1
 

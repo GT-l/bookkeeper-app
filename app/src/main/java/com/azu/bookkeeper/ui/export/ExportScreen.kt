@@ -1,5 +1,8 @@
 package com.azu.bookkeeper.ui.export
 
+import com.azu.bookkeeper.ui.common.AuroraSelectPill
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -100,18 +103,14 @@ fun ExportScreen(viewModel: ExportViewModel = hiltViewModel()) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             ExportRange.ALL_VALUES.take(5).forEach { range ->
-                                FilterChip(
+                                AuroraSelectPill(
+                                    text = range.label,
                                     selected = state.range == range,
-                                    onClick = { viewModel.setRange(range) },
-                                    label = { Text(range.label) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
+                                    onClick = { viewModel.setRange(range) }
                                 )
                             }
                         }
@@ -138,14 +137,10 @@ fun ExportScreen(viewModel: ExportViewModel = hiltViewModel()) {
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             ExportFormat.entries.forEach { format ->
-                                FilterChip(
+                                AuroraSelectPill(
+                                    text = format.name,
                                     selected = state.format == format,
-                                    onClick = { viewModel.setFormat(format) },
-                                    label = { Text(format.name) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
+                                    onClick = { viewModel.setFormat(format) }
                                 )
                             }
                         }

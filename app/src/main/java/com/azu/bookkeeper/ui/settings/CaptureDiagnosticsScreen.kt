@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.ui.settings
 
+import com.azu.bookkeeper.ui.common.CuteOutlinedButton
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -180,7 +181,7 @@ fun CaptureDiagnosticsScreen(
                         )
                     }
                     if (state.runtime != RuntimeDisplayState.READY) {
-                        OutlinedButton(
+                        CuteOutlinedButton(
                             onClick = { viewModel.recoverRecognition() },
                             modifier = Modifier.padding(top = 8.dp)
                         ) { Text("恢复识屏") }
@@ -195,7 +196,7 @@ fun CaptureDiagnosticsScreen(
 
             // v1.4.1：反馈只需要一个入口。旧版三个复制按钮（诊断 / 日志 / 全部）
             // 是包含关系，用户不知道点哪个；现在只留「复制全部」并提到首屏。
-            OutlinedButton(
+            CuteOutlinedButton(
                 onClick = {
                     copyText(
                         context, "识屏诊断与日志",
@@ -217,19 +218,14 @@ fun CaptureDiagnosticsScreen(
             ) { Text(if (showDiagnostics) "收起高级诊断" else "高级诊断（开发者）") }
 
             if (showDiagnostics) {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant
-                    ),
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
-                ) {
+                SoftCard(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
                     Column(Modifier.padding(12.dp)) {
                         Text(
                             diagText,
                             style = MaterialTheme.typography.bodySmall,
                             fontFamily = FontFamily.Monospace
                         )
-                        OutlinedButton(
+                        CuteOutlinedButton(
                             onClick = {
                                 copyText(context, "高级诊断", diagText)
                                 Toast.makeText(context, "高级诊断已复制", Toast.LENGTH_SHORT).show()
@@ -246,7 +242,7 @@ fun CaptureDiagnosticsScreen(
             ) { Text(if (showAdvanced) "收起高级操作" else "高级操作（截屏授权 / 通道恢复）") }
 
             if (showAdvanced) {
-                OutlinedButton(
+                CuteOutlinedButton(
                     onClick = {
                         viewModel.createCaptureIntent()?.let { authLauncher.launch(it) }
                             ?: Toast.makeText(context, "当前设备不支持截屏授权", Toast.LENGTH_SHORT).show()
@@ -254,15 +250,15 @@ fun CaptureDiagnosticsScreen(
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
                 ) { Text("授权截屏（仅 OCR 兜底需要）") }
                 // 可能触发本机 native 崩溃，必须由用户明确点击；已加熔断保护。
-                OutlinedButton(
+                CuteOutlinedButton(
                     onClick = { if (!state.running) viewModel.runSelfCheck() },
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                 ) { Text("真实截屏测试（可能崩溃，已加熔断）") }
-                OutlinedButton(
+                CuteOutlinedButton(
                     onClick = { viewModel.resetBreakers() },
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                 ) { Text("恢复截屏通道（清除熔断）") }
-                OutlinedButton(
+                CuteOutlinedButton(
                     onClick = {
                         copyText(context, "稳定运行设置", viewModel.stableRunGuideText())
                         Toast.makeText(context, "稳定运行说明已复制", Toast.LENGTH_SHORT).show()
@@ -272,12 +268,7 @@ fun CaptureDiagnosticsScreen(
             }
 
             // 识屏日志：开启识屏后自动记录全链路，复制即发给开发者定位
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant
-                ),
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
-            ) {
+            SoftCard(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
                 Column(Modifier.padding(12.dp)) {
                     Text("识屏日志", style = MaterialTheme.typography.titleSmall)
                     Text(
@@ -286,7 +277,7 @@ fun CaptureDiagnosticsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 2.dp)
                     )
-                    OutlinedButton(
+                    CuteOutlinedButton(
                         onClick = { viewModel.clearLog() },
                         modifier = Modifier.padding(top = 8.dp)
                     ) { Text("清空日志") }
@@ -303,12 +294,7 @@ fun CaptureDiagnosticsScreen(
 
             // 监督指示：自检进行中实时显示当前步骤（不是等全部跑完才反馈）
             if (state.running) {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer
-                    ),
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-                ) {
+                SoftCard(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -388,7 +374,7 @@ fun CaptureDiagnosticsScreen(
                         modifier = Modifier.padding(top = 4.dp)
                     )
                 }
-                OutlinedButton(
+                CuteOutlinedButton(
                     onClick = { viewModel.clearReport() },
                     modifier = Modifier.padding(top = 8.dp)
                 ) { Text("清除记录") }

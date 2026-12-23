@@ -1,5 +1,7 @@
 package com.azu.bookkeeper.ui.finance
 
+import com.azu.bookkeeper.ui.common.AuroraLinearProgress
+import com.azu.bookkeeper.ui.common.AnimatedMoney
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -136,6 +138,28 @@ fun InstallmentsScreen(vm: InstallmentsViewModel = hiltViewModel()) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
+                val active = state.plans.filter { !it.finished }
+                SoftCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text("进行中", style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${active.size} 笔", style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("每月合计", style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            AnimatedMoney(
+                                fen = active.sumOf { it.perPeriodFen },
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+            item {
                 SoftCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         CuteTextField(value = state.title, onValueChange = vm::setTitle,
@@ -171,12 +195,16 @@ fun InstallmentsScreen(vm: InstallmentsViewModel = hiltViewModel()) {
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                Text(Money.format(plan.totalFen), fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary)
+                                AnimatedMoney(
+                                    fen = plan.totalFen,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
-                            LinearProgressIndicator(
-                                progress = { if (plan.periods > 0) plan.paidPeriods.toFloat() / plan.periods else 0f },
-                                modifier = Modifier.fillMaxWidth().height(6.dp)
+                            AuroraLinearProgress(
+                                progress = if (plan.periods > 0) plan.paidPeriods.toFloat() / plan.periods else 0f,
+                                modifier = Modifier.fillMaxWidth(),
+                                height = 8.dp
                             )
                             Text("已还 ${plan.paidPeriods}/${plan.periods} 期${if (plan.finished) " · 已结清" else ""}",
                                 style = MaterialTheme.typography.labelSmall,

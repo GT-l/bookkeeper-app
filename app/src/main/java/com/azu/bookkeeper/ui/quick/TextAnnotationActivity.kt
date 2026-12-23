@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.ui.quick
 
+import com.azu.bookkeeper.ui.common.CuteTextField
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -371,12 +372,12 @@ private fun AnnotationScreen(
             onDismissRequest = { showAddPurpose = false },
             title = { Text("添加用途") },
             text = {
-                OutlinedTextField(
+                CuteTextField(
                     value = newPurposeName,
                     onValueChange = { newPurposeName = it },
-                    label = { Text("用途名称") },
-                    placeholder = { Text("例如：咖啡、打车、宠物") },
-                    singleLine = true
+                    label = "用途名称",
+                    placeholder = "例如：咖啡、打车、宠物",
+                    modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {

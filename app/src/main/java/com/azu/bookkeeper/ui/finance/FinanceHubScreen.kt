@@ -1,5 +1,12 @@
 package com.azu.bookkeeper.ui.finance
 
+import com.azu.bookkeeper.ui.common.SoftCard
+import com.azu.bookkeeper.ui.common.CuteOutlinedButton
+import com.azu.bookkeeper.ui.common.AuroraSelectPill
+import com.azu.bookkeeper.ui.common.AnimatedMoney
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +26,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -158,96 +166,114 @@ fun FinanceHubScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val allSelected = state.bills.isNotEmpty() && state.selectedIds.size == state.bills.size
+    val selectedAmount = state.bills.filter { it.billId in state.selectedIds }.sumOf { it.amountFen }
 
-    Scaffold(topBar = { AppTopBar("最近订单登记") }) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(padding)
-                .padding(16.dp)
+    Scaffold(topBar = { AppTopBar("最近订单登记", subtitle = "勾选订单，一键登记退款 / 报销") }) { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                "勾选最近订单，一键登记为退款或报销。退款生成回款账单；报销只登记待到账，不重复记账。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Row(modifier = Modifier.padding(top = 12.dp)) {
-                FilterChip(
-                    selected = state.type == FinanceRegisterType.REFUND,
-                    onClick = { viewModel.setType(FinanceRegisterType.REFUND) },
-                    label = { Text("登记为退款") }
-                )
-                FilterChip(
-                    selected = state.type == FinanceRegisterType.REIMBURSE,
-                    onClick = { viewModel.setType(FinanceRegisterType.REIMBURSE) },
-                    label = { Text("登记为报销") },
-                    modifier = Modifier.padding(start = 8.dp)
-                )
-            }
-
-            Row(modifier = Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = { viewModel.toggleAll() }) {
-                    Text(if (allSelected) "取消全选" else "全选")
-                }
-                Text(
-                    "已选 ${state.selectedIds.size} / ${state.bills.size}",
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(start = 12.dp)
-                )
-            }
-
-            CutePrimaryButton(
-                onClick = { viewModel.registerSelected() },
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-            ) {
-                Text(
-                    if (state.registering) {
-                        "登记中…"
-                    } else {
-                        "登记 ${state.selectedIds.size} 笔为${state.type.label}"
+            item {
+                SoftCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            "多选已入账订单，一键登记退款 / 报销。退款生成回款账单；报销只登记待到账，不重复记账。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column {
+                                Text("已选笔数", style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${state.selectedIds.size} / ${state.bills.size}",
+                                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("已选金额", style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                AnimatedMoney(
+                                    fen = selectedAmount,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AuroraSelectPill(
+                                text = "登记为退款",
+                                selected = state.type == FinanceRegisterType.REFUND,
+                                onClick = { viewModel.setType(FinanceRegisterType.REFUND) }
+                            )
+                            AuroraSelectPill(
+                                text = "登记为报销",
+                                selected = state.type == FinanceRegisterType.REIMBURSE,
+                                onClick = { viewModel.setType(FinanceRegisterType.REIMBURSE) }
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CuteOutlinedButton(onClick = { viewModel.toggleAll() }) {
+                                Text(if (allSelected) "取消全选" else "全选")
+                            }
+                            Text(
+                                "共 ${state.bills.size} 笔可登记",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 12.dp)
+                            )
+                        }
+                        CutePrimaryButton(
+                            onClick = { viewModel.registerSelected() },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                if (state.registering) "登记中…"
+                                else "登记 ${state.selectedIds.size} 笔为${state.type.label}"
+                            )
+                        }
+                        state.message?.let { message ->
+                            Text(message, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary)
+                        }
                     }
-                )
-            }
-
-            state.message?.let { message ->
-                Text(
-                    message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
+                }
             }
 
             if (state.bills.isEmpty()) {
-                Text(
-                    "当前账本还没有可登记的订单。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 24.dp)
-                )
-            }
-
-            state.bills.forEach { bill ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Checkbox(
-                        checked = bill.billId in state.selectedIds,
-                        onCheckedChange = { viewModel.toggle(bill.billId) }
+                item {
+                    Text(
+                        "当前账本还没有可登记的订单。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "${FinanceEntryFactory.subject(bill)}  ${Money.format(bill.amountFen)}",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Text(
-                            DateTimeUtils.formatDateHeader(bill.billTime),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                }
+            } else {
+                items(state.bills, key = { it.billId }) { bill ->
+                    SoftCard(
+                        flat = true,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = bill.billId in state.selectedIds,
+                                onCheckedChange = { viewModel.toggle(bill.billId) }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "${FinanceEntryFactory.subject(bill)}  ${Money.format(bill.amountFen)}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    DateTimeUtils.formatDateHeader(bill.billTime),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
             }

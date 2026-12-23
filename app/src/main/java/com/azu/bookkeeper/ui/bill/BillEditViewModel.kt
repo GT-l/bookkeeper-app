@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.ui.bill
 
+import kotlinx.coroutines.Job
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -76,6 +77,9 @@ class BillEditViewModel @Inject constructor(
         val imagePaths: List<String> = emptyList(),
         val cycleType: CycleType = CycleType.NONE,
         val source: BillSource = BillSource.MANUAL,
+        /** v1.7.2：选中分类后展示「本月同类累计」与「占本月支出」。 */
+        val categoryMonthFen: Long = 0L,
+        val monthExpenseFen: Long = 0L,
         val fromCaptureEventId: Long? = null,
         val error: String? = null,
         val isSaving: Boolean = false,
@@ -281,7 +285,34 @@ class BillEditViewModel @Inject constructor(
         }
     }
 
-    fun setCategory(id: Long) = _uiState.update { it.copy(categoryId = id) }
+    fun setCategory(id: Long) {
+        _uiState.update { it.copy(categoryId = id) }
+        refreshCategoryStats()
+    }
+
+    private var categoryStatsJob: Job? = null
+
+    /**
+     * v1.7.2：方案 E 补齐——选中分类后统计「本月同类累计 / 占本月支出」。
+     * 只读当月账单，异常静默归零，不影响表单保存。
+     */
+    private fun refreshCategoryStats() {
+        categoryStatsJob?.cancel()
+        val bookId = _uiState.value.bookId
+        val categoryId = _uiState.value.categoryId
+        if (bookId <= 0L) return
+        val zone = java.time.ZoneId.systemDefault()
+        val today = java.time.LocalDate.now(zone)
+        val start = today.withDayOfMonth(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1
+        categoryStatsJob = viewModelScope.launch {
+            val bills = runCatching { billRepository.findByTimeRange(bookId, start, end).getOrNull() }
+                .getOrNull().orEmpty().filter { it.billType == BillType.EXPENSE && it.categoryId > 0L }
+            val monthTotal = bills.sumOf { it.amountFen }
+            val sameCategory = if (categoryId > 0L) bills.filter { it.categoryId == categoryId }.sumOf { it.amountFen } else 0L
+            _uiState.update { it.copy(monthExpenseFen = monthTotal, categoryMonthFen = sameCategory) }
+        }
+    }
 
     fun setAccountFrom(id: Long) = _uiState.update { it.copy(accountFrom = id) }
 

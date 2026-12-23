@@ -1,5 +1,8 @@
 package com.azu.bookkeeper.ui.importflow.step
 
+import com.azu.bookkeeper.ui.common.SoftCard
+import com.azu.bookkeeper.ui.common.CutePrimaryButton
+import com.azu.bookkeeper.ui.common.CuteOutlinedButton
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -35,8 +38,8 @@ fun SourceStep(viewModel: ImportViewModel) {
     Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
         Text("预设模板", style = MaterialTheme.typography.titleMedium)
         presetTemplates.forEach { template ->
-            Card(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                Button(
+            SoftCard(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                CutePrimaryButton(
                     onClick = { viewModel.selectTemplate(template) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -51,15 +54,15 @@ fun SourceStep(viewModel: ImportViewModel) {
         }
 
         Text("自定义映射方案", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 20.dp))
-        OutlinedButton(
+        CuteOutlinedButton(
             onClick = { viewModel.selectCustom() },
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
         ) {
             Text(if (state.selectedSourceKey == ImportPresets.CUSTOM_KEY) "✓ ${PresetTemplates.CUSTOM.name}" else PresetTemplates.CUSTOM.name)
         }
         customTemplates.forEach { template ->
-            Card(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                Button(
+            SoftCard(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                CutePrimaryButton(
                     onClick = { viewModel.selectTemplate(template) },
                     modifier = Modifier.fillMaxWidth()
                 ) {

@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.ui.search
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -7,10 +8,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -28,6 +29,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import com.azu.bookkeeper.ui.common.AppTopBar
+import com.azu.bookkeeper.ui.common.AuroraSelectPill
+import com.azu.bookkeeper.ui.common.CuteOutlinedButton
 import com.azu.bookkeeper.ui.common.CuteTextField
 import com.azu.bookkeeper.domain.model.BillSource
 import com.azu.bookkeeper.domain.model.BillType
@@ -54,50 +57,55 @@ fun SearchScreen(
                 leadingEmoji = "🔍",
                 modifier = Modifier.fillMaxWidth()
             )
-            Row(modifier = Modifier.padding(top = 8.dp)) {
-                FilterChip(
+            Row(
+                modifier = Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)
+            ) {
+                AuroraSelectPill(
+                    text = "全部类型",
                     selected = state.typeFilter == null,
-                    onClick = { viewModel.setTypeFilter(null) },
-                    label = { Text("全部类型") }
+                    onClick = { viewModel.setTypeFilter(null) }
                 )
                 BillType.entries.forEach { type ->
-                    FilterChip(
+                    AuroraSelectPill(
+                        text = type.label,
                         selected = state.typeFilter == type,
-                        onClick = { viewModel.setTypeFilter(type) },
-                        label = { Text(type.label) },
-                        modifier = Modifier.padding(start = 6.dp)
+                        onClick = { viewModel.setTypeFilter(type) }
                     )
                 }
             }
-            Row(modifier = Modifier.padding(top = 8.dp)) {
-                FilterChip(
+            Row(
+                modifier = Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)
+            ) {
+                AuroraSelectPill(
+                    text = "全部来源",
                     selected = state.sourceFilter == null,
-                    onClick = { viewModel.setSourceFilter(null) },
-                    label = { Text("全部来源") }
+                    onClick = { viewModel.setSourceFilter(null) }
                 )
                 listOf(BillSource.MANUAL, BillSource.IMPORT, BillSource.AUTO_CAPTURE, BillSource.QUICK_MANUAL)
                     .forEach { source ->
-                        FilterChip(
+                        AuroraSelectPill(
+                            text = source.label,
                             selected = state.sourceFilter == source,
-                            onClick = { viewModel.setSourceFilter(source) },
-                            label = { Text(source.label) },
-                            modifier = Modifier.padding(start = 6.dp)
+                            onClick = { viewModel.setSourceFilter(source) }
                         )
                     }
             }
-            Row(modifier = Modifier.padding(top = 12.dp)) {
-                OutlinedButton(onClick = { viewModel.selectAll() }) {
+            Row(modifier = Modifier.padding(top = 12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                CuteOutlinedButton(onClick = { viewModel.selectAll() }) {
                     Text(if (state.selectedIds.size == state.results.size && state.results.isNotEmpty()) "取消全选" else "全选")
                 }
                 Text(
-                    text = "已选 ${state.selectedIds.size} / ${state.results.size}",
-                    modifier = Modifier.padding(start = 12.dp, top = 12.dp),
-                    style = MaterialTheme.typography.labelMedium
+                    text = "共 ${state.results.size} 笔 · 已选 ${state.selectedIds.size}",
+                    modifier = Modifier.padding(start = 12.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Row(modifier = Modifier.padding(top = 8.dp)) {
-                OutlinedButton(onClick = { showCategoryDialog = true }) { Text("批量改分类") }
-                OutlinedButton(
+                CuteOutlinedButton(onClick = { showCategoryDialog = true }) { Text("批量改分类") }
+                CuteOutlinedButton(
                     onClick = { viewModel.batchDelete() },
                     modifier = Modifier.padding(start = 6.dp)
                 ) { Text("批量删除") }

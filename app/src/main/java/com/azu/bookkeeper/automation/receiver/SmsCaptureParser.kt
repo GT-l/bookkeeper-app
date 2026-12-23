@@ -26,7 +26,7 @@ class SmsCaptureParser @Inject constructor(
      * @return 命中白名单且为支出类时返回结构化结果；验证码 / 营销 / 退款 / 非银行号返回 null。
      */
     fun parse(sender: String, body: String, arrivalMs: Long, accounts: List<Account>): ParsedSms? {
-        val bank = whitelist.matches(sender) ?: return null
+        val bank = whitelist.matches(sender, body) ?: return null
         if (!rules.filterBusinessType(body)) return null
 
         val amountFen = extractAmountFen(body)
@@ -75,6 +75,10 @@ class SmsCaptureParser @Inject constructor(
             Money.parse(raw)?.takeIf { it > 0L }?.let { return it }
         }
         rules.yuanAmountRegex.find(cleaned)?.groupValues?.get(1)?.let { raw ->
+            Money.parse(raw)?.takeIf { it > 0L }?.let { return it }
+        }
+        // v1.7.2：无「人民币」前缀、无小数点的写法（「消费100元」「扣款50元」）
+        rules.yuanSuffixRegex.find(cleaned)?.groupValues?.get(1)?.let { raw ->
             Money.parse(raw)?.takeIf { it > 0L }?.let { return it }
         }
         return null

@@ -1,5 +1,9 @@
 package com.azu.bookkeeper.ui.importflow
 
+import com.azu.bookkeeper.ui.common.CutePrimaryButton
+import com.azu.bookkeeper.ui.common.CuteOutlinedButton
+import com.azu.bookkeeper.ui.common.AuroraLinearProgress
+import com.azu.bookkeeper.ui.common.AppTopBar
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,11 +38,7 @@ fun ImportWizardScreen(viewModel: ImportViewModel = hiltViewModel()) {
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text("导入账单 · 步骤 ${state.stepIndex + 1}/5：${state.step.label}")
-                }
-            )
+            AppTopBar("导入账单", subtitle = "步骤 ${state.stepIndex + 1}/5 · ${state.step.label}")
         }
     ) { padding ->
         Column(
@@ -46,9 +46,10 @@ fun ImportWizardScreen(viewModel: ImportViewModel = hiltViewModel()) {
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            LinearProgressIndicator(
-                progress = { (state.stepIndex + 1) / 5f },
-                modifier = Modifier.fillMaxWidth()
+            AuroraLinearProgress(
+                progress = (state.stepIndex + 1) / 5f,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                height = 8.dp
             )
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -81,11 +82,11 @@ fun ImportWizardScreen(viewModel: ImportViewModel = hiltViewModel()) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (state.stepIndex > 0) {
-                        OutlinedButton(onClick = { viewModel.goBack() }, modifier = Modifier.weight(1f)) {
+                        CuteOutlinedButton(onClick = { viewModel.goBack() }, modifier = Modifier.weight(1f)) {
                             Text("上一步")
                         }
                     }
-                    Button(
+                    CutePrimaryButton(
                         onClick = { viewModel.goNext() },
                         enabled = state.canNext && !state.importing,
                         modifier = Modifier.weight(1f).padding(start = 8.dp)

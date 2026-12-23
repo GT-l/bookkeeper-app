@@ -41,6 +41,7 @@ import com.azu.bookkeeper.domain.repository.SettingsRepository
 import com.azu.bookkeeper.domain.usecase.stats.CompareResult
 import com.azu.bookkeeper.domain.usecase.stats.DaySummary
 import com.azu.bookkeeper.domain.usecase.stats.StatsEnhanceCalculator
+import com.azu.bookkeeper.ui.common.AnimatedMoney
 import com.azu.bookkeeper.ui.common.AppTopBar
 import com.azu.bookkeeper.ui.common.SoftCard
 import com.azu.bookkeeper.ui.theme.ExpenseRed
@@ -130,6 +131,32 @@ fun CalendarStatsScreen(vm: CalendarStatsViewModel = hiltViewModel()) {
                             androidx.compose.material3.TextButton(
                                 onClick = { vm.setMonth(state.month.plusMonths(1)); selectedDay = null }
                             ) { Text("下月 ›") }
+                        }
+                        val monthExpense = state.days.sumOf { it.expenseFen }
+                        val monthIncome = state.days.sumOf { it.incomeFen }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column {
+                                Text("本月支出", style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                AnimatedMoney(
+                                    fen = monthExpense,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = com.azu.bookkeeper.ui.theme.ExpenseRed,
+                                    modifier = Modifier.padding(top = 2.dp)
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("本月收入", style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                AnimatedMoney(
+                                    fen = monthIncome,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = com.azu.bookkeeper.ui.theme.IncomeGreen,
+                                    modifier = Modifier.padding(top = 2.dp)
+                                )
+                            }
                         }
                         CalendarGrid(state.days, selectedDay) { selectedDay = if (selectedDay == it) null else it }
                         selectedDay?.let { day ->

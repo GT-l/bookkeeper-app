@@ -1,5 +1,7 @@
 package com.azu.bookkeeper.ui.importflow.step
 
+import com.azu.bookkeeper.ui.common.CuteTextField
+import com.azu.bookkeeper.ui.common.CutePrimaryButton
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,14 +56,13 @@ fun MappingStep(viewModel: ImportViewModel) {
 
         Text("保存本次映射方案", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 20.dp))
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            OutlinedTextField(
+            CuteTextField(
                 value = state.templateNameInput,
                 onValueChange = viewModel::setTemplateName,
-                label = { Text("模板名称") },
-                singleLine = true,
+                label = "模板名称",
                 modifier = Modifier.weight(1f)
             )
-            Button(onClick = { viewModel.saveTemplate() }, modifier = Modifier.padding(start = 8.dp)) {
+            CutePrimaryButton(onClick = { viewModel.saveTemplate() }, modifier = Modifier.padding(start = 8.dp)) {
                 Text("保存")
             }
         }

@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.ui.importflow.step
 
+import com.azu.bookkeeper.ui.common.CutePrimaryButton
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
@@ -38,7 +39,7 @@ fun UploadStep(viewModel: ImportViewModel) {
     }
 
     Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-        Button(onClick = { picker.launch("*/*") }, modifier = Modifier.fillMaxWidth()) {
+        CutePrimaryButton(onClick = { picker.launch("*/*") }, modifier = Modifier.fillMaxWidth()) {
             Text("选择账单文件（.csv / .xlsx，≤10MB）")
         }
         if (state.fileName.isNotBlank()) {

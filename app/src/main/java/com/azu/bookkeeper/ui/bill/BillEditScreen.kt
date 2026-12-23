@@ -1,5 +1,7 @@
 package com.azu.bookkeeper.ui.bill
 
+import com.azu.bookkeeper.ui.common.AuroraLinearProgress
+import com.azu.bookkeeper.ui.common.AnimatedMoney
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -202,6 +204,42 @@ fun BillEditScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+
+            // v1.7.2：选中分类后的「本月同类累计」条（方案 E 补齐）
+            if (state.categoryId > 0L && state.monthExpenseFen > 0L) {
+                val catName = state.categories.firstOrNull { it.categoryId == state.categoryId }?.name.orEmpty()
+                val share = (state.categoryMonthFen * 100f / state.monthExpenseFen).coerceIn(0f, 100f)
+                SoftCard(modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "$catName 本月累计",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            AnimatedMoney(
+                                fen = state.categoryMonthFen,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        AuroraLinearProgress(
+                            progress = (state.categoryMonthFen.toFloat() / state.monthExpenseFen.toFloat()).coerceIn(0f, 1f),
+                            modifier = Modifier.fillMaxWidth(),
+                            height = 6.dp
+                        )
+                        Text(
+                            text = "占本月支出 ${"%.1f".format(share)}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

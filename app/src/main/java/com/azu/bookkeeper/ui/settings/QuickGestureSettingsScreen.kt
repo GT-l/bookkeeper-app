@@ -1,5 +1,9 @@
 package com.azu.bookkeeper.ui.settings
 
+import androidx.compose.foundation.layout.Arrangement
+import com.azu.bookkeeper.ui.common.SoftCard
+import com.azu.bookkeeper.ui.common.CutePrimaryButton
+import com.azu.bookkeeper.ui.common.AuroraSelectPill
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -108,21 +112,14 @@ fun QuickGestureSettingsScreen(
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.padding(top = 12.dp)
                 )
-                Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(ShakeActions.OPEN_FORM, ShakeActions.SCREEN_CAPTURE).forEach { action ->
-                        OutlinedButton(
+                        AuroraSelectPill(
+                            text = ShakeActions.label(action),
+                            selected = state.shakeAction == action,
                             onClick = { viewModel.setShakeAction(action) },
-                            modifier = Modifier.weight(1f).padding(end = 6.dp)
-                        ) {
-                            Text(
-                                ShakeActions.label(action),
-                                color = if (state.shakeAction == action) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                }
-                            )
-                        }
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
                 Text(
@@ -136,21 +133,14 @@ fun QuickGestureSettingsScreen(
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.padding(top = 14.dp)
                 )
-                Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ShakeSensitivity.ALL.forEach { level ->
-                        OutlinedButton(
+                        AuroraSelectPill(
+                            text = ShakeSensitivity.label(level),
+                            selected = state.shakeSensitivity == level,
                             onClick = { viewModel.setShakeSensitivity(level) },
-                            modifier = Modifier.weight(1f).padding(end = 6.dp)
-                        ) {
-                            Text(
-                                ShakeSensitivity.label(level),
-                                color = if (state.shakeSensitivity == level) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                }
-                            )
-                        }
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
                 Text(
@@ -162,18 +152,13 @@ fun QuickGestureSettingsScreen(
             }
 
             if (state.needsAccessibility) {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer
-                    ),
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
-                ) {
+                SoftCard(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
                     Column(Modifier.padding(16.dp)) {
                         Text(
                             "指纹手势需要「读屏服务」在系统中保持开启。摇一摇不用开无障碍。",
                             style = MaterialTheme.typography.bodySmall
                         )
-                        Button(
+                        CutePrimaryButton(
                             onClick = { systemSettingsLauncher.launch(viewModel.accessibilitySettingsIntent()) },
                             modifier = Modifier.padding(top = 8.dp)
                         ) { Text("去开启读屏服务") }

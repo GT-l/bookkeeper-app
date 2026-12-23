@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.ui.finance
 
+import com.azu.bookkeeper.ui.common.AnimatedMoney
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -142,6 +143,23 @@ fun RefundsScreen(vm: RefundsViewModel = hiltViewModel()) {
         ) {
             item {
                 SoftCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("退款记录", style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${state.refunds.size} 笔", style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold)
+                        }
+                        AnimatedMoney(
+                            fen = state.refunds.sumOf { it.amountFen },
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+            item {
+                SoftCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("原账单", style = MaterialTheme.typography.labelMedium)
                         state.sourceBills.takeLast(5).reversed().forEach { bill ->
@@ -208,8 +226,11 @@ fun RefundsScreen(vm: RefundsViewModel = hiltViewModel()) {
                                 Text(refund.reason.ifBlank { "退款" }, style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Text("-${Money.format(refund.amountFen)}", fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary)
+                            AnimatedMoney(
+                                fen = refund.amountFen,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
                     }
                 }

@@ -1,5 +1,9 @@
 package com.azu.bookkeeper.ui.finance
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import com.azu.bookkeeper.ui.common.AuroraSelectPill
+import com.azu.bookkeeper.ui.common.AnimatedMoney
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -313,6 +317,32 @@ fun ReimbursementsScreen(vm: ReimbursementsViewModel = hiltViewModel()) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
+                val pendingSum = state.items.filter { it.status == ReimburseStatus.PENDING }.sumOf { it.amountFen }
+                val submittedSum = state.items.filter { it.status == ReimburseStatus.SUBMITTED }.sumOf { it.amountFen }
+                val receivedSum = state.items.filter { it.status == ReimburseStatus.RECEIVED }.sumOf { it.amountFen }
+                SoftCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        listOf(
+                            "待提交" to pendingSum,
+                            "待到账" to submittedSum,
+                            "已到账" to receivedSum
+                        ).forEach { (label, fen) ->
+                            Column(horizontalAlignment = Alignment.Start) {
+                                Text(label, style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                AnimatedMoney(
+                                    fen = fen,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (label == "已到账") MaterialTheme.colorScheme.tertiary
+                                    else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(top = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            item {
                 SoftCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         CuteTextField(value = state.title, onValueChange = vm::setTitle,
@@ -333,12 +363,15 @@ fun ReimbursementsScreen(vm: ReimbursementsViewModel = hiltViewModel()) {
 
             item {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp).horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     listOf(-1 to "全部", 0 to "待提交", 1 to "待到账", 2 to "已到账", 3 to "已驳回").forEach { (code, label) ->
-                        FilterChip(selected = state.filter == code, onClick = { vm.setFilter(code) },
-                            label = { Text(label, style = MaterialTheme.typography.labelSmall) })
+                        AuroraSelectPill(
+                            text = label,
+                            selected = state.filter == code,
+                            onClick = { vm.setFilter(code) }
+                        )
                     }
                 }
             }
@@ -362,10 +395,10 @@ fun ReimbursementsScreen(vm: ReimbursementsViewModel = hiltViewModel()) {
                         }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(ReimburseTimeRange.entries.toList(), key = { it.name }) { range ->
-                                FilterChip(
+                                AuroraSelectPill(
+                                    text = "整${range.label}时间",
                                     selected = state.timeRange == range,
-                                    onClick = { vm.setTimeRange(range) },
-                                    label = { Text("整${range.label}时间", style = MaterialTheme.typography.labelSmall) }
+                                    onClick = { vm.setTimeRange(range) }
                                 )
                             }
                             item {
@@ -375,12 +408,12 @@ fun ReimbursementsScreen(vm: ReimbursementsViewModel = hiltViewModel()) {
                         if (purposeChoices.isNotEmpty()) {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 items(purposeChoices, key = { it }) { purpose ->
-                                    FilterChip(
+                                    AuroraSelectPill(
+                                        text = "用途·$purpose",
                                         selected = state.purposeFilter == purpose,
                                         onClick = {
                                             vm.setPurposeFilter(if (state.purposeFilter == purpose) null else purpose)
-                                        },
-                                        label = { Text("用途·$purpose", style = MaterialTheme.typography.labelSmall) }
+                                        }
                                     )
                                 }
                             }
@@ -442,8 +475,11 @@ fun ReimbursementsScreen(vm: ReimbursementsViewModel = hiltViewModel()) {
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    Text(Money.format(item.amountFen), fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary)
+                                    AnimatedMoney(
+                                        fen = item.amountFen,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     if (item.status == ReimburseStatus.PENDING) {

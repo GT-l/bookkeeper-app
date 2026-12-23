@@ -1,5 +1,8 @@
 package com.azu.bookkeeper.ui.finance
 
+import com.azu.bookkeeper.ui.common.AuroraSelectPill
+import com.azu.bookkeeper.ui.common.AuroraLinearProgress
+import com.azu.bookkeeper.ui.common.AnimatedMoney
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -160,13 +163,41 @@ fun DebtsScreen(vm: DebtsViewModel = hiltViewModel()) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
+                val lendLeft = state.debts.filter { !it.finished && it.direction == DebtDirection.LEND }.sumOf { it.remainingFen }
+                val borrowLeft = state.debts.filter { !it.finished && it.direction == DebtDirection.BORROW }.sumOf { it.remainingFen }
+                SoftCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text("待收回 · 借出", style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            AnimatedMoney(
+                                fen = lendLeft,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("待归还 · 借入", style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            AnimatedMoney(
+                                fen = borrowLeft,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            item {
                 SoftCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(DebtDirection.BORROW, DebtDirection.LEND).forEach { d ->
-                                FilterChipCompat(
+                                AuroraSelectPill(
+                                    text = d.label,
                                     selected = state.direction == d.code,
-                                    label = d.label,
                                     onClick = { vm.setDirection(d.code) }
                                 )
                             }
@@ -205,12 +236,16 @@ fun DebtsScreen(vm: DebtsViewModel = hiltViewModel()) {
                                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
-                                Text(Money.format(debt.remainingFen), fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary)
+                                AnimatedMoney(
+                                    fen = debt.remainingFen,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
-                            LinearProgressIndicator(
-                                progress = { debt.settledPercent / 100f },
-                                modifier = Modifier.fillMaxWidth().height(6.dp)
+                            AuroraLinearProgress(
+                                progress = debt.settledPercent / 100f,
+                                modifier = Modifier.fillMaxWidth(),
+                                height = 8.dp
                             )
                             Text("已还 ${debt.settledPercent}% · ${debt.status.label}",
                                 style = MaterialTheme.typography.labelSmall,
@@ -239,8 +274,4 @@ fun DebtsScreen(vm: DebtsViewModel = hiltViewModel()) {
     }
 }
 
-@Composable
-private fun FilterChipCompat(selected: Boolean, label: String, onClick: () -> Unit) {
-    androidx.compose.material3.FilterChip(selected = selected, onClick = onClick,
-        label = { Text(label, style = MaterialTheme.typography.labelMedium) })
-}
+

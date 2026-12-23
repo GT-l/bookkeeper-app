@@ -39,6 +39,8 @@ import androidx.navigation.NavController
 import com.azu.bookkeeper.core.DateTimeUtils
 import com.azu.bookkeeper.core.Money
 import com.azu.bookkeeper.domain.model.BillType
+import com.azu.bookkeeper.ui.common.AnimatedMoney
+import com.azu.bookkeeper.ui.common.auroraSheen
 import com.azu.bookkeeper.ui.common.ConfirmDialog
 import com.azu.bookkeeper.ui.common.CuteOutlinedButton
 import com.azu.bookkeeper.ui.common.CutePrimaryButton
@@ -309,15 +311,17 @@ private fun BillHeroCard(
     timeText: String,
     accent: Color
 ) {
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(26.dp))
             .background(
                 Brush.linearGradient(
-                    listOf(accent.copy(alpha = 0.16f), MaterialTheme.colorScheme.surface)
+                    listOf(accent.copy(alpha = 0.18f), Color.White.copy(alpha = if (dark) 0.02f else 0.55f))
                 )
             )
+            .auroraSheen()
             .padding(20.dp)
     ) {
         Column {
@@ -339,8 +343,8 @@ private fun BillHeroCard(
                     )
                 }
             }
-            Text(
-                text = Money.format(amountFen),
+            AnimatedMoney(
+                fen = amountFen,
                 style = MaterialTheme.typography.displaySmall,
                 fontWeight = FontWeight.Bold,
                 color = if (amountFen == 0L) MaterialTheme.colorScheme.error else accent,

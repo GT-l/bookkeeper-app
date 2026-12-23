@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -36,7 +35,9 @@ import com.azu.bookkeeper.domain.repository.BillRepository
 import com.azu.bookkeeper.domain.repository.SettingsRepository
 import com.azu.bookkeeper.domain.usecase.finance.SaveAnnualBudgetUseCase
 import com.azu.bookkeeper.domain.usecase.stats.StatsEnhanceCalculator
+import com.azu.bookkeeper.ui.common.AnimatedMoney
 import com.azu.bookkeeper.ui.common.AppTopBar
+import com.azu.bookkeeper.ui.common.AuroraLinearProgress
 import com.azu.bookkeeper.ui.common.CutePrimaryButton
 import com.azu.bookkeeper.ui.common.CuteTextField
 import com.azu.bookkeeper.ui.common.SoftCard
@@ -127,15 +128,17 @@ fun AnnualBudgetScreen(vm: AnnualBudgetViewModel = hiltViewModel()) {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("${state.year} 年已花", style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            Money.format(state.spentFen),
+                        AnimatedMoney(
+                            fen = state.spentFen,
                             style = MaterialTheme.typography.displaySmall,
                             fontWeight = FontWeight.Bold,
                             color = if (state.over) ExpenseRed else MaterialTheme.colorScheme.primary
                         )
-                        LinearProgressIndicator(
-                            progress = { state.progress },
-                            modifier = Modifier.fillMaxWidth().height(8.dp)
+                        AuroraLinearProgress(
+                            progress = state.progress,
+                            color = if (state.over) ExpenseRed else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.fillMaxWidth(),
+                            height = 10.dp
                         )
                         Row(Modifier.fillMaxWidth()) {
                             Text(

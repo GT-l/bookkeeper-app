@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.ui.backup
 
+import com.azu.bookkeeper.ui.common.auroraSheen
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -78,6 +79,7 @@ fun BackupScreen(viewModel: BackupViewModel = hiltViewModel()) {
                         ),
                         shape = RoundedCornerShape(26.dp)
                     )
+                    .auroraSheen()
                     .padding(18.dp)
             ) {
                 Column {

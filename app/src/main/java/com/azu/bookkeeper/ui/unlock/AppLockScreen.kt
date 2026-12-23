@@ -1,5 +1,21 @@
 package com.azu.bookkeeper.ui.unlock
 
+import com.azu.bookkeeper.ui.common.CuteTextField
+import com.azu.bookkeeper.ui.common.CutePrimaryButton
+import com.azu.bookkeeper.ui.common.CuteOutlinedButton
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import com.azu.bookkeeper.ui.common.AppTopBar
 
 import android.content.Context
@@ -40,30 +56,81 @@ fun AppLockScreen(
     val context = LocalContext.current
     val activity = context as? FragmentActivity
 
-    Scaffold(topBar = { AppTopBar("应用锁") }) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp)) {
-            Text("请输入数字密码，或使用指纹 / 面容解锁")
-            OutlinedTextField(
+    Scaffold(topBar = { AppTopBar("应用锁", subtitle = "请输入数字密码，或使用指纹 / 面容解锁") }) { padding ->
+        Column(
+            modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(text = "🔒", fontSize = 28.sp)
+            }
+            Text(
+                text = "少花点儿",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 12.dp)
+            )
+            Text(
+                text = "数据只存在这台设备",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            Row(
+                modifier = Modifier.padding(top = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                repeat(6) { index ->
+                    Box(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (index < state.pinInput.length) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.outlineVariant
+                            )
+                    )
+                }
+            }
+            CuteTextField(
                 value = state.pinInput,
                 onValueChange = viewModel::setPinInput,
-                label = { Text("数字密码") },
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
+                label = "数字密码",
+                placeholder = "输入应用锁密码",
+                leadingEmoji = "🔑",
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword,
+                modifier = Modifier.fillMaxWidth().padding(top = 20.dp)
             )
             state.message?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+                Text(
+                    text = it,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
             }
-            Button(onClick = { viewModel.submitPin() }, modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) {
-                Text("解锁")
-            }
-            OutlinedButton(
+            CutePrimaryButton(
+                onClick = { viewModel.submitPin() },
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
+            ) { Text("解锁") }
+            CuteOutlinedButton(
                 onClick = {
                     if (activity != null) {
                         showBiometricPrompt(context, activity, onSuccess = viewModel::unlockByBiometric)
                     }
                 },
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
             ) { Text("使用生物识别") }
         }
     }

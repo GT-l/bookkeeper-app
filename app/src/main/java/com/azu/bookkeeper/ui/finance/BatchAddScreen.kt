@@ -1,5 +1,8 @@
 package com.azu.bookkeeper.ui.finance
 
+import com.azu.bookkeeper.ui.common.AuroraSelectPill
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -150,27 +153,27 @@ fun BatchAddScreen(vm: BatchAddViewModel = hiltViewModel()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("统一分类", style = MaterialTheme.typography.labelMedium)
                         Row(
-                            Modifier.fillMaxWidth(),
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            state.categories.take(6).forEach { c ->
-                                FilterChip(
+                            state.categories.take(8).forEach { c ->
+                                AuroraSelectPill(
+                                    text = c.name,
                                     selected = state.selectedCategory == c.categoryId,
-                                    onClick = { vm.setCategory(c.categoryId) },
-                                    label = { Text(c.name, style = MaterialTheme.typography.labelSmall) }
+                                    onClick = { vm.setCategory(c.categoryId) }
                                 )
                             }
                         }
                         Text("统一账户", style = MaterialTheme.typography.labelMedium)
                         Row(
-                            Modifier.fillMaxWidth(),
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            state.accounts.take(6).forEach { a ->
-                                FilterChip(
+                            state.accounts.take(8).forEach { a ->
+                                AuroraSelectPill(
+                                    text = a.name,
                                     selected = state.selectedAccount == a.accountId,
-                                    onClick = { vm.setAccount(a.accountId) },
-                                    label = { Text(a.name, style = MaterialTheme.typography.labelSmall) }
+                                    onClick = { vm.setAccount(a.accountId) }
                                 )
                             }
                         }

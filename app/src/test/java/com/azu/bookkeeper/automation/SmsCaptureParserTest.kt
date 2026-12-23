@@ -28,9 +28,10 @@ class SmsCaptureParserTest {
     fun `白名单短号与字母发件人`() {
         assertEquals("ICBC", whitelist.matches("95588")?.code)
         assertEquals("CMB", whitelist.matches("95555")?.code)
-        // 字母发件人需含「银行/bank/credit/card」才走正则兜底；纯 "ICBC" 不在白名单。
+        // 字母发件人：银行英文代码（ICBC / CMBCHK）或含「银行/bank/credit/card」都命中
         assertEquals("ICBCBANK", whitelist.matches("ICBCBANK")?.code)
-        assertNull(whitelist.matches("ICBC"))
+        assertEquals("ICBC", whitelist.matches("ICBC")?.code)
+        assertEquals("CMB", whitelist.matches("CMBCHK")?.code)
         assertNull(whitelist.matches("10086"))
         assertNull(whitelist.matches(""))
     }
@@ -169,5 +170,52 @@ class SmsCaptureParserTest {
         assertTrue(rules.balanceSegmentRegex.containsMatchIn("账户余额8888.88元"))
         // 既有 12 条用例直接断言 amountRegex，本字段必须保持不变
         assertEquals("1,234.56", rules.amountRegex.find("支出人民币¥1,234.56")?.groupValues?.get(1))
+    }
+
+    // ---------- v1.7.2：漏识别修复（动账关键词 / 发件人归一 / 无小数金额 / 积分不误杀） ----------
+
+    @Test
+    fun `v172 动账短信能识别金额`() {
+        val body = "【建设银行】您尾号1234账户12月23日10:22发生动账，金额50元，余额8888.88元"
+        val parsed = parser.parse("95533", body, 1L, emptyList())
+        assertEquals(5000L, parsed?.amountFen)
+        assertEquals("建设银行", parsed?.bankShort)
+    }
+
+    @Test
+    fun `v172 发件人带国家码前缀仍命中白名单`() {
+        assertEquals("ICBC", whitelist.matches("+8695588")?.code)
+        assertEquals("ICBC", whitelist.matches("008695588")?.code)
+        assertEquals("CCB", whitelist.matches("+86 95533")?.code)
+    }
+
+    @Test
+    fun `v172 1069通道号需正文点出银行才放行`() {
+        val body = "【建设银行】您尾号1234储蓄卡消费100元"
+        assertEquals("CCB", whitelist.matches("106980095533", body)?.code)
+        assertNull(whitelist.matches("106980095533", "会员营销活动通知"))
+    }
+
+    @Test
+    fun `v172 新增银行短号命中且无小数金额可解析`() {
+        assertEquals("CGB", whitelist.matches("95508")?.code)
+        assertEquals("CIB", whitelist.matches("95561")?.code)
+        assertEquals("CEB", whitelist.matches("95595")?.code)
+        val parsed = parser.parse("95508", "您尾号1234信用卡消费100元", 1L, emptyList())
+        assertEquals(10000L, parsed?.amountFen)
+        val parsed2 = parser.parse("95533", "您尾号1234储蓄卡代扣50元", 1L, emptyList())
+        assertEquals(5000L, parsed2?.amountFen)
+    }
+
+    @Test
+    fun `v172 带积分的真实消费不再被误杀`() {
+        assertTrue(rules.filterBusinessType("您尾号1234信用卡消费人民币100元，获得积分100分"))
+        assertFalse(rules.filterBusinessType("积分兑换活动开始了"))
+    }
+
+    @Test
+    fun `v172 无标签带元金额走元后缀兜底`() {
+        val parsed = parser.parse("95588", "您尾号1234账户动账50元", 1L, emptyList())
+        assertEquals(5000L, parsed?.amountFen)
     }
 }

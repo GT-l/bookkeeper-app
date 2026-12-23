@@ -1,5 +1,7 @@
 package com.azu.bookkeeper.ui.account
 
+import com.azu.bookkeeper.ui.common.auroraSheen
+import com.azu.bookkeeper.ui.common.AnimatedMoney
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -168,6 +170,7 @@ private fun AssetHero(state: AccountListViewModel.UiState) {
                     listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
                 )
             )
+            .auroraSheen()
             .padding(horizontal = 20.dp, vertical = 18.dp)
     ) {
         Column {
@@ -176,8 +179,8 @@ private fun AssetHero(state: AccountListViewModel.UiState) {
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f)
             )
-            Text(
-                text = state.netAssetText,
+            AnimatedMoney(
+                fen = state.totalBalanceFen,
                 style = MaterialTheme.typography.displaySmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onPrimary,
@@ -222,8 +225,8 @@ private fun AccountCard(account: Account, onCalibrate: () -> Unit, onEdit: () ->
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Text(
-                    text = Money.format(account.balanceFen),
+                AnimatedMoney(
+                    fen = account.balanceFen,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = if (negative) ExpenseRed else IncomeGreen

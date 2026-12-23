@@ -1,5 +1,13 @@
 package com.azu.bookkeeper.ui.account
 
+import com.azu.bookkeeper.ui.common.SoftCard
+import com.azu.bookkeeper.ui.common.CuteTextField
+import com.azu.bookkeeper.ui.common.CutePrimaryButton
+import com.azu.bookkeeper.ui.common.CuteOutlinedButton
+import com.azu.bookkeeper.ui.common.AppTopBar
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,89 +44,97 @@ fun AccountEditScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var typeExpanded by remember { mutableStateOf(false) }
 
-    Scaffold(topBar = { TopAppBar(title = { Text(if (state.accountId > 0L) "编辑账户" else "新增账户") }) }) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
-            OutlinedTextField(
-                value = state.name,
-                onValueChange = viewModel::setName,
-                label = { Text("账户名称") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedButton(onClick = { typeExpanded = true }, modifier = Modifier.padding(top = 8.dp)) {
-                Text("类型：${state.type.label}")
-            }
-            DropdownMenu(expanded = typeExpanded, onDismissRequest = { typeExpanded = false }) {
-                AccountType.entries.forEach { type ->
-                    DropdownMenuItem(
-                        text = { Text(type.label + if (type == AccountType.CREDIT_CARD) "（负债）" else "") },
-                        onClick = { viewModel.setType(type); typeExpanded = false }
-                    )
-                }
-            }
-            OutlinedTextField(
-                value = state.initialBalanceText,
-                onValueChange = viewModel::setInitialBalance,
-                label = { Text("初始余额（元，信用卡欠款填负数）") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
-            )
-            OutlinedTextField(
-                value = state.icon,
-                onValueChange = viewModel::setIcon,
-                label = { Text("图标（可选）") },
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
-            )
-            OutlinedTextField(
-                value = state.remark,
-                onValueChange = viewModel::setRemark,
-                label = { Text("备注（可选）") },
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
-            )
-            androidx.compose.foundation.layout.Row(
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                modifier = Modifier.padding(top = 8.dp)
-            ) {
-                Checkbox(checked = state.enabled, onCheckedChange = viewModel::setEnabled)
-                Text("启用（停用后不可选，历史账单保留）")
-            }
-
-            // 信用卡账单日 / 还款日：只对该类型有意义，其它类型隐藏，避免干扰
-            if (state.type == AccountType.CREDIT_CARD) {
-                Text(
-                    "账单日与还款日",
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.padding(top = 16.dp)
-                )
-                OutlinedTextField(
-                    value = state.billDayText,
-                    onValueChange = viewModel::setBillDay,
-                    label = { Text("账单日（1~28）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
-                )
-                OutlinedTextField(
-                    value = state.dueDayText,
-                    onValueChange = viewModel::setDueDay,
-                    label = { Text("还款日（1~28）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-                )
-                androidx.compose.foundation.layout.Row(
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                    modifier = Modifier.padding(top = 4.dp)
+    Scaffold(topBar = { AppTopBar(if (state.accountId > 0L) "编辑账户" else "新增账户", subtitle = "余额由账单自动汇总") }) { padding ->
+        androidx.compose.foundation.layout.Column(
+            modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp)
+        ) {
+            SoftCard(modifier = Modifier.fillMaxWidth()) {
+                androidx.compose.foundation.layout.Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)
                 ) {
-                    Checkbox(
-                        checked = state.reminderEnabled,
-                        onCheckedChange = viewModel::setReminderEnabled
+                    CuteTextField(
+                        value = state.name,
+                        onValueChange = viewModel::setName,
+                        label = "账户名称",
+                        placeholder = "例如 招商银行储蓄卡",
+                        leadingEmoji = "💳",
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    Text("临近还款日时提醒我")
+                    Spacer(modifier = Modifier.height(8.dp))
+                    CuteOutlinedButton(onClick = { typeExpanded = true }) {
+                        Text("类型：${state.type.label}")
+                    }
+                    DropdownMenu(expanded = typeExpanded, onDismissRequest = { typeExpanded = false }) {
+                        AccountType.entries.forEach { type ->
+                            DropdownMenuItem(
+                                text = { Text(type.label + if (type == AccountType.CREDIT_CARD) "（负债）" else "") },
+                                onClick = { viewModel.setType(type); typeExpanded = false }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    CuteTextField(
+                        value = state.initialBalanceText,
+                        onValueChange = viewModel::setInitialBalance,
+                        label = "初始余额（元，信用卡欠款填负数）",
+                        placeholder = "0.00",
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    CuteTextField(
+                        value = state.icon,
+                        onValueChange = viewModel::setIcon,
+                        label = "图标（可选）",
+                        placeholder = "💬 / 🏦 …",
+                        leadingEmoji = "🏷️",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    CuteTextField(
+                        value = state.remark,
+                        onValueChange = viewModel::setRemark,
+                        label = "备注（可选）",
+                        placeholder = "尾号 / 额度说明",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                        Checkbox(checked = state.enabled, onCheckedChange = viewModel::setEnabled)
+                        Text("启用（停用后不可选，历史账单保留）")
+                    }
+
+                    if (state.type == AccountType.CREDIT_CARD) {
+                        Text(
+                            "账单日与还款日",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.padding(top = 12.dp)
+                        )
+                        CuteTextField(
+                            value = state.billDayText,
+                            onValueChange = viewModel::setBillDay,
+                            label = "账单日（1~28）",
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        CuteTextField(
+                            value = state.dueDayText,
+                            onValueChange = viewModel::setDueDay,
+                            label = "还款日（1~28）",
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                            Checkbox(checked = state.reminderEnabled, onCheckedChange = viewModel::setReminderEnabled)
+                            Text("临近还款日时提醒我")
+                        }
+                    }
+                    state.message?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+                    }
                 }
             }
-            state.message?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
-            }
-            Button(
+            CutePrimaryButton(
                 onClick = { viewModel.save { navController.popBackStack() } },
                 modifier = Modifier.fillMaxWidth().padding(top = 20.dp)
             ) { Text("保存") }

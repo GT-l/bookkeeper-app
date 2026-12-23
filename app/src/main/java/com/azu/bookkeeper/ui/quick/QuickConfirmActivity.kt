@@ -1,5 +1,9 @@
 package com.azu.bookkeeper.ui.quick
 
+import com.azu.bookkeeper.ui.common.AnimatedMoney
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.border
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -262,15 +266,29 @@ private fun ConfirmCard(
             .clickable(interactionSource = noRipple, indication = null) { onDismiss() },
         contentAlignment = Alignment.Center
     ) {
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp,
-            shadowElevation = 14.dp,
+        // v1.7.2：极光玻璃卡（渐变 + 高光描边），替代旧纯色 Surface
+        val darkCard = androidx.compose.foundation.isSystemInDarkTheme()
+        val cardShape = RoundedCornerShape(28.dp)
+        Box(
             modifier = Modifier
                 .padding(horizontal = 24.dp)
                 .widthIn(max = 420.dp)
                 .fillMaxWidth()
+                .clip(cardShape)
+                .background(
+                    Brush.linearGradient(
+                        if (darkCard) {
+                            listOf(Color(0xFF3B3446).copy(alpha = 0.96f), Color(0xFF2E2838).copy(alpha = 0.94f))
+                        } else {
+                            listOf(Color.White.copy(alpha = 0.94f), Color.White.copy(alpha = 0.78f))
+                        }
+                    )
+                )
+                .border(
+                    1.dp,
+                    if (darkCard) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.85f),
+                    cardShape
+                )
                 // 吞掉点击，避免点卡片本身触发遮罩的关闭
                 .clickable(interactionSource = noRipple, indication = null) { }
         ) {
@@ -283,8 +301,8 @@ private fun ConfirmCard(
                     style = MaterialTheme.typography.labelLarge,
                     color = if (isDuplicate) ExpenseRed else MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Text(
-                    Money.format(amountFen),
+                AnimatedMoney(
+                    fen = amountFen,
                     style = MaterialTheme.typography.displaySmall,
                     fontWeight = FontWeight.Bold,
                     color = if (isDuplicate) ExpenseRed else MaterialTheme.colorScheme.primary,

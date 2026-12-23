@@ -1,5 +1,9 @@
 package com.azu.bookkeeper.ui.settings
 
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.layout.Arrangement
+import com.azu.bookkeeper.ui.common.SoftCard
+import com.azu.bookkeeper.ui.common.AuroraSelectPill
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,33 +45,37 @@ fun NotificationSettingsScreen(
                 .padding(padding)
                 .padding(16.dp)
         ) {
-            Text("通知样式", style = MaterialTheme.typography.titleMedium)
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                NotificationDisplayStyles.ALL.forEach { style ->
-                    OutlinedButton(
-                        onClick = { viewModel.setStyle(style) },
-                        modifier = Modifier.weight(1f).padding(end = 6.dp)
+            SoftCard(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("通知样式", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            NotificationDisplayStyles.label(style),
-                            color = if (prefs.style == style) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
-                        )
+                        NotificationDisplayStyles.ALL.forEach { style ->
+                            AuroraSelectPill(
+                                text = NotificationDisplayStyles.label(style),
+                                selected = prefs.style == style,
+                                onClick = { viewModel.setStyle(style) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
 
-            Text("显示项目", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 20.dp))
-            SettingSwitch("今日支出", prefs.showToday, viewModel::setToday)
-            SettingSwitch("本月支出", prefs.showMonth, viewModel::setMonth)
-            SettingSwitch("预算剩余", prefs.showBudget, viewModel::setBudget)
-            SettingSwitch("最近一笔", prefs.showLastBill, viewModel::setLastBill)
-            SettingSwitch("今日笔数", prefs.showCount, viewModel::setCount)
-            SettingSwitch("「记一笔」按钮", prefs.showQuickAdd, viewModel::setQuickAdd)
-            SettingSwitch("「显示/隐藏悬浮球」按钮", prefs.showBallToggle, viewModel::setBallToggle)
+            SoftCard(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("显示项目", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    SettingSwitch("今日支出", prefs.showToday, viewModel::setToday)
+                    SettingSwitch("本月支出", prefs.showMonth, viewModel::setMonth)
+                    SettingSwitch("预算剩余", prefs.showBudget, viewModel::setBudget)
+                    SettingSwitch("最近一笔", prefs.showLastBill, viewModel::setLastBill)
+                    SettingSwitch("今日笔数", prefs.showCount, viewModel::setCount)
+                    SettingSwitch("「记一笔」按钮", prefs.showQuickAdd, viewModel::setQuickAdd)
+                    SettingSwitch("「显示/隐藏悬浮球」按钮", prefs.showBallToggle, viewModel::setBallToggle)
+                }
+            }
 
             Text(
                 "需打开「启用自动记账」才会出现常驻通知。",

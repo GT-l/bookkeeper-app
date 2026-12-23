@@ -1,5 +1,7 @@
 package com.azu.bookkeeper.ui.importflow.step
 
+import com.azu.bookkeeper.ui.common.CutePrimaryButton
+import com.azu.bookkeeper.ui.common.CuteOutlinedButton
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.layout.Column
@@ -72,23 +74,23 @@ fun ConfirmStep(viewModel: ImportViewModel) {
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(top = 8.dp)
                 )
-                OutlinedButton(
+                CuteOutlinedButton(
                     onClick = { viewModel.retryUncommitted() },
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                 ) { Text("只重试未提交的 ${report.uncommittedRows.size} 行") }
             }
             if (report.reportPath.isNotBlank()) {
-                Button(
+                CutePrimaryButton(
                     onClick = { share(context, report.reportPath) },
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
                 ) { Text("下载 / 分享失败明细 CSV") }
             }
-            OutlinedButton(
+            CuteOutlinedButton(
                 onClick = { viewModel.resetWizard() },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
             ) { Text("完成，开始新的导入") }
         } else if (!state.importing) {
-            Button(
+            CutePrimaryButton(
                 onClick = { viewModel.confirmImport() },
                 modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
                 enabled = state.summary.validRows > 0

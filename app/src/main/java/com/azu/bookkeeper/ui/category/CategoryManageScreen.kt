@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.ui.category
 
+import com.azu.bookkeeper.ui.common.AuroraSelectPill
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -86,14 +87,10 @@ fun CategoryManageScreen(viewModel: CategoryManageViewModel = hiltViewModel()) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 CategoryKind.entries.forEach { kind ->
-                    FilterChip(
+                    AuroraSelectPill(
+                        text = if (kind == CategoryKind.EXPENSE) "支出" else "收入",
                         selected = state.kind == kind,
-                        onClick = { viewModel.setKind(kind) },
-                        label = { Text(if (kind == CategoryKind.EXPENSE) "支出" else "收入") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
+                        onClick = { viewModel.setKind(kind) }
                     )
                 }
             }

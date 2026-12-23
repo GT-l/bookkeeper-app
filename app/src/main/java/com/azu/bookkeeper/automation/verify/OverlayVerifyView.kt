@@ -324,6 +324,8 @@ class OverlayVerifyView @Inject constructor(
                 }
 
                 // v1.7.0：成功卡粒子放射层叠在卡片上（不拦截点击）；其余形态零额外开销
+                // 修复：外层 FrameLayout 必须显式 WRAP_CONTENT，粒子层尺寸跟随卡片（见 SparkleBurstView.onMeasure），
+                // 否则 MATCH_PARENT 的粒子层会把容器撑到整屏高，卡片被顶到屏幕顶部
                 val motion = celebrate && AuroraEffects.isEnabled(host)
                 val cardHost = if (motion) FrameLayout(host).apply {
                     addView(card, FrameLayout.LayoutParams(
@@ -337,10 +339,13 @@ class OverlayVerifyView @Inject constructor(
                         0xFFFFD166.toInt()
                     )), FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.MATCH_PARENT
+                        FrameLayout.LayoutParams.WRAP_CONTENT
                     ))
                 } else card
-                container.addView(cardHost)
+                container.addView(cardHost, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ))
 
                 val service = PaymentAccessibilityService.current()
                 val type = when {
@@ -459,6 +464,19 @@ private class SparkleBurstView(
     init {
         isClickable = false
         isFocusable = false
+    }
+
+    /**
+     * 尺寸跟随同层的第一张子视图（卡片）。不能用 MATCH_PARENT 让窗口决定尺寸——
+     * 那会在 WRAP_CONTENT 的悬浮窗里量成整屏高，把底部卡片顶到顶部。
+     */
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val card = (parent as? FrameLayout)?.getChildAt(0)
+        if (card != null && card.measuredWidth > 0 && card.measuredHeight > 0 && widthMeasureSpec != 0) {
+            setMeasuredDimension(card.measuredWidth, card.measuredHeight)
+        } else {
+            setMeasuredDimension(0, 0)
+        }
     }
 
     fun start() {

@@ -20,7 +20,8 @@ object MoneyKey {
     /** 从整页文本里找第一个金额并转成「分」；找不到 / 非法返回 null。 */
     fun fenOf(text: String): Long? {
         if (text.isBlank()) return null
-        val token = firstToken(text) ?: return null
+        com.azu.bookkeeper.automation.ocr.PaidAmount.fen(text)?.let { return it }
+        val token = firstToken(text)
         val fen = Money.parse(token) ?: return null
         // 账单页常用「-¥21.60」表示支出，静默期只关心「是不是同一笔」，取绝对值
         val magnitude = kotlin.math.abs(fen)

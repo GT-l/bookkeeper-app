@@ -80,6 +80,10 @@ object RuntimeStateReducer {
         else -> RuntimeDisplayState.READY
     }
 
+    /** 已经能读节点。独立于可选截图通道和自动记账开关，也用于用户主动识屏。 */
+    fun readerReady(d: RuntimeDimensions): Boolean =
+        d.permissionGranted && d.bound && d.initialized && !d.initFailed && !d.backoff
+
     /** 只有这个状态才允许 UI 显示「识屏运行中」。 */
     fun isFullyReady(d: RuntimeDimensions): Boolean =
         derive(d) == RuntimeDisplayState.READY && d.bound && d.initialized
@@ -135,30 +139,37 @@ object AutomationRuntimeController {
 
     fun snapshot(): RuntimeDimensions = _dimensions.value
 
+    @Synchronized
     fun setUserEnabled(enabled: Boolean) {
         _dimensions.value = _dimensions.value.copy(userEnabled = enabled)
     }
 
+    @Synchronized
     fun setPermissionGranted(granted: Boolean) {
         _dimensions.value = _dimensions.value.copy(permissionGranted = granted)
     }
 
+    @Synchronized
     fun setPaused(paused: Boolean) {
         _dimensions.value = _dimensions.value.copy(paused = paused)
     }
 
+    @Synchronized
     fun setOcrAvailable(available: Boolean) {
         _dimensions.value = _dimensions.value.copy(ocrAvailable = available)
     }
 
+    @Synchronized
     fun setPageReadable(readable: Boolean) {
         _dimensions.value = _dimensions.value.copy(pageReadable = readable)
     }
 
+    @Synchronized
     fun setBackoff(backoff: Boolean) {
         _dimensions.value = _dimensions.value.copy(backoff = backoff)
     }
 
+    @Synchronized
     fun setFgsRunning(running: Boolean) {
         fgsConfirmedInProcess = running
         _dimensions.value = _dimensions.value.copy(fgsRunning = running)
@@ -170,11 +181,13 @@ object AutomationRuntimeController {
      * 系统绑定成功：生成新的连接会话号并进入 INITIALIZING。
      * 注意这里**不会**把状态置为 READY —— 必须等 [onInitCompleted]。
      */
+    @Synchronized
     fun onBound(nowMs: Long = System.currentTimeMillis()): Long {
         val id = generation.incrementAndGet()
         activeSessionId = id
         val d = _dimensions.value
         _dimensions.value = d.copy(
+            permissionGranted = true,
             bound = true,
             initialized = false,
             initFailed = false,
@@ -187,6 +200,7 @@ object AutomationRuntimeController {
     }
 
     /** 初始化成功：只有这一步完成后才允许对外显示「运行正常」。 */
+    @Synchronized
     fun onInitCompleted(sessionId: Long) {
         if (!isSessionActive(sessionId)) return
         val d = _dimensions.value
@@ -195,7 +209,9 @@ object AutomationRuntimeController {
     }
 
     /** 初始化失败：记录失败步骤，进入 DEGRADED / ERROR，不伪造就绪。 */
+    @Synchronized
     fun onInitFailed(sessionId: Long, step: String, reason: String) {
+        if (!isSessionActive(sessionId)) return
         val d = _dimensions.value
         _dimensions.value = d.copy(
             initialized = false,
@@ -206,7 +222,9 @@ object AutomationRuntimeController {
     }
 
     /** 解绑：立即标记连接失效，旧会话号作废。 */
-    fun onUnbound() {
+    @Synchronized
+    fun onUnbound(sessionId: Long = activeSessionId) {
+        if (!isSessionActive(sessionId)) return
         val old = activeSessionId
         activeSessionId = 0L
         val d = _dimensions.value
@@ -221,6 +239,7 @@ object AutomationRuntimeController {
     }
 
     /** 进程重启 / 测试用：全部维度复位。 */
+    @Synchronized
     fun reset() {
         activeSessionId = 0L
         fgsConfirmedInProcess = false

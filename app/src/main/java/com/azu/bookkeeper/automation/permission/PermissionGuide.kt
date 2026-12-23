@@ -1,5 +1,7 @@
 package com.azu.bookkeeper.automation.permission
 
+import com.azu.bookkeeper.automation.runtime.RuntimeStateReducer
+import com.azu.bookkeeper.automation.runtime.AutomationRuntimeController
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -19,21 +21,16 @@ class PermissionGuide @Inject constructor(
 ) {
 
     fun isAccessibilityEnabled(): Boolean {
-        val enabled = try {
-            Settings.Secure.getInt(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0)
-        } catch (_: Settings.SettingNotFoundException) {
-            0
-        }
-        if (enabled == 0) return false
-        val services = Settings.Secure.getString(
-            context.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ).orEmpty()
-        // 阶段 B：精确组件名匹配（包名 + 服务类名完全相等），不再用字符串包含判断，
-        // 避免别的应用 / 同前缀组件名被误认成本服务。
-        return AccessibilityComponentMatcher.isOurServiceEnabled(
-            services, context.packageName, PaymentAccessibilityService::class.java.name
-        )
+        // ACCESSIBILITY_ENABLED 是全局汇总值，重绑期间可能短暂为 0。
+        // 以本组件的精确登记为准，遇到 ROM 限制读取时才回退到真实绑定。
+        return runCatching {
+            val services = Settings.Secure.getString(
+                context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ) ?: return@runCatching isAccessibilityServiceBound()
+            AccessibilityComponentMatcher.isOurServiceEnabled(
+                services, context.packageName, PaymentAccessibilityService::class.java.name
+            )
+        }.getOrElse { isAccessibilityServiceBound() }
     }
 
     /**
@@ -42,8 +39,14 @@ class PermissionGuide @Inject constructor(
      */
     fun isAccessibilityServiceReady(): Boolean = runCatching {
         isAccessibilityServiceBound() &&
-            com.azu.bookkeeper.automation.runtime.AutomationRuntimeController.isFullyReady()
+            RuntimeStateReducer.readerReady(AutomationRuntimeController.snapshot())
     }.getOrDefault(false)
+
+    /** 进程启动和运行期间的临时解绑都给系统一次重绑窗口。 */
+    fun bindingAgeMs(): Long {
+        val sinceDisconnect = System.currentTimeMillis() - accessibilityLastDisconnectedAt()
+        return minOf(processAgeMs(), sinceDisconnect.takeIf { it >= 0L } ?: Long.MAX_VALUE)
+    }
 
     /** 首次授权但从未成功连接（进程启动宽限期过后仍成立）。 */
     fun isAuthorizedButNeverConnected(): Boolean =
@@ -88,7 +91,7 @@ class PermissionGuide @Inject constructor(
         if (!isAccessibilityEnabled()) return false
         if (isAccessibilityServiceBound()) return false
         if (!accessibilityServiceEverConnected()) return false
-        if (processAgeMs() < REBIND_GRACE_MS) return false
+        if (bindingAgeMs() < REBIND_GRACE_MS) return false
         return true
     }
 

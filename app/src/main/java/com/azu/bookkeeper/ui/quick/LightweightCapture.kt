@@ -79,7 +79,12 @@ data class CaptureOutcome(
 ) {
     val success: Boolean get() = reason == null
 
-    /** 写进账单备注的文本：「商户 · 购买内容」，只有一项时就是那一项。 */
+    /** 只有确认单笔交易，快捷入口才允许跳过人工确认。 */
+    val hasReceiptEvidence: Boolean get() =
+        com.azu.bookkeeper.automation.capture.BillPagePolicy.canSubmit(
+            PaymentScreenRecognizer.classify(packageName, "", rawText), rawText
+        )
+
     val remark: String get() = composeRemark(merchant, goods)
 }
 
@@ -136,6 +141,17 @@ class LightweightCapture @Inject constructor(
      */
     fun captureChannelReady(): Boolean = channels.anyChannelReady()
 
+    /** 系统重绑是异步的，给主动识屏短暂等待时间，不修改系统开关。 */
+    suspend fun awaitReader(): PaymentAccessibilityService? {
+        PaymentAccessibilityService.current()?.let { return it }
+        if (!permissionGuide.isAccessibilityEnabled()) return null
+        repeat(8) {
+            kotlinx.coroutines.delay(150)
+            PaymentAccessibilityService.current()?.let { return it }
+        }
+        return null
+    }
+
     /** 媒体投影是否已有会话（用于区分「没授权」和「授权了但截失败」）。 */
     fun projectionSessionActive(): Boolean = channels.projectionReady()
 
@@ -152,18 +168,15 @@ class LightweightCapture @Inject constructor(
             // v1.5.2：用户主动识屏时先看无障碍系统开关。关着就直接提醒「功能已关闭」，
             // 不再走到「截图也没成功 / 该页面无法自动记账」这种让人误判的提示。
             // 这一步放在所有入口（摇一摇 / 通知栏 / 悬浮球）共用的管线起点，避免各入口漏检。
+            val reader = awaitReader()
             val a11yEnabled = permissionGuide.isAccessibilityEnabled()
-            // v1.6.0：开关开着 ≠ 服务在跑。进程被杀后开关仍亮、服务未绑定，
-            // 以前这里只看开关就放行，结果识屏什么都不做也没有任何解释。
-            val a11yDead = a11yEnabled &&
-                !permissionGuide.isAccessibilityServiceBound() &&
-                permissionGuide.accessibilityServiceEverConnected()
+            val a11yDead = a11yEnabled && reader == null && !channels.projectionReady()
             if (!a11yEnabled || a11yDead) {
                 val anomaly = AccessibilityAnomaly(
-                    title = if (a11yDead) "无障碍开关还开着，但服务已失效" else "识屏功能已关闭",
+                    title = if (a11yDead) "无障碍已授权，服务暂未连接" else "识屏功能已关闭",
                     detail = if (a11yDead) {
                         "系统设置里无障碍开关是开的，但识屏服务其实没有在运行" +
-                            "（多半是 App 被系统清理后没有自动重新绑定），读不到页面内容。"
+                            "，读不到页面内容。"
                     } else {
                         "系统里的「少花点儿」无障碍服务处于关闭状态，识屏读不到页面内容。" +
                             "这不是页面识别不了，是功能开关没开。"
@@ -180,12 +193,12 @@ class LightweightCapture @Inject constructor(
                 runCatching {
                     CaptureHealthNotifier.notifyUnavailable(
                         context,
-                        if (a11yDead) "无障碍开关还开着，但服务已失效，请把少花点儿关掉再打开"
+                        if (a11yDead) "无障碍已授权，服务暂未连接，请把少花点儿关掉再打开"
                         else "识屏功能已关闭，请到系统无障碍里打开少花点儿"
                     )
                 }
                 toast(
-                    if (a11yDead) "无障碍服务已失效，请到设置 → 无障碍把少花点儿关掉再打开"
+                    if (a11yDead) "服务暂未连接，请稍后重试，持续未恢复再检查无障碍设置"
                     else "识屏功能已关闭，请先到设置 → 无障碍打开少花点儿"
                 )
                 onResult(
@@ -268,6 +281,12 @@ class LightweightCapture @Inject constructor(
                         "账单列表页拦截，不自动记账 preview=${ScreenTextCollector.preview(rawText)}"
                     )
                     fail(CaptureFailReason.NOT_SINGLE_BILL, "识别到列表页多笔金额", rawText)
+                    return
+                }
+                if (com.azu.bookkeeper.automation.capture.BillPagePolicy.reject(rawText) ||
+                    com.azu.bookkeeper.automation.capture.WechatNonPaymentPageGuard.shouldSkip(pagePackage, rawText)
+                ) {
+                    fail(CaptureFailReason.NOT_SINGLE_BILL, "请打开已完成的单笔账单详情再试", rawText)
                     return
                 }
                 val remark = composeRemark(merchant, goods)
@@ -428,6 +447,12 @@ class LightweightCapture @Inject constructor(
                             "${snapshot.nodeCount} 个文本节点 / ${snapshot.text.length} 字 / ${snapshot.packageName}"
                         )
                         runCatching { progress.showStage(CaptureProgressNotifier.Stage.EXTRACT) }
+                        if (com.azu.bookkeeper.automation.capture.BillPagePolicy.reject(rawText) ||
+                            com.azu.bookkeeper.automation.capture.WechatNonPaymentPageGuard.shouldSkip(pagePackage, rawText)
+                        ) {
+                            fail(CaptureFailReason.NOT_SINGLE_BILL, "请打开已完成的单笔账单详情再试", rawText)
+                            return@launch
+                        }
                         val extracted = extract(rawText, parseTraceEnabled)
                         // v1.5.1：用用户上次标注兜底（金额/用途/方向）
                         val fields = applySavedAnnotation(rawText, pagePackage, extracted)
@@ -462,6 +487,11 @@ class LightweightCapture @Inject constructor(
                 if (channels.anyChannelReady()) {
                     runCatching { progress.showStage(CaptureProgressNotifier.Stage.CAPTURE) }
                     com.azu.bookkeeper.core.CaptureLog.i(context, "CAPTURE", "阶段=截屏兜底")
+                    val before = withContext(ioDispatcher) { PaymentAccessibilityService.activeWindowKey() }
+                    if (before != null && pagePackage.isNotBlank() && before.first != pagePackage) {
+                        fail(CaptureFailReason.NOT_SINGLE_BILL, "页面已切换，请停留在单笔账单页重试", "")
+                        return@launch
+                    }
                     val frame = withContext(ioDispatcher) { channels.capture() }
                     val bitmap = frame.bitmap
                     if (bitmap == null) {
@@ -497,8 +527,17 @@ class LightweightCapture @Inject constructor(
                     steps += DiagnosticStep("截屏（${frame.channel}）", true, frame.detail)
 
                     runCatching { progress.showStage(CaptureProgressNotifier.Stage.RECOGNIZE) }
-                    val ipc = withContext(ioDispatcher) { ocrIpc.recognize(bitmap) }
-                    runCatching { bitmap.recycle() }
+                    val ipc = try {
+                        withContext(ioDispatcher) { ocrIpc.recognize(bitmap) }
+                    } finally {
+                        runCatching { bitmap.recycle() }
+                    }
+                    val after = withContext(ioDispatcher) { PaymentAccessibilityService.activeWindowKey() }
+                    if (before != after) {
+                        fail(CaptureFailReason.NOT_SINGLE_BILL, "识别期间窗口变化，请重新识屏", "")
+                        return@launch
+                    }
+                    if (pagePackage.isBlank()) pagePackage = before?.first.orEmpty()
                     val payload = ipc.payload
                     if (payload == null) {
                         fail(CaptureFailReason.OCR_PROCESS_FAILED, ipc.error ?: "unknown", rawText)
@@ -526,7 +565,8 @@ class LightweightCapture @Inject constructor(
                             "截图 OCR 0 字，帧体检=${frame.detail}（判断图是否空白见 CHANNEL 日志）"
                         )
                     }
-                    rawText = listOf(rawText, payload.text).filter { it.isNotBlank() }.joinToString("\n")
+                    // 同一窗口内也可能发生页面跳转，禁止将旧节点的商户与新图的金额拼成一笔。
+                    if (!ocrNoText) rawText = payload.text
                     // v1.5.1：识屏 + 截图 OCR 都没识别出任何文字 → 放弃识别，明确提醒
                     // 注意：读屏阶段可能已有文字（rawText 非空），这里只判「两路加起来是否一个字都没有」。
                     if (rawText.isBlank()) {

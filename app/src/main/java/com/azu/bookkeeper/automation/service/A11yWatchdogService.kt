@@ -64,7 +64,6 @@ class A11yWatchdogService : android.app.Service() {
 
                 val enabled = guide.isAccessibilityEnabled()
                 val bound = guide.isAccessibilityServiceBound()
-                val ready = guide.isAccessibilityServiceReady()
                 val everConnected = guide.accessibilityServiceEverConnected()
                 val stats = runCatching { AccessibilityEventStats.snapshot(app) }.getOrNull()
                 val lastCapture = runCatching { CaptureDiagnostics.last(app) }.getOrNull()
@@ -74,9 +73,9 @@ class A11yWatchdogService : android.app.Service() {
                     permissionGranted = enabled,
                     everConnected = everConnected,
                     bound = bound,
-                    initialized = bound && ready,
-                    initFailed = bound && !ready && rt.initFailed,
-                    processAgeMs = guide.processAgeMs(),
+                    initialized = bound && rt.initialized,
+                    initFailed = bound && rt.initFailed,
+                    processAgeMs = guide.bindingAgeMs(),
                     paused = runCatching { AutomationPause.isPaused(app) }.getOrDefault(false),
                     fgsRunning = ServiceRecoveryCoordinator.isRunningInCurrentProcess(app),
                     eventCountToday = stats?.total ?: 0,

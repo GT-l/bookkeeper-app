@@ -30,7 +30,6 @@ import com.azu.bookkeeper.automation.capture.PaymentScreen
 import com.azu.bookkeeper.automation.capture.PaymentScene
 import com.azu.bookkeeper.automation.capture.PaymentScreenRecognizer
 import com.azu.bookkeeper.automation.capture.PaymentSceneArbiter
-import com.azu.bookkeeper.automation.capture.PaymentEvidence
 import com.azu.bookkeeper.automation.capture.PaymentSceneSilencer
 import com.azu.bookkeeper.automation.capture.FingerprintGesturePolicy
 import com.azu.bookkeeper.automation.capture.ForegroundShadeGuard
@@ -38,7 +37,7 @@ import com.azu.bookkeeper.automation.capture.OcrFailureBackoff
 import com.azu.bookkeeper.automation.capture.PendingPaymentCache
 import com.azu.bookkeeper.automation.capture.PollIntervalPolicy
 import com.azu.bookkeeper.automation.capture.ScreenDigestGuard
-import com.azu.bookkeeper.automation.capture.ScreenPollPolicy
+import com.azu.bookkeeper.automation.capture.BillPagePolicy
 import com.azu.bookkeeper.automation.capture.StrictOrderId
 import com.azu.bookkeeper.automation.capture.ScreenTextCollector
 import com.azu.bookkeeper.automation.capture.WechatNonPaymentPageGuard
@@ -90,7 +89,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -177,7 +175,10 @@ class PaymentAccessibilityService : AccessibilityService() {
     }
     @Volatile private var screenReceiverRegistered = false
 
-    /** 屏幕是否处于亮屏交互态；取不到时按亮屏处理，绝不因此停掉整条识别链。 */
+    private fun automaticCaptureAllowed(): Boolean =
+        sessionInitialized && AutomationRuntimeController.snapshot().userEnabled &&
+            !AutomationPause.isPaused(applicationContext) && isScreenInteractive()
+
     private fun isScreenInteractive(): Boolean = runCatching {
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
         pm?.isInteractive ?: true
@@ -251,23 +252,9 @@ class PaymentAccessibilityService : AccessibilityService() {
         // v1.4.8：兜底——广播漏投时也不在息屏下读节点 / 截图。
         if (!isScreenInteractive()) return false
         val now = System.currentTimeMillis()
-        val root = runCatching { rootInActiveWindow }.getOrNull()
-        val rootPkg = runCatching { root?.packageName?.toString().orEmpty() }.getOrDefault("")
-        // root 为 null 时按「其它窗口 → 刚确认过的包名」回落（v1.3.28 微信账单页修复）
-        val windowRoots = runCatching { getWindows() }
-            .getOrNull().orEmpty()
-            .mapNotNull { w -> runCatching { w.root }.getOrNull() }
-        val windowPkgs = windowRoots.mapNotNull {
-            runCatching { it.packageName?.toString() }.getOrNull()
-        }.filter { it.isNotBlank() }
-        val rawPkg = ScreenPollPolicy.resolvePackage(
-            rootPackage = rootPkg,
-            windowPackages = windowPkgs,
-            lastPackage = lastPaymentPackage,
-            lastSeenAtMillis = lastPaymentPackageAt,
-            nowMillis = now
-        )
-        // 下拉通知栏 / SystemUI 窗口不能算支付前台（v1.3.32）
+        if (!automaticCaptureAllowed()) return false
+        val root = activeRoot() ?: return false
+        val rawPkg = PaymentScreenRecognizer.normalizePackage(windowPackage(root))
         if (ForegroundShadeGuard.isSystemUiPackage(rawPkg)) {
             lastPollInPayment = false
             advanceArbiterLeave()
@@ -287,36 +274,11 @@ class PaymentAccessibilityService : AccessibilityService() {
             advanceArbiterLeave()
             return false
         }
-        if (inPayment) {
-            lastPaymentPackage = rawPkg
-            lastPaymentPackageAt = now
-        } else {
-            // 非支付的学习包名不参与支付状态机，清掉残留证据与包名回落，
-            // 避免 root 暂时为空时被误当成刚离开的支付 App。
-            lastPaymentPackage = ""
-            lastPaymentPackageAt = 0L
-            advanceArbiterLeave()
-        }
-        val cls = runCatching { root?.className?.toString().orEmpty() }.getOrDefault("")
-            .ifBlank {
-                windowRoots.mapNotNull {
-                    runCatching { it.className?.toString() }.getOrNull()
-                }.firstOrNull().orEmpty()
-            }
+        if (!inPayment) advanceArbiterLeave()
+        val cls = root.className?.toString().orEmpty()
         val parser = runCatching { deps.parser() }.getOrNull() ?: return false
-        val parts = mutableListOf<String>()
-        if (root != null) parts.add(parser.collectText(root))
-        // v1.4.8（S-02）：root 已覆盖活动窗口；补充窗口只浅挖。
-        // root 为 null 时，第一个窗口最可能是活动窗口，保留全深度。
-        windowRoots.take(3).forEachIndexed { index, node ->
-            val depth = if (root == null && index == 0) {
-                ScreenTextCollector.MAX_DEPTH
-            } else {
-                ScreenTextCollector.NON_ACTIVE_WINDOW_MAX_DEPTH
-            }
-            parts.add(parser.collectText(node, depth))
-        }
-        val snapshot = ScreenTextCollector.merge(parts)
+        val snapshot = visibleText(root)
+        if (!isSessionAlive(sid) || BillPagePolicy.reject(snapshot)) return false
         if (ForegroundShadeGuard.shouldSkip(snapshot)) {
             logScreenThrottled(
                 "下拉通知栏快照跳过 pkg=$rawPkg preview=${ScreenTextCollector.preview(snapshot)}"
@@ -391,7 +353,7 @@ class PaymentAccessibilityService : AccessibilityService() {
         val useCase = learnedAutoCapture ?: return
         val sid = connectionSessionId
         scope.launch {
-            if (!isSessionAlive(sid)) return@launch
+            if (!isSessionAlive(sid) || !automaticCaptureAllowed()) return@launch
             try {
                 useCase.tryCapture(pkg, text, parentHash, now)
             } catch (c: CancellationException) {
@@ -429,7 +391,7 @@ class PaymentAccessibilityService : AccessibilityService() {
             lastLearnedProcessAt = now
             val sid = connectionSessionId
             scope.launch {
-                if (!isSessionAlive(sid)) return@launch
+                if (!isSessionAlive(sid) || !automaticCaptureAllowed()) return@launch
                 try {
                     useCase.tryCapture(pkg, text, parentHash, now)
                 } catch (c: CancellationException) {
@@ -445,9 +407,6 @@ class PaymentAccessibilityService : AccessibilityService() {
 
     @Volatile private var lastShotDigest = 0L
     @Volatile private var lastShotDigestAt = 0L
-    /** v1.3.28：最近一次确认「当前在支付应用里」的包名与时间。 */
-    @Volatile private var lastPaymentPackage = ""
-    @Volatile private var lastPaymentPackageAt = 0L
     /** v1.3.31：轮询自适应状态（由后台任务更新，主线程只读取决定下一次间隔）。 */
     @Volatile private var pollMisses = 0
     @Volatile private var lastPollInPayment = false
@@ -516,6 +475,10 @@ class PaymentAccessibilityService : AccessibilityService() {
                 getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                     .edit().putLong(KEY_LAST_HEARTBEAT, System.currentTimeMillis()).apply()
             }
+            // 某些 ROM 漏发亮屏广播。心跳只在亮屏并且轮询缺失时补排一次。
+            if (isScreenInteractive() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                !mainHandler.hasCallbacks(screenPollRunnable)
+            ) mainHandler.post(screenPollRunnable)
             mainHandler.postDelayed(this, HEARTBEAT_INTERVAL_MS)
         }
     }
@@ -547,7 +510,7 @@ class PaymentAccessibilityService : AccessibilityService() {
         val now = System.currentTimeMillis()
         // 阶段 B：重复 onServiceConnected（系统重投递 / 配置变化）不重复注册监听、不重复启动轮询或收集 Flow。
         val existing = connectionSessionId
-        if (existing != 0L && instance === this && AutomationRuntimeController.isSessionActive(existing)) {
+        if (isSessionAlive(existing) && instance === this && (sessionInitialized || initJob?.isActive == true)) {
             Log.w(TAG, "重复 onServiceConnected，沿用现有会话 session=$existing")
             return
         }
@@ -565,7 +528,6 @@ class PaymentAccessibilityService : AccessibilityService() {
         val sessionId = AutomationRuntimeController.onBound(now)
         connectionSessionId = sessionId
         sessionInitialized = false
-        runCatching { recognitionScheduler.openSession(sessionId) }
         runCatching {
             FaultTimeline.record(applicationContext, TimelineEvent.INIT_START, "session=$sessionId")
         }
@@ -597,17 +559,39 @@ class PaymentAccessibilityService : AccessibilityService() {
         }
         // 阶段 B：关键依赖初始化完成后才宣布恢复（清提示 / 重置守护节流）；
         // 初始化未完成时绝不报「已恢复」，失败进入 ERROR 并保留有限重试。
+        initializeReader(sessionId)
+    }
+
+    /** 仅修复当前绑定内的读屏任务，不模拟系统连接或改写授权。 */
+    fun recoverReader() {
+        val sessionId = connectionSessionId
+        mainHandler.post {
+            if (!isSessionAlive(sessionId) || initJob?.isActive == true) return@post
+            if (!sessionInitialized) {
+                initializeReader(sessionId)
+            } else {
+                pollMisses = 0
+                ocrFailures = 0
+                lastShotFallbackAt = 0
+                lastShotDigest = 0
+                mainHandler.removeCallbacks(screenPollRunnable)
+                mainHandler.post(screenPollRunnable)
+            }
+        }
+    }
+
+    private fun initializeReader(sessionId: Long) {
         initJob?.cancel()
-        initJob = newScope.launch {
+        initJob = scope.launch {
             val ok = runInitWithRetry(sessionId)
             if (!ok || !isSessionAlive(sessionId)) return@launch
-            sessionInitialized = true
-            runCatching { AutomationRuntimeController.onInitCompleted(sessionId) }
-            runCatching { CaptureHealthNotifier.clear(applicationContext) }
-            runCatching { A11yWatchdogService.onRestored(applicationContext) }
-            runCatching { com.azu.bookkeeper.automation.permission.A11yAlertBus.clear() }
-            runCatching { startSessionRuntime(sessionId) }.onFailure {
-                Log.w(TAG, "会话运行态启动失败（服务保持存活）", it)
+            withContext(Dispatchers.Main.immediate) {
+                if (!isSessionAlive(sessionId)) return@withContext
+                sessionInitialized = true
+                AutomationRuntimeController.onInitCompleted(sessionId)
+                runCatching { CaptureHealthNotifier.clear(applicationContext) }
+                runCatching { A11yWatchdogService.onRestored(applicationContext) }
+                runCatching { com.azu.bookkeeper.automation.permission.A11yAlertBus.clear() }
             }
         }
     }
@@ -647,7 +631,12 @@ class PaymentAccessibilityService : AccessibilityService() {
         for (attempt in 1..INIT_MAX_ATTEMPTS) {
             if (!isSessionAlive(sessionId)) return false
             try {
+                withContext(Dispatchers.Main.immediate) {
+                    if (!isSessionAlive(sessionId)) throw CancellationException("session closed")
+                    if (!recognitionScheduler.isCurrentSession(sessionId)) recognitionScheduler.openSession(sessionId)
+                }
                 runInitSteps(sessionId)
+                withContext(Dispatchers.Main.immediate) { startSessionRuntime(sessionId) }
                 return true
             } catch (c: CancellationException) {
                 throw c
@@ -689,44 +678,30 @@ class PaymentAccessibilityService : AccessibilityService() {
             throw InitStepException("dispatcher", t)
         }
         // v1.5.0：把已学习页面指纹装进进程内缓存，轮询时才能识别「这个页面学过」。
-        try {
-            val loaded = withTimeoutOrNull(INIT_STEP_TIMEOUT_MS) {
-                withContext(dispatcher) {
-                    val pages = deps.manualCapturePageDao().learnedPages()
+        // 学习缓存和指纹手势不属于读屏依赖。分别加载，失败不阻塞心跳或轮询。
+        scope.launch(dispatcher) {
+            runCatching {
+                val pages = deps.manualCapturePageDao().learnedPages()
+                if (isSessionAlive(sessionId)) {
                     ManualPageLearningCache.update(pages.map { it.pageHash to it.packageName })
-                    CaptureLog.i(
-                        applicationContext, "LEARN",
-                        "已装载学习页面 ${pages.size} 个 / 监控包 ${ManualPageLearningCache.watchedPackageCount()} 个"
-                    )
-                    true
                 }
-            }
-            if (loaded != true) throw InitStepException("learning", IllegalStateException("timeout"))
-        } catch (c: CancellationException) {
-            throw c
-        } catch (t: Throwable) {
-            if (t is InitStepException) throw t
-            throw InitStepException("learning", t)
+            }.onFailure { if (it !is CancellationException) Log.w(TAG, "学习缓存暂不可用", it) }
         }
-        // 手势选择从持久化值回填（DataStore 读在 IO 上做，生命周期回调不阻塞等待）
-        try {
-            val loaded = withTimeoutOrNull(INIT_STEP_TIMEOUT_MS) {
-                QuickGestureCache.updateCode(gestureEntryPoint.automationSettings().quickGesture.first())
-                true
-            }
-            if (loaded != true) throw InitStepException("gesture", IllegalStateException("timeout"))
-        } catch (c: CancellationException) {
-            throw c
-        } catch (t: Throwable) {
-            if (t is InitStepException) throw t
-            throw InitStepException("gesture", t)
+        scope.launch {
+            runCatching {
+                val settings = gestureEntryPoint.automationSettings()
+                val code = settings.quickGesture.first()
+                withContext(Dispatchers.Main.immediate) {
+                    if (isSessionAlive(sessionId)) {
+                        QuickGestureCache.updateCode(code)
+                        setupFingerprintGestures()
+                    }
+                }
+            }.onFailure { if (it !is CancellationException) Log.w(TAG, "快捷手势暂不可用", it) }
         }
-        try {
-            setupFingerprintGestures()
-        } catch (c: CancellationException) {
-            throw c
-        } catch (t: Throwable) {
-            throw InitStepException("fingerprint", t)
+        if (isSessionAlive(sessionId)) {
+            AutomationRuntimeController.setPaused(AutomationPause.isPaused(applicationContext))
+            AutomationRuntimeController.setOcrAvailable(runCatching { deps.channels().anyChannelReady() }.getOrDefault(false))
         }
         if (!isSessionAlive(sessionId)) throw CancellationException("session closed")
     }
@@ -734,6 +709,13 @@ class PaymentAccessibilityService : AccessibilityService() {
     /** 初始化成功后才启动：灵敏度收集（每次连接一次）、息屏广播、心跳与主动扫描。 */
     private fun startSessionRuntime(sessionId: Long) {
         if (!isSessionAlive(sessionId)) return
+        scope.launch {
+            runCatching {
+                gestureEntryPoint.automationSettings().enabled.collect { enabled ->
+                    if (isSessionAlive(sessionId)) AutomationRuntimeController.setUserEnabled(enabled)
+                }
+            }.onFailure { if (it !is CancellationException) Log.w(TAG, "读取自动记账开关失败", it) }
+        }
         QuickGestureCache.onCodeChanged = { runCatching { syncFingerprintGestures() } }
         // v1.4.1：识屏灵敏度实时收集。每次连接只启动一条收集协程，重复 onServiceConnected 不会叠加。
         sensitivityJob?.cancel()
@@ -757,7 +739,7 @@ class PaymentAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacks(heartbeatRunnable)
         mainHandler.postDelayed(heartbeatRunnable, HEARTBEAT_INTERVAL_MS)
         mainHandler.removeCallbacks(screenPollRunnable)
-        if (isScreenInteractive()) {
+        if (isScreenInteractive() || !screenReceiverRegistered) {
             mainHandler.postDelayed(screenPollRunnable, SCREEN_POLL_INTERVAL_MS)
             CaptureLog.i(applicationContext, "A11Y", "主动扫描已启动 间隔=${SCREEN_POLL_INTERVAL_MS}ms")
         } else {
@@ -801,7 +783,7 @@ class PaymentAccessibilityService : AccessibilityService() {
      * 2. `event.source` 常只是发生变化的局部子树，不是整页；节点还被带到 IO 线程遍历，可能已失效；
      * 3. 完全不看 className / 页面类型，认不出「用户打开了付款界面」。
      *
-     * 现在：主线程读多根节点 → 纯文本快照 → 页面识别 → 付款界面只记录、成功页才提交；
+     * 现在：后台读取当前活动窗口 → 纯文本快照 → 页面识别 → 付款界面只记录、成功页才提交；
      * 失败不再占用去抖窗口；微信空根节点做 3 次有界重读。
      */
     private fun dispatchEvent(event: AccessibilityEvent?) {
@@ -816,7 +798,7 @@ class PaymentAccessibilityService : AccessibilityService() {
                 applicationContext, rawPackage, event.eventType, isPayment
             )
         }
-        if (!isPayment && !isWatched) return
+        if ((!isPayment && !isWatched) || !automaticCaptureAllowed()) return
         val packageName = PaymentScreenRecognizer.normalizePackage(rawPackage)
         val className = runCatching { event.className?.toString().orEmpty() }.getOrDefault("")
 
@@ -831,15 +813,17 @@ class PaymentAccessibilityService : AccessibilityService() {
             isPayment -> RecognitionPriority.NORMAL
             else -> RecognitionPriority.LOW
         }
-        // 只在不可合并的关键事件上保留 source 节点副本；可合并事件被替换时不持有节点，避免泄漏。
-        val sourceNode = if (priority.rank < RecognitionPriority.NORMAL.rank) {
-            runCatching {
-                event.source?.let { AccessibilityNodeInfo.obtain(it) }
-            }.getOrNull()
-        } else null
+        // 只跨线程传递窗口编号，避免保存过期的事件节点。
+        val eventWindowId = event.windowId
+        if (isWindowChange && isPayment) {
+            // 刚离开长时间空闲，首帧可能还没渲染，不能等 30 秒后再扫。
+            pollMisses = 0
+            mainHandler.removeCallbacks(screenPollRunnable)
+            mainHandler.postDelayed(screenPollRunnable, 750L)
+        }
         val dispatcher = runCatching { deps.ioDispatcher() }.getOrDefault(Dispatchers.IO)
         runCatching { recognitionScheduler.markCurrentPage(packageName) }
-        val accepted = recognitionScheduler.submit(
+        recognitionScheduler.submit(
             RecognitionRequest(
                 trigger = RecognitionTrigger.EVENT,
                 priority = priority,
@@ -852,7 +836,13 @@ class PaymentAccessibilityService : AccessibilityService() {
             try {
                 withContext(dispatcher) {
                     if (!isSessionAlive(sid)) return@withContext
-                    val text = readScreenText(parser, sourceNode)
+                    if (!automaticCaptureAllowed()) return@withContext
+                    val text = windowText(packageName, eventWindowId) ?: return@withContext
+                    if (text.isEmpty() && isPayment && eventWindowId >= 0) {
+                        scheduleScreenshotFallback(parser, packageName, className, eventWindowId)
+                        return@withContext
+                    }
+                    if (!isSessionAlive(sid) || BillPagePolicy.reject(text)) return@withContext
                     // v1.5.0：非支付但被学习过的 App 只走「已学习页面」旁路，
                     // 不进入支付状态机，避免把普通页面误当支付场景。
                     if (!isPayment) {
@@ -876,11 +866,8 @@ class PaymentAccessibilityService : AccessibilityService() {
                 throw c
             } catch (t: Throwable) {
                 timber.log.Timber.w(t, "event parse failed (service kept alive)")
-            } finally {
-                runCatching { sourceNode?.recycle() }
             }
         }
-        if (!accepted) runCatching { sourceNode?.recycle() }
     }
 
     /**
@@ -902,7 +889,7 @@ class PaymentAccessibilityService : AccessibilityService() {
             )
             arbiterState = tick.state
             arbiterMemory = tick.memory
-            val hasEvidence = PaymentEvidence.hasEvidence(text)
+            val hasEvidence = BillPagePolicy.hasEvidence(text)
             val event = if (hasEvidence) {
                 PaymentSceneArbiter.Event.FRAME(pkg, true, nowMs, arbiterSessionId)
             } else {
@@ -1121,6 +1108,7 @@ class PaymentAccessibilityService : AccessibilityService() {
         }
 
         val recognition = PaymentScreenRecognizer.classify(packageName, effectiveClassName, text)
+        if (recognition.reason.startsWith("chat")) return
         val sparse = ScreenTextCollector.isSparse(text)
         // v1.3.23 · 受 [问题一-全场景触发] 约束：结构性判定提到分支之前。
         // 有些微信成功页带「支付金额」标签，会被旧词表判成 ENTRY 后直接 return；
@@ -1182,7 +1170,7 @@ class PaymentAccessibilityService : AccessibilityService() {
             PaymentScreen.UNKNOWN -> {
                 // v1.3.22 问题一方案 D：事件已到达但未命中场景 → 显式标记「待完善场景」，
                 // 让用户复制 log 时一眼看出该补哪类原文；不改任何触发词表（冻结）。
-                val looksReceipt = PaymentScreenRecognizer.looksLikeReceipt(text)
+                val looksReceipt = PaymentScreenRecognizer.looksLikeReceipt(text) || "成功付款" in text
                 logScreenThrottled(
                     "未识别【待完善场景】pkg=$packageName cls=$className len=${text.length} " +
                         "sparse=$sparse hasReceipt=$looksReceipt wechatFinal=$wechatFinal " +
@@ -1245,46 +1233,32 @@ class PaymentAccessibilityService : AccessibilityService() {
         }
     }
 
-    /**
-     * 主线程读节点：整页优先，只有稀疏时才补 source / 其它窗口。
-     * 所有片段交给 [ScreenTextCollector.merge] 按行去重后再限长——
-     * v1.3.0 把多个共享同一子树的 root 直接字符串相加，重复行把 6000 字上限吃满，
-     * 真正的金额/商户行反而被截断。
-     */
-    private fun readScreenText(
-        parser: AccessibilityCaptureParser,
-        sourceNode: AccessibilityNodeInfo? = null
-    ): String = runCatching {
-        val parts = mutableListOf<String>()
-        val activeRoot = runCatching { rootInActiveWindow }.getOrNull()
-        if (activeRoot != null) {
-            val text = parser.collectText(activeRoot)
-            if (text.isNotBlank()) parts.add(text)
-        }
-        // v1.3.18：不再用「是否稀疏」当停止条件。
-        // 微信这类自绘页面，根节点常返回几行无关文本（返回 / 支付 / 完成），
-        // 既不稀疏也没有金额 —— 旧逻辑就此收手，金额在别的窗口里永远读不到。
-        // 现在以「有没有交易证据（金额 / 单号 / 商户 / 订单）」为准，没有就继续读。
-        if (!PaymentScreenRecognizer.hasTransactionSignal(ScreenTextCollector.merge(parts))) {
-            if (sourceNode != null) parts.add(parser.collectText(sourceNode))
-            val windows = runCatching { getWindows() }.getOrNull().orEmpty()
-            for (w in windows.take(3)) {
-                val node = runCatching { w.root }.getOrNull() ?: continue
-                // v1.4.8（S-02）：活动窗口全量，非活动窗口（输入法 / 浮层）浅挖 8 层。
-                val active = runCatching { w.isActive }.getOrDefault(false)
-                val depth = if (active) {
-                    ScreenTextCollector.MAX_DEPTH
-                } else {
-                    ScreenTextCollector.NON_ACTIVE_WINDOW_MAX_DEPTH
-                }
-                parts.add(parser.collectText(node, depth))
-                if (PaymentScreenRecognizer.hasTransactionSignal(ScreenTextCollector.merge(parts))) break
-            }
-        }
-        ScreenTextCollector.merge(parts)
-    }.getOrDefault("")
+    // 窗口切换时宁可等下一帧，也不把后台窗口、旧事件子树拼进前台账单。
+    private fun activeRoot(): AccessibilityNodeInfo? = runCatching {
+        rootInActiveWindow ?: windows.firstOrNull { it.isActive }?.root
+    }.getOrNull()
 
-    /** 成功页提交：内容指纹 5s 冷却；解析失败不再吞窗口。 */
+    private fun matchingRoot(pkg: String, windowId: Int): AccessibilityNodeInfo? =
+        activeRoot()?.takeIf { BillPagePolicy.matchesWindow(pkg, windowId, windowPackage(it), it.windowId) }
+
+    // 自绘页可能没有 root。仅当系统仍将这个事件的同一应用窗口标为活动时允许空帧兜底。
+    // null 表示现场不符，空字符串表示已核实窗口但缺少节点。
+    private fun windowText(pkg: String, id: Int): String? {
+        val root = activeRoot()
+        if (root != null) {
+            if (!BillPagePolicy.matchesWindow(pkg, id, windowPackage(root), root.windowId)) return null
+            return visibleText(root)
+        }
+        if (id < 0) return null
+        val active = runCatching { windows.firstOrNull { it.isActive } }.getOrNull() ?: return null
+        return if (active.id == id && active.type == AccessibilityWindowInfo.TYPE_APPLICATION) "" else null
+    }
+
+    private fun visibleText(root: AccessibilityNodeInfo): String {
+        val bounds = runCatching { Rect().also { root.getBoundsInScreen(it) } }.getOrNull()
+        return ScreenTextCollector.collectVisible(root, bounds?.takeUnless { it.isEmpty })
+    }
+
     private fun submitCapture(
         parser: AccessibilityCaptureParser,
         packageName: String,
@@ -1294,7 +1268,14 @@ class PaymentAccessibilityService : AccessibilityService() {
         /** v1.3.26：截图 OCR 的行坐标；节点读屏链路为空。 */
         ocrLines: List<com.azu.bookkeeper.automation.ocr.OcrLine> = emptyList()
     ) {
-        if (text.isBlank()) return
+        if (BillPagePolicy.reject(text) || recognition.screen == PaymentScreen.ENTRY ||
+            recognition.reason.startsWith("chat")) return
+        if (BillPagePolicy.needsAmount(text)) {
+            // 标题先到、金额后到：不能提前进入静默期，否则完整帧会被当作重复。
+            if (ocrLines.isEmpty()) scheduleScreenshotFallback(parser, packageName, className)
+            return
+        }
+        if (!BillPagePolicy.canSubmit(recognition, text)) return
         // 阶段 B：旧连接会话（已解绑 / 已销毁）的结果一律不得提交账单
         val sid = connectionSessionId
         if (!isSessionAlive(sid)) {
@@ -1381,7 +1362,7 @@ class PaymentAccessibilityService : AccessibilityService() {
             try {
                 withContext(dispatcher) {
                     // 阶段 B：旧连接会话的结果不得提交账单
-                    if (!isSessionAlive(sid)) return@withContext
+                    if (!isSessionAlive(sid) || !automaticCaptureAllowed()) return@withContext
                     parseAndCapture(packageName, recognition, text, now, parser, dispatcher, ocrLines, sid)
                 }
             } catch (c: CancellationException) {
@@ -1443,7 +1424,8 @@ class PaymentAccessibilityService : AccessibilityService() {
     private fun scheduleScreenshotFallback(
         parser: AccessibilityCaptureParser,
         packageName: String,
-        className: String
+        className: String,
+        eventWindowId: Int? = null
     ) {
         val now = System.currentTimeMillis()
         // v1.3.34：暂停时连截图都不做——支付密码页一旦被拍下来就有泄露面，必须彻底闭眼
@@ -1465,7 +1447,7 @@ class PaymentAccessibilityService : AccessibilityService() {
         val dispatcher = runCatching { deps.ioDispatcher() }.getOrNull() ?: return
         val sid = connectionSessionId
         if (!isSessionAlive(sid)) return
-        lastShotFallbackAt = now
+        val expectedWindow = eventWindowId ?: matchingRoot(packageName, -1)?.windowId ?: return
         com.azu.bookkeeper.core.CaptureLog.forceInfo(
             applicationContext, "SCREEN",
             "节点为空，转截图 OCR pkg=$packageName cls=$className"
@@ -1489,6 +1471,16 @@ class PaymentAccessibilityService : AccessibilityService() {
                     com.azu.bookkeeper.core.CaptureLog
                         .forceInfo(applicationContext, "SCREEN", "截图兜底放弃：下载更新已开始")
                     return@submit
+                }
+                if (!automaticCaptureAllowed()) return@submit
+                val before = windowText(packageName, expectedWindow) ?: return@submit
+                if (BillPagePolicy.reject(before) || WechatNonPaymentPageGuard.shouldSkip(packageName, before) ||
+                    DouyinVideoFeedGuard.shouldSkip(packageName, before) || ForegroundShadeGuard.shouldSkip(before)
+                ) return@submit
+                synchronized(recognitionLock) {
+                    val started = System.currentTimeMillis()
+                    if (started - lastShotFallbackAt < OcrFailureBackoff.intervalFor(ocrFailures)) return@submit
+                    lastShotFallbackAt = started
                 }
                 val frame = withContext(dispatcher) { channels.capture() }
                 val bmp = frame.bitmap
@@ -1544,6 +1536,8 @@ class PaymentAccessibilityService : AccessibilityService() {
                     }
                     return@submit
                 }
+                if (!isSessionAlive(sid) || !isScreenInteractive()) return@submit
+                if (windowText(packageName, expectedWindow) != before) return@submit
                 val ocrText = ipc.payload?.text.orEmpty()
                 if (ocrText.isBlank()) {
                     // 识别失败必须清掉指纹，否则同一屏接下来 2 分钟会被判成「已识别过」而彻底不重试
@@ -1612,9 +1606,10 @@ class PaymentAccessibilityService : AccessibilityService() {
                     ForegroundShadeGuard.classNameForRecognition(className, ocrText),
                     ocrText
                 )
+                if (base.reason.startsWith("chat")) return@submit
                 val wechatFinal = packageName == PaymentScreenRecognizer.WECHAT &&
                     WechatPayFinalPageResolver.isFinalPayPage(ocrText)
-                val looksReceipt = PaymentScreenRecognizer.looksLikeReceipt(ocrText)
+                val looksReceipt = PaymentScreenRecognizer.looksLikeReceipt(ocrText) || "成功付款" in ocrText
                 val recognition = if (wechatFinal &&
                     (base.screen == PaymentScreen.UNKNOWN || base.screen == PaymentScreen.ENTRY)
                 ) {
@@ -1668,6 +1663,7 @@ class PaymentAccessibilityService : AccessibilityService() {
         generation: Int = retryGeneration
     ) {
         if (attempt > MAX_RETRY) return
+        val expectedWindow = matchingRoot(packageName, -1)?.windowId ?: return
         val delayMs = when (attempt) { 1 -> 150L; 2 -> 350L; else -> 650L }
         val sid = connectionSessionId
         if (!isSessionAlive(sid)) return
@@ -1680,11 +1676,15 @@ class PaymentAccessibilityService : AccessibilityService() {
             timeoutMs = RETRY_TASK_TIMEOUT_MS
         ) {
             // 期间来了新事件 → 旧链作废，避免多条链并行各提交一次
-            if (generation != retryGeneration) return@scheduleDelayed
+            if (generation != retryGeneration || !automaticCaptureAllowed()) return@scheduleDelayed
             if (!isSessionAlive(sid)) return@scheduleDelayed
             val dispatcher = runCatching { deps.ioDispatcher() }.getOrDefault(Dispatchers.IO)
             withContext(dispatcher) {
-                val text = readActiveWindowText(parser)
+                val root = matchingRoot(packageName, expectedWindow) ?: return@withContext
+                val text = visibleText(root)
+                if (!isSessionAlive(sid) || BillPagePolicy.reject(text) ||
+                    PaymentSceneSilencer.shouldSilence(text) || ForegroundShadeGuard.shouldSkip(text)
+                ) return@withContext
                 // v1.3.33：重读期间用户可能已切回聊天列表，提交前再判一次非交易页
                 if (WechatNonPaymentPageGuard.shouldSkip(packageName, text)) {
                     return@withContext
@@ -1711,19 +1711,6 @@ class PaymentAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun readActiveWindowText(parser: AccessibilityCaptureParser): String = runCatching {
-        val parts = mutableListOf<String>()
-        val activeRoot = runCatching { rootInActiveWindow }.getOrNull()
-        if (activeRoot != null) parts.add(parser.collectText(activeRoot))
-        val windowList = runCatching { getWindows() }.getOrNull().orEmpty()
-        for (w in windowList.take(2)) {
-            val node = runCatching { w.root }.getOrNull() ?: continue
-            parts.add(parser.collectText(node))
-        }
-        ScreenTextCollector.merge(parts)
-    }.getOrDefault("")
-
-    /** IO 线程：文本已是纯快照，只做打标 → 构造事件 → 交协调器。 */
     private suspend fun parseAndCapture(
         packageName: String,
         recognition: PaymentScreenRecognizer.Recognition,
@@ -1762,8 +1749,8 @@ class PaymentAccessibilityService : AccessibilityService() {
         val coordinator = runCatching { deps.coordinator() }.getOrNull() ?: return
         withContext(dispatcher) {
             // 阶段 B：会话在解析期间被解绑 / 销毁 → 结果作废，不提交协调器
-            if (!isSessionAlive(sessionId)) {
-                com.azu.bookkeeper.core.CaptureLog.w(applicationContext, "A11Y", "旧会话结果丢弃（协调器前）")
+            if (!isSessionAlive(sessionId) || !automaticCaptureAllowed()) {
+                com.azu.bookkeeper.core.CaptureLog.w(applicationContext, "A11Y", "会话失效或已暂停（协调器前）")
                 return@withContext
             }
             coordinator.onCapture(captureEvent)
@@ -1893,7 +1880,7 @@ class PaymentAccessibilityService : AccessibilityService() {
         connectionSessionId = 0L
         sessionInitialized = false
         // 1. 立即作废旧会话：运行时状态、调度器队列与 worker、会话协程
-        runCatching { AutomationRuntimeController.onUnbound() }
+        runCatching { AutomationRuntimeController.onUnbound(sid) }
         runCatching { recognitionScheduler.closeSession(sid) }
         runCatching { initJob?.cancel() }
         runCatching { sensitivityJob?.cancel() }
@@ -1920,11 +1907,11 @@ class PaymentAccessibilityService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
-        com.azu.bookkeeper.core.BootTrace.step("A11Y", "onUnbind（系统撤销授权）")
-        Log.w(TAG, "无障碍服务被解绑：系统撤销授权或关闭开关")
+        com.azu.bookkeeper.core.BootTrace.step("A11Y", "onUnbind")
+        Log.w(TAG, "无障碍服务被解绑：等待核对开关")
         // 阶段 B：onUnbind 立即标记会话失效（不等 onDestroy），旧会话任务 / 结果全部作废
         invalidateSession("onUnbind")
-        com.azu.bookkeeper.core.CaptureLog.w(applicationContext, "A11Y", "服务被解绑（系统撤销授权）")
+        com.azu.bookkeeper.core.CaptureLog.w(applicationContext, "A11Y", "服务被解绑")
         val now = System.currentTimeMillis()
         val lifespan = runCatching {
             getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_LAST_CONNECTED, 0L)
@@ -1934,7 +1921,7 @@ class PaymentAccessibilityService : AccessibilityService() {
         // 不是 App 崩溃 / 进程被杀的证据；v1.2.1 写成「被系统销毁」把排查方向带偏了。
         com.azu.bookkeeper.core.CaptureLog.force(
             applicationContext, "A11Y",
-            "无障碍服务被解绑（系统撤销授权 / 关闭开关，非崩溃证据） " +
+            "无障碍服务被解绑（需核对系统开关） " +
                 "存活=${lifespan}ms pid=${Process.myPid()} " +
                 "device=${com.azu.bookkeeper.core.RomCompat.displayName()}"
         )
@@ -2005,7 +1992,6 @@ class PaymentAccessibilityService : AccessibilityService() {
         /** 阶段 B：关键依赖初始化最多尝试次数与重试间隔（有限次，失败进入 ERROR）。 */
         private const val INIT_MAX_ATTEMPTS = 2
         private const val INIT_RETRY_DELAY_MS = 1_200L
-        private const val INIT_STEP_TIMEOUT_MS = 3_000L
         /** 阶段 C：调度器单任务超时（超时只作废结果，不假设能中断底层 Binder）。 */
         private const val EVENT_TASK_TIMEOUT_MS = 1_500L
         private const val RETRY_TASK_TIMEOUT_MS = 2_000L
@@ -2041,7 +2027,7 @@ class PaymentAccessibilityService : AccessibilityService() {
         @Volatile
         private var instance: PaymentAccessibilityService? = null
 
-        fun current(): PaymentAccessibilityService? = instance
+        fun current(): PaymentAccessibilityService? = instance?.takeIf { it.isSessionAlive() }
 
         /** 阶段 I：开发者高级诊断快照（只含运行计数与状态，不含屏幕原文 / 账单 / 支付凭证）。 */
         data class ServiceDiagnostics(
@@ -2057,7 +2043,7 @@ class PaymentAccessibilityService : AccessibilityService() {
         )
 
         fun diagnostics(): ServiceDiagnostics? = runCatching {
-            val s = instance ?: return@runCatching null
+            val s = current() ?: return@runCatching null
             ServiceDiagnostics(
                 sessionId = s.connectionSessionId,
                 initialized = s.sessionInitialized,
@@ -2078,6 +2064,11 @@ class PaymentAccessibilityService : AccessibilityService() {
             val nodeCount: Int
         )
 
+        fun activeWindowKey(): Pair<String, Int>? = runCatching {
+            val root = current()?.activeRoot() ?: return@runCatching null
+            windowPackage(root) to root.windowId
+        }.getOrNull()
+
         /**
          * 读取当前活动窗口的可见文本。
          *
@@ -2093,31 +2084,11 @@ class PaymentAccessibilityService : AccessibilityService() {
          * 全程 runCatching：读不到只返回 null，绝不影响服务存活。
          */
         fun readScreenSnapshot(visibleOnly: Boolean = false): ScreenTextSnapshot? = runCatching {
-            val service = instance ?: return@runCatching null
+            val service = current() ?: return@runCatching null
             if (visibleOnly) return@runCatching readVisibleSnapshot(service)
-            val root = service.rootInActiveWindow ?: return@runCatching null
-            val pkg = runCatching { root.packageName?.toString().orEmpty() }.getOrDefault("")
-            val parts = mutableListOf(ScreenTextCollector.collect(root))
-            // v1.3.18：与自动识屏统一——按「有没有交易证据」决定要不要继续读其它窗口，
-            // 不再只看稀疏。摇一摇与自动识屏的采集口径必须一致，否则同一页面两种结果。
-            if (!PaymentScreenRecognizer.hasTransactionSignal(parts.first())) {
-                val windows = runCatching { service.getWindows() }.getOrNull().orEmpty()
-                for (w in windows.take(3)) {
-                    val node = runCatching { w.root }.getOrNull() ?: continue
-                    // v1.4.8（S-02）：活动窗口全量，非活动窗口（输入法 / 浮层）浅挖 8 层，
-                    // 避免为了几个无用窗口把整棵节点树 DFS 一遍。
-                    val active = runCatching { w.isActive }.getOrDefault(false)
-                    val depth = if (active) {
-                        ScreenTextCollector.MAX_DEPTH
-                    } else {
-                        ScreenTextCollector.NON_ACTIVE_WINDOW_MAX_DEPTH
-                    }
-                    parts.add(ScreenTextCollector.collect(node, depth))
-                    if (PaymentScreenRecognizer.hasTransactionSignal(ScreenTextCollector.merge(parts))) break
-                }
-            }
-            // 与自动识屏共用同一采集/去重/标签补齐入口，摇一摇与自动结果不再漂移
-            val text = ScreenTextCollector.refine(pkg, ScreenTextCollector.merge(parts))
+            val root = service.activeRoot() ?: return@runCatching null
+            val pkg = windowPackage(root)
+            val text = ScreenTextCollector.refine(pkg, service.visibleText(root))
             if (text.isBlank()) return@runCatching null
             val count = text.lines().count { it.isNotBlank() }
             ScreenTextSnapshot(pkg, text, count)
@@ -2134,6 +2105,15 @@ class PaymentAccessibilityService : AccessibilityService() {
          * 摇一摇 / 自动识屏仍走 [readScreenSnapshot]，行为不变。
          */
         private fun readVisibleSnapshot(service: PaymentAccessibilityService): ScreenTextSnapshot? {
+            // 只有通知栏遮挡时才需要寻找下层应用，普通前台应用无文字时不可退到后台账单。
+            val active = service.activeRoot()
+            if (active != null && !ForegroundShadeGuard.isSystemUiPackage(windowPackage(active))) {
+                val pkg = windowPackage(active)
+                if (pkg.isBlank() || pkg == service.packageName || VisibleWindowPicker.isLauncherPackage(pkg)) return null
+                val text = ScreenTextCollector.refine(pkg, service.visibleText(active))
+                if (text.isBlank()) return null
+                return ScreenTextSnapshot(pkg, text, text.lines().count { it.isNotBlank() })
+            }
             val windows = runCatching { service.getWindows() }.getOrNull().orEmpty()
             val candidates = mutableListOf<VisibleWindowPicker.Candidate>()
             for (w in windows) {
@@ -2179,7 +2159,7 @@ class PaymentAccessibilityService : AccessibilityService() {
          * 不读 SystemUI，也不推进识别状态机。返回真正的前台应用页面文本；读不到返回 null。
          */
         fun peekVisibleTargetPage(): ScreenTextSnapshot? = runCatching {
-            val service = instance ?: return@runCatching null
+            val service = current() ?: return@runCatching null
             readVisibleSnapshot(service)
         }.getOrNull()
 
@@ -2189,7 +2169,7 @@ class PaymentAccessibilityService : AccessibilityService() {
         /** 是否具备无障碍截屏能力（API 30+ 且 CAPABILITY_CAN_TAKE_SCREENSHOT）。 */
         fun canCaptureScreen(): Boolean {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
-            val service = instance ?: return false
+            val service = current() ?: return false
             return runCatching {
                 val caps = service.serviceInfo?.capabilities ?: 0
                 caps and android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_TAKE_SCREENSHOT != 0

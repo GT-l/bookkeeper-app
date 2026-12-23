@@ -725,6 +725,8 @@ class CaptureDiagnosticsViewModel @Inject constructor(
             }
             return
         }
+        val reader = PaymentAccessibilityService.current()
+        reader?.recoverReader()
         val outcome = runCatching {
             ServiceRecoveryCoordinator.requestStart(
                 context, RecoveryTrigger.USER_ACTION, userEnabled = enabled
@@ -732,8 +734,11 @@ class CaptureDiagnosticsViewModel @Inject constructor(
         }.getOrNull()
         _state.update {
             it.copy(
-                message = when (outcome) {
-                    null -> "恢复请求失败，请查看高级诊断"
+                message = when {
+                    reader == null -> "等待系统绑定无障碍服务。15 秒后仍未连接，请在系统设置中关闭再重新开启。"
+                    com.azu.bookkeeper.core.AutomationPause.isPaused(context) -> "识屏仍处于暂停状态，请在通知栏恢复。"
+                    !enabled -> "已请求恢复读屏，自动记账开关仍关闭。"
+                    outcome == null -> "已请求恢复读屏，前台服务启动失败，请查看高级诊断"
                     else -> "恢复识屏：${outcome.label}" +
                         if (outcome == com.azu.bookkeeper.automation.runtime.RecoveryOutcome.START_REQUESTED) {
                             "（已请求启动，等待前台服务确认）"

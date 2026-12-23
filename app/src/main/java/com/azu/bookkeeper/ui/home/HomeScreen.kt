@@ -46,8 +46,10 @@ import androidx.navigation.NavController
 import com.azu.bookkeeper.R
 import com.azu.bookkeeper.core.DateTimeUtils
 import com.azu.bookkeeper.core.Money
+import com.azu.bookkeeper.ui.common.AnimatedMoney
 import com.azu.bookkeeper.ui.common.ConfirmDialog
 import com.azu.bookkeeper.ui.common.EmptyState
+import com.azu.bookkeeper.ui.common.auroraSheen
 import com.azu.bookkeeper.ui.navigation.Screen
 
 /**
@@ -293,6 +295,7 @@ private fun OverviewCard(
                     listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
                 )
             )
+            .auroraSheen()
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -304,8 +307,8 @@ private fun OverviewCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f)
             )
-            Text(
-                text = Money.format(expenseFen),
+            AnimatedMoney(
+                fen = expenseFen,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onPrimary

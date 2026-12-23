@@ -1,8 +1,21 @@
-# 少花点儿 · 版本变更记录 — v1.6.3
+# 少花点儿 · 版本变更记录 — v1.7.0
 
 一款**完全本地离线**的 Android 原生记账应用。支持手动记账与多路自动捕获，数据经 SQLCipher 加密存储在本地，不联网、不上传、不收集任何个人信息。
 
-> 当前 tag `v1.6.3`，versionCode 69，数据库版本 10。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+> 当前 tag `v1.7.0`，versionCode 70，数据库版本 10。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+
+## v1.7.0
+
+极光玻璃界面改版（方案 B 落地），**数据库版本仍为 10**，识别 / 记账 / 备份逻辑未动。
+
+- **全局极光背景**（`ui/common/CuteDecor.kt`、`ui/theme/Aurora.kt`）：奶油白 → 淡粉 → 淡紫三段底 + 4 团极光（`#FFC4D8` / `#D6C6FF` / `#AEEADE` / `#FFD9BB`）13~18s 漂移缩放 + 4 颗浮尘；深色主题深紫灰底 + 低透明极光；径向渐变到透明代替高斯模糊（API 26~30 零 RenderEffect 依赖）。
+- **玻璃卡片**（`SoftCard`）：白到半透的斜向渐变（0.78 → 0.46 alpha）+ 1dp 高光白描边 + 2dp 抬升；深色主题半透明深紫底。
+- **玻璃底栏**（`CuteBottomBar`）：悬浮胶囊（左右 14dp 间距、28dp 圆角、白底 0.76 alpha + 1dp 高光描边），内层 `NavigationBar` 关闭自带 inset 避免与 `navigationBarsPadding()` 叠加。
+- **动效基础组件**（`ui/common/AuroraMotion.kt`、`ui/common/AuroraComponents.kt`）：`AnimatedMoney`（0..1 进度插值 Long 运算，避免 Float 分单位 > ¥16.7 万掉尾数，520ms）、`AuroraLinearProgress`（入场生长 720ms）、`AuroraRingProgress`（环形 900ms）、`Modifier.auroraSheen`（5.6s 斜向流光）、`rememberBounceScale`（spring 阻尼 0.45，峰值 1.06）、`AuroraSelectPill`（渐变选中胶囊）。
+- **核心页面**：首页概览卡（流光 + 金额滚动）；预算页主卡改环形进度 + 超支预警条卡片 + 分类进度条生长；统计页环形图 900ms 扫过 + 排行占比条生长 + 净结余卡流光/滚动；「我的」主卡流光/滚动 + 占比条生长；记一笔类型 / 分类换胶囊、金额输入弹跳（`CuteAmountField`）。
+- **识屏成功浮层**（`OverlayVerifyView`）：`showConfirm` 新增 `celebrate` 参数，成功卡 0.90 → 1 `OvershootInterpolator(1.35)` 回弹 + 新增 `SparkleBurstView`（14 颗粒子放射 620ms，原生 `ValueAnimator`，不依赖 Compose，悬浮窗结构不变）。
+- **降级开关**：`AuroraEffects`（SharedPreferences `aurora_effects/enabled`，默认开）+ 设置页「外观 → 极光动效」；关闭后背景静态、动效直接落终态。
+- **验证**：静态门禁见 Actions；JVM 全量单测以 Actions 结果为准；真机视觉走查未执行。
 
 ## v1.6.3
 

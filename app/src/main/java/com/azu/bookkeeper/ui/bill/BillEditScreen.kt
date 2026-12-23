@@ -43,6 +43,8 @@ import com.azu.bookkeeper.core.DateTimeUtils
 import com.azu.bookkeeper.automation.learning.TextAnnotationPolicy
 import com.azu.bookkeeper.domain.model.BillType
 import com.azu.bookkeeper.domain.model.CycleType
+import com.azu.bookkeeper.ui.common.AppTopBar
+import com.azu.bookkeeper.ui.common.AuroraSelectPill
 import com.azu.bookkeeper.ui.common.CuteAmountField
 import com.azu.bookkeeper.ui.common.CuteOutlinedButton
 import com.azu.bookkeeper.ui.common.CutePrimaryButton
@@ -116,21 +118,16 @@ fun BillEditScreen(
                 .padding(padding)
                 .padding(16.dp)
         ) {
-            // 类型
-            Row(modifier = Modifier.selectableGroup()) {
+            // 类型（v1.7.0：极光选择胶囊，选中渐变底 + 弹一下）
+            Row(
+                modifier = Modifier.selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 BillType.entries.forEach { type ->
-                    FilterChip(
+                    AuroraSelectPill(
+                        text = type.label,
                         selected = state.billType == type,
-                        onClick = { viewModel.setBillType(type) },
-                        label = { Text(type.label) },
-                        shape = MaterialTheme.shapes.small,
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant
-                        ),
-                        modifier = Modifier.padding(end = 8.dp)
+                        onClick = { viewModel.setBillType(type) }
                     )
                 }
             }
@@ -197,22 +194,10 @@ fun BillEditScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             row.forEach { category ->
-                                FilterChip(
+                                AuroraSelectPill(
+                                    text = if (category.parentId == 0L) category.name else "└ ${category.name}",
                                     selected = category.categoryId == state.categoryId,
                                     onClick = { viewModel.setCategory(category.categoryId) },
-                                    label = {
-                                        Text(
-                                            text = if (category.parentId == 0L) category.name else "└ ${category.name}",
-                                            maxLines = 1
-                                        )
-                                    },
-                                    shape = MaterialTheme.shapes.small,
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                    ),
                                     modifier = Modifier.weight(1f)
                                 )
                             }

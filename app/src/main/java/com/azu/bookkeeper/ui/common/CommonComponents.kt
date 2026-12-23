@@ -39,34 +39,54 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import com.azu.bookkeeper.core.AppError
 
-/** 柔和卡片：白底 / 深色主题深紫底 + 浅描边 + 低抬升阴影。 */
+/** 极光玻璃卡：白到半透的斜向渐变 + 1dp 高光白描边 + 主色柔影（v1.7.0 方案 B 落地）。 */
 @Composable
 fun SoftCard(
     modifier: Modifier = Modifier,
     /**
      * v1.3.9：列表行传 true 去掉阴影层。
      *
-     * 列表里每一行都是一张带 3dp elevation 的 Card，等于每行一条 RenderNode 阴影；
+     * 列表里每一行都是一张带 elevation 的 Card，等于每行一条 RenderNode 阴影；
      * 账单几百条时上下滑动会明显掉帧。行的层次本来就靠间距 + 描边区分，不需要阴影。
      */
     flat: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    val fill = if (dark) {
+        Brush.linearGradient(
+            listOf(Color(0xFF3B3446).copy(alpha = 0.86f), Color(0xFF2E2838).copy(alpha = 0.72f))
+        )
+    } else {
+        Brush.linearGradient(
+            listOf(Color.White.copy(alpha = 0.78f), Color.White.copy(alpha = 0.46f))
+        )
+    }
+    val glassEdge = if (dark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.82f)
     Card(
         modifier = modifier,
         shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+            containerColor = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onSurface
         ),
         elevation = if (flat) {
             CardDefaults.cardElevation(defaultElevation = 0.dp, pressedElevation = 0.dp)
         } else {
-            CardDefaults.cardElevation(defaultElevation = 3.dp, pressedElevation = 6.dp)
+            CardDefaults.cardElevation(
+                defaultElevation = 2.dp,
+                pressedElevation = 5.dp
+            )
         },
-        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant),
-        content = content
-    )
+        border = BorderStroke(1.dp, glassEdge)
+    ) {
+        Column(
+            modifier = Modifier
+                .background(fill, androidx.compose.foundation.shape.RoundedCornerShape(24.dp))
+        ) {
+            content()
+        }
+    }
 }
 
 /**

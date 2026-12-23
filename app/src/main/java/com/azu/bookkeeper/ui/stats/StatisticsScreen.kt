@@ -58,6 +58,7 @@ import com.azu.bookkeeper.core.Money
 import com.azu.bookkeeper.domain.model.BillType
 import com.azu.bookkeeper.domain.usecase.stats.StatsGranularity
 import com.azu.bookkeeper.ui.common.AppTopBar
+import com.azu.bookkeeper.ui.common.AuroraLinearProgress
 import com.azu.bookkeeper.ui.common.CuteOutlinedButton
 import com.azu.bookkeeper.ui.common.CutePrimaryButton
 import com.azu.bookkeeper.ui.common.CuteTextField
@@ -1261,22 +1262,14 @@ private fun RankRow(
     }
 }
 
-/** 细占比条，与「我的」页同款。 */
+/** 细占比条，与「我的」页同款（v1.7.0：入场生长 720ms）。 */
 @Composable
 private fun RatioBar(ratio: Float, color: Color) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(4.dp)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(ratio.coerceIn(0f, 1f))
-                .height(4.dp)
-                .clip(CircleShape)
-                .background(color.copy(alpha = 0.85f))
-        )
-    }
+    AuroraLinearProgress(
+        progress = ratio,
+        modifier = Modifier.fillMaxWidth(),
+        color = color.copy(alpha = 0.88f),
+        trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+        height = 4.dp
+    )
 }

@@ -23,6 +23,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +60,12 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        com.azu.bookkeeper.ui.theme.AuroraEffects.ensureLoaded(context)
+    }
+    val auroraEnabled by com.azu.bookkeeper.ui.theme.AuroraEffects.enabled
+        .collectAsState(initial = true)
 
     var dialog by remember { mutableStateOf<SettingDialog?>(null) }
 
@@ -76,6 +83,20 @@ fun SettingsScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            item {
+                SettingGroup(title = "外观") {
+                    SettingSwitchRow(
+                        emoji = "✨",
+                        title = "极光动效",
+                        subtitle = "背景漂移、数字滚动与卡片流光；关闭后退回静态底，更省电",
+                        checked = auroraEnabled,
+                        onCheckedChange = {
+                            com.azu.bookkeeper.ui.theme.AuroraEffects.setEnabled(context, it)
+                        }
+                    )
+                }
+            }
+
             item {
                 SettingGroup(title = "记账偏好") {
                     SettingRow(

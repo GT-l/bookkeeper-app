@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -44,11 +45,15 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.azu.bookkeeper.core.Money
 import com.azu.bookkeeper.domain.model.Category
+import com.azu.bookkeeper.ui.common.AnimatedMoney
 import com.azu.bookkeeper.ui.common.AppTopBar
+import com.azu.bookkeeper.ui.common.AuroraLinearProgress
+import com.azu.bookkeeper.ui.common.AuroraRingProgress
 import com.azu.bookkeeper.ui.common.CuteOutlinedButton
 import com.azu.bookkeeper.ui.common.CutePrimaryButton
 import com.azu.bookkeeper.ui.common.CuteTextField
 import com.azu.bookkeeper.ui.common.SoftCard
+import com.azu.bookkeeper.ui.common.auroraSheen
 import com.azu.bookkeeper.ui.theme.ExpenseRed
 
 /**
@@ -98,6 +103,45 @@ fun BudgetScreen(viewModel: BudgetViewModel = hiltViewModel()) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item { BudgetHeroCard(state) }
+
+            // v1.7.0：超支预警条（方案 G 的常驻版）——超支时在主卡下方立刻给出差额与剩余天数，
+            // 用卡片而不是打断式弹窗，避免每次进预算页都被同一张弹窗拦住。
+            if (state.isOverBudget) {
+                item {
+                    SoftCard(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(ExpenseRed.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("⚠️", style = MaterialTheme.typography.titleSmall)
+                            }
+                            Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
+                                Text(
+                                    text = "本月已超支 ${Money.format(state.spentFen - state.effectiveTotalLimitFen)}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = ExpenseRed
+                                )
+                                Text(
+                                    text = "预算 ${Money.format(state.effectiveTotalLimitFen)} · 已用 ${state.usedPercent}% · 本月还剩 ${state.daysLeft} 天",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             item {
                 TotalLimitRow(
@@ -192,11 +236,12 @@ fun BudgetScreen(viewModel: BudgetViewModel = hiltViewModel()) {
     }
 }
 
-/** 渐变主卡：本月预算 / 还剩 / 已用进度 / 日均可用。 */
+/** 渐变主卡（v1.7.0 极光玻璃版）：左侧环形进度扫过 + 右侧预算读数滚动 + 顶部流光。 */
 @Composable
 private fun BudgetHeroCard(state: BudgetViewModel.UiState) {
     val hasLimit = state.effectiveTotalLimitFen > 0L
     val over = state.isOverBudget
+    val ringColor = if (over) Color(0xFFFFE2E2) else Color.White
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -209,6 +254,7 @@ private fun BudgetHeroCard(state: BudgetViewModel.UiState) {
                     )
                 )
             )
+            .auroraSheen()
             .padding(20.dp)
     ) {
         Column {
@@ -229,40 +275,67 @@ private fun BudgetHeroCard(state: BudgetViewModel.UiState) {
                     color = Color.White.copy(alpha = 0.78f)
                 )
             }
-            Text(
-                text = if (hasLimit) Money.format(state.effectiveTotalLimitFen) else "—",
-                style = MaterialTheme.typography.displaySmall,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                modifier = Modifier.padding(top = 6.dp)
-            )
-            Text(
-                text = when {
-                    !hasLimit -> "先设一个总预算，或给分类设上限"
-                    over -> "已超支 ${Money.format(-state.remainingFen)}"
-                    else -> "还剩 ${Money.format(state.remainingFen)} · 已用 ${state.usedPercent}%"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.92f),
-                modifier = Modifier.padding(top = 2.dp)
-            )
-
-            // 进度条：白色轨道 + 实心进度，超支时进度条顶满并提示
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 14.dp)
-                    .height(10.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.28f))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(state.progress.coerceIn(0f, 1f))
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(50))
-                        .background(if (over) Color(0xFFFFE2E2) else Color.White)
-                )
+                AuroraRingProgress(
+                    progress = if (hasLimit) state.progress else 0f,
+                    modifier = Modifier.size(104.dp),
+                    color = ringColor,
+                    trackColor = Color.White.copy(alpha = 0.26f),
+                    strokeWidth = 10.dp
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = if (hasLimit) "${state.usedPercent}%" else "—",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = if (over) "已超支" else "已用",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.84f)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    if (hasLimit) {
+                        AnimatedMoney(
+                            fen = state.effectiveTotalLimitFen,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    } else {
+                        Text(
+                            text = "还没设上限",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                    Text(
+                        text = when {
+                            !hasLimit -> "先设一个总预算，或给分类设上限"
+                            over -> "已超支 ${Money.format(-state.remainingFen)}"
+                            else -> "还剩 ${Money.format(state.remainingFen)}"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.92f),
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                    if (hasLimit && !over) {
+                        Text(
+                            text = "接下来 ${state.daysLeft} 天 · 每天可用 ${Money.format(state.dailyAvailableFen)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.80f),
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                }
             }
 
             Row(modifier = Modifier.fillMaxWidth().padding(top = 14.dp)) {
@@ -423,16 +496,13 @@ private fun CategoryBudgetRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 6.dp)
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(if (limitFen > 0L) ratio else 0f)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(50))
-                            .background(barColor)
+                    AuroraLinearProgress(
+                        progress = if (limitFen > 0L) ratio else 0f,
+                        modifier = Modifier.fillMaxWidth(),
+                        color = barColor,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        height = 6.dp
                     )
                 }
                 Text(

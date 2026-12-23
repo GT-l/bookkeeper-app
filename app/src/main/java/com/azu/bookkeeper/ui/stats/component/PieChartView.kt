@@ -2,6 +2,9 @@ package com.azu.bookkeeper.ui.stats.component
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -13,7 +16,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -25,6 +32,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.azu.bookkeeper.ui.common.rememberAuroraEnabled
 import kotlin.math.atan2
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -55,6 +63,15 @@ fun PieChartView(
         slices.sumOf { it.second.toDouble() }.takeIf { it > 0.0 } ?: 1.0
     }
     val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    // v1.7.0：入场扫过 —— 从 12 点方向顺时针 900ms 画出整圈扇区；关闭极光动效时直接满圈
+    val sweepEnabled = rememberAuroraEnabled()
+    var sweepEntered by remember { mutableStateOf(false) }
+    LaunchedEffect(slices) { sweepEntered = true }
+    val sweepProgress by animateFloatAsState(
+        targetValue = if (sweepEnabled && !sweepEntered) 0f else 1f,
+        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+        label = "pieSweep"
+    )
 
     Box(
         modifier = modifier.fillMaxWidth().height(232.dp),
@@ -109,18 +126,21 @@ fun PieChartView(
                 val fraction = (slice.second.toDouble() / total).toFloat()
                 val sweep = fraction * 360f
                 if (sweep <= 0f) return@forEachIndexed
-                val color = Color(ChartPalette.colorAt(index))
-                // 扇区之间留一条细缝，避免相邻色糊成一片；极小扇区不缩，防止直接消失。
-                val gap = if (sweep > 6f) 1.8f else 0f
-                drawArc(
-                    color = color,
-                    startAngle = startAngle + gap / 2f,
-                    sweepAngle = (sweep - gap).coerceAtLeast(0.6f),
-                    useCenter = false,
-                    topLeft = Offset(center.x - radius, center.y - radius),
-                    size = Size(radius * 2f, radius * 2f),
-                    style = Stroke(width = strokePx, cap = StrokeCap.Butt)
-                )
+                val shownSweep = sweep * sweepProgress
+                if (shownSweep > 0.01f) {
+                    val color = Color(ChartPalette.colorAt(index))
+                    // 扇区之间留一条细缝，避免相邻色糊成一片；极小扇区不缩，防止直接消失。
+                    val gap = if (shownSweep > 6f) 1.8f else 0f
+                    drawArc(
+                        color = color,
+                        startAngle = startAngle + gap / 2f,
+                        sweepAngle = (shownSweep - gap).coerceAtLeast(0.6f),
+                        useCenter = false,
+                        topLeft = Offset(center.x - radius, center.y - radius),
+                        size = Size(radius * 2f, radius * 2f),
+                        style = Stroke(width = strokePx, cap = StrokeCap.Butt)
+                    )
+                }
                 startAngle += sweep
             }
         }

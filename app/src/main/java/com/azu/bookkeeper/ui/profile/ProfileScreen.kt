@@ -38,9 +38,12 @@ import androidx.navigation.NavController
 import com.azu.bookkeeper.BuildConfig
 import com.azu.bookkeeper.core.DateTimeUtils
 import com.azu.bookkeeper.core.Money
+import com.azu.bookkeeper.ui.common.AnimatedMoney
 import com.azu.bookkeeper.ui.common.AppTopBar
+import com.azu.bookkeeper.ui.common.AuroraLinearProgress
 import com.azu.bookkeeper.ui.common.CutePill
 import com.azu.bookkeeper.ui.common.SoftCard
+import com.azu.bookkeeper.ui.common.auroraSheen
 import com.azu.bookkeeper.ui.navigation.Screen
 import com.azu.bookkeeper.ui.theme.ExpenseRed
 import com.azu.bookkeeper.ui.theme.IncomeGreen
@@ -203,6 +206,7 @@ private fun SummaryHero(state: ProfileViewModel.UiState) {
                     listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
                 )
             )
+            .auroraSheen()
             .padding(horizontal = 20.dp, vertical = 18.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -234,8 +238,8 @@ private fun SummaryHero(state: ProfileViewModel.UiState) {
                 color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f),
                 modifier = Modifier.padding(top = 14.dp)
             )
-            Text(
-                text = Money.format(state.monthExpenseFen),
+            AnimatedMoney(
+                fen = state.monthExpenseFen,
                 style = MaterialTheme.typography.displaySmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onPrimary,
@@ -421,28 +425,20 @@ private fun BudgetCard(state: ProfileViewModel.UiState) {
     }
 }
 
-/** 细进度条：总长就是卡片可用宽度，按比例填充。 */
+/** 细进度条：总长就是卡片可用宽度，按比例填充（v1.7.0：入场生长 720ms）。 */
 @Composable
 private fun RatioBar(
     ratio: Float,
     height: androidx.compose.ui.unit.Dp = 5.dp,
     color: Color = MaterialTheme.colorScheme.primary
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(height)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(ratio.coerceIn(0f, 1f))
-                .height(height)
-                .clip(CircleShape)
-                .background(color.copy(alpha = 0.85f))
-        )
-    }
+    AuroraLinearProgress(
+        progress = ratio,
+        modifier = Modifier.fillMaxWidth(),
+        color = color.copy(alpha = 0.88f),
+        trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+        height = height
+    )
 }
 
 /** 功能入口的一行数据。 */

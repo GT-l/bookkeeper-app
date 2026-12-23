@@ -1,7 +1,10 @@
 package com.azu.bookkeeper.automation.verify
 
+import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -11,6 +14,8 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -20,6 +25,7 @@ import com.azu.bookkeeper.R
 import com.azu.bookkeeper.automation.service.PaymentAccessibilityService
 import com.azu.bookkeeper.core.Money
 import com.azu.bookkeeper.domain.model.CaptureCandidate
+import com.azu.bookkeeper.ui.theme.AuroraEffects
 import com.azu.bookkeeper.ui.theme.DarkOnSurface
 import com.azu.bookkeeper.ui.theme.DarkOutline
 import com.azu.bookkeeper.ui.theme.DarkSurface
@@ -116,7 +122,9 @@ class OverlayVerifyView @Inject constructor(
         onDiscard = {},
         // v1.5.2：成功卡的这个按钮只是「收到」，不是「忽略这次记账」——文案必须说人话
         discardLabel = "知道了",
-        autoDismissMs = if (onMisrecord != null || onEdit != null) CORRECTION_VISIBLE_MS else SUCCESS_VISIBLE_MS
+        autoDismissMs = if (onMisrecord != null || onEdit != null) CORRECTION_VISIBLE_MS else SUCCESS_VISIBLE_MS,
+        // v1.7.0：成功卡带一点庆祝——卡片回弹入场 + 勾徽章粒子放射
+        celebrate = true
     )
 
     /** 纯提示（已跳过重复、已忽略等）：3 秒消失。 */
@@ -151,7 +159,9 @@ class OverlayVerifyView @Inject constructor(
         note: String = "",
         /** v1.5.2：弃用歧义的「忽略」，默认明确为「这次不记」。 */
         discardLabel: String = "这次不记",
-        autoDismissMs: Long = CONFIRM_VISIBLE_MS
+        autoDismissMs: Long = CONFIRM_VISIBLE_MS,
+        /** v1.7.0：成功态庆祝动效（卡片 overshoot 回弹 + 粒子放射）；关掉极光动效时仍保持轻量入场。 */
+        celebrate: Boolean = false
     ): Boolean {
         if (!canShow()) return false
         val latch = CountDownLatch(1)
@@ -312,7 +322,25 @@ class OverlayVerifyView @Inject constructor(
                     actions.addView(pill(discardLabel, false, onDiscard))
                     card.addView(actions)
                 }
-                container.addView(card)
+
+                // v1.7.0：成功卡粒子放射层叠在卡片上（不拦截点击）；其余形态零额外开销
+                val motion = celebrate && AuroraEffects.isEnabled(host)
+                val cardHost = if (motion) FrameLayout(host).apply {
+                    addView(card, FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT
+                    ))
+                    addView(SparkleBurstView(host, intArrayOf(
+                        accent,
+                        (if (dark) PrimaryLight else Primary).toArgb(),
+                        (if (dark) PrimaryDark else PrimaryLight).toArgb(),
+                        0xFFFFD166.toInt()
+                    )), FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    ))
+                } else card
+                container.addView(cardHost)
 
                 val service = PaymentAccessibilityService.current()
                 val type = when {
@@ -344,6 +372,19 @@ class OverlayVerifyView @Inject constructor(
                     .translationY(0f)
                     .setDuration(240L)
                     .start()
+                // v1.7.0：成功卡卡片本体 0.90 → 1 回弹（Overshoot），并触发粒子放射
+                if (motion) {
+                    card.scaleX = 0.90f
+                    card.scaleY = 0.90f
+                    card.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(360L)
+                        .setInterpolator(OvershootInterpolator(1.35f))
+                        .start()
+                    val burst = cardHost.getChildAt(1) as? SparkleBurstView
+                    mainHandler.postDelayed({ runCatching { burst?.start() } }, 120L)
+                }
                 currentView = container
                 result[0] = true
                 val runnable = Runnable { dismiss() }
@@ -393,5 +434,65 @@ class OverlayVerifyView @Inject constructor(
         const val CORRECTION_VISIBLE_MS = 4_500L
         const val INFO_VISIBLE_MS = 2_000L
         const val CONFIRM_VISIBLE_MS = 6_000L
+    }
+}
+
+/**
+ * v1.7.0：成功卡粒子放射层。14 颗小圆点从卡片中心向外散开并淡出（620ms），
+ * 只画在卡片范围内、不拦截触摸；卡片移除时自动取消动画。
+ */
+private class SparkleBurstView(
+    context: Context,
+    private val palette: IntArray
+) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var progress = 0f
+    private val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 620L
+        interpolator = DecelerateInterpolator(1.3f)
+        addUpdateListener {
+            progress = it.animatedValue as Float
+            invalidate()
+        }
+    }
+
+    init {
+        isClickable = false
+        isFocusable = false
+    }
+
+    fun start() {
+        progress = 0f
+        animator.cancel()
+        animator.start()
+    }
+
+    override fun onDetachedFromWindow() {
+        animator.cancel()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (progress <= 0f || progress >= 1f) return
+        val cx = width / 2f
+        val cy = height / 2f
+        val maxRadius = minOf(width, height) * 0.46f
+        val density = resources.displayMetrics.density
+        val fade = 1f - progress
+        for (i in 0 until SPARK_COUNT) {
+            val angle = (Math.PI * 2.0 * i / SPARK_COUNT) + 0.32
+            val spread = 0.78f + 0.22f * ((i * 3) % 5) / 4f
+            val dist = maxRadius * (0.22f + 0.78f * progress) * spread
+            val px = cx + (Math.cos(angle) * dist).toFloat()
+            val py = cy + (Math.sin(angle) * dist).toFloat()
+            val radius = density * (2.2f + 2.6f * fade) * (0.8f + 0.4f * ((i * 7) % 3) / 2f)
+            paint.color = palette[i % palette.size]
+            paint.alpha = (235 * fade).toInt().coerceIn(0, 255)
+            canvas.drawCircle(px, py, radius, paint)
+        }
+    }
+
+    private companion object {
+        const val SPARK_COUNT = 14
     }
 }

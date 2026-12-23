@@ -22,7 +22,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.azu.bookkeeper.core.Money
 import com.azu.bookkeeper.domain.model.StatisticsSummary
+import com.azu.bookkeeper.ui.common.AnimatedMoney
+import com.azu.bookkeeper.ui.common.AuroraLinearProgress
 import com.azu.bookkeeper.ui.common.SoftCard
+import com.azu.bookkeeper.ui.common.auroraSheen
 import com.azu.bookkeeper.ui.theme.ExpenseRed
 import com.azu.bookkeeper.ui.theme.IncomeGreen
 
@@ -50,6 +53,7 @@ fun StatsSummaryCards(
                         listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
                     )
                 )
+                .auroraSheen()
                 .padding(horizontal = 20.dp, vertical = 18.dp)
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -58,8 +62,8 @@ fun StatsSummaryCards(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f)
                 )
-                Text(
-                    text = Money.format(summary.netFen),
+                AnimatedMoney(
+                    fen = summary.netFen,
                     style = MaterialTheme.typography.displaySmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onPrimary,
@@ -112,22 +116,13 @@ fun StatsSummaryCards(
                             color = if (over) ExpenseRed else MaterialTheme.colorScheme.primary
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp)
-                            .height(6.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(progress)
-                                .height(6.dp)
-                                .clip(CircleShape)
-                                .background(if (over) ExpenseRed else MaterialTheme.colorScheme.primary)
-                        )
-                    }
+                    AuroraLinearProgress(
+                        progress = progress,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        color = if (over) ExpenseRed else MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        height = 6.dp
+                    )
                     Text(
                         text = if (over) {
                             "已超支 ${Money.format(summary.budgetUsedFen - summary.budgetLimitFen)}"

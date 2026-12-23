@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -155,6 +156,8 @@ fun CuteAmountField(
         targetValue = if (focused) 1f else 0.995f,
         label = "amountScale"
     )
+    // v1.7.0：每敲一位金额，框体轻轻弹一下（1.05 → 1，spring），手感反馈；关动效时恒为 1
+    val bounce = rememberBounceScale(trigger = value, enabled = rememberAuroraEnabled(), peak = 1.045f)
 
     Column(modifier = modifier) {
         Text(
@@ -166,7 +169,11 @@ fun CuteAmountField(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 8.dp)
-                .scale(scale)
+                .graphicsLayer {
+                    val s = scale * bounce
+                    scaleX = s
+                    scaleY = s
+                }
                 .background(borderBrush, RoundedCornerShape(26.dp))
                 .padding(2.dp)
         ) {

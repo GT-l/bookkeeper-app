@@ -20,21 +20,7 @@ data class AccessibilityAnomaly(
     val signature: String
 )
 
-/**
- * 无障碍健康检查。
- *
- * v1.2.3 依据第二轮真机日志（vivo V2505A / Android 17 API 37）修正：
- * - 连接 6 次、被撤销 4 次，**pid 始终 23522、进程已运行 3.4 分钟** → 进程从未被杀；
- * - 安装来源 `com.android.packageinstaller` → 手动装 APK 的侧载；
- * - 服务存活 0.6s / 1.4s / 3.3s / 67s 后开关变「关」。
- *
- * 结论：这是系统对侧载应用的授权复核 / 撤销（Android 13+「受限设置」、Android 17
- * 「高级保护模式」、厂商支付风控），**不是崩溃、不是 ANR、也不是后台省电清理**。
- * 上一版把重心放在后台保活与电池白名单上，方向错了：进程都没死，保活无从谈起。
- *
- * 应用无法写 Settings.Secure 改这个开关（需系统签名 / Shizuku / root），
- * 所以本类负责：判因 → 写出可判因现场 → 给出系统侧可执行解法（含 ADB 一次性授权）。
- */
+/** 根据授权、进程和实际绑定状态诊断，单次断开无法推断系统撤权原因。 */
 object AccessibilityHealth {
 
     private const val PREFS = "accessibility_health"
@@ -140,12 +126,8 @@ object AccessibilityHealth {
 
         // v1.4.7：不再用 wasEnabled 翻转作前提——用户关闭无障碍后，任何时刻来查都能发现
         val closed = !enabled
-        // v1.4.3：只有在服务确实没有绑定、且最后一次是「断开」时才判解绑。
-        // 锁屏 / 息屏后系统暂时不派发事件、服务尚未重连的瞬间，不能被当成异常。
-        // v1.6.0：进程被系统杀掉时不会走 onUnbind / onDestroy，lastDisconnected 不更新；
-        // 改为「开关还开着 + 进程已过启动宽限期 + 现在仍未绑定」同样判失效。
         val unbound = enabled && !guide.isAccessibilityServiceBound() &&
-            (lastDisconnected > lastConnected || guide.processAgeMs() >= UNBOUND_GRACE_MS)
+            guide.bindingAgeMs() >= UNBOUND_GRACE_MS
         if (!closed && !unbound) return@runCatching null
 
         val signature = "${if (closed) "closed" else "unbound"}:$enabled:$lastConnected:$lastDisconnected"
@@ -176,22 +158,19 @@ object AccessibilityHealth {
         }.getOrNull()
         val detail = buildString {
             append("检测到无障碍服务异常：")
-            append(if (closed) "系统开关已关闭（授权被撤销）" else "开关还开着，但服务已停止运行（系统尚未重新绑定，或服务被解绑 / 初始化失败）")
+            append(if (closed) "系统开关已关闭" else "开关还开着，但服务已停止运行（系统尚未重新绑定，或服务被解绑 / 初始化失败）")
             if (situation != null) append("\n细分原因：${situation.label}")
             append("。\n最后连接：$connectedText")
             append("\n最后断开：$disconnectedText")
             append("\n本次服务存活：${formatDuration(lifespanMs)}")
-            append("\n累计被撤销：$revokeCount 次 / 累计连接 ${guide.accessibilityConnectCount()} 次")
+            append("\n累计异常提示：$revokeCount 次 / 累计连接 ${guide.accessibilityConnectCount()} 次")
             append("\n进程 pid 是否稳定：${if (guide.accessibilityPidStable()) "是（进程未被杀）" else "否 / 数据不足"}")
             append("\n安装来源：$source")
             append("\n机型：${RomCompat.displayName()}")
             append("\n\n诊断结论：$verdict")
         }
         val advice = if (closed) {
-            "系统撤销了授权，不是 App 崩溃，也不是后台被杀。按稳定运行设置顺序做：" +
-                "① 关掉「高级保护模式」；② 允许受限设置（菜单找不到就用复制文本里的 ADB 命令）；" +
-                "③ 重新打开无障碍开关。若仍秒关，只能用 Shevery / Shizuku 的系统级锁定。" +
-                "点「复制 log」可把完整时间线与 ADB 命令一起带走。"
+            AccessibilityStateClassifier.advice(AccessibilitySituation.PERMISSION_OFF)
         } else {
             "开关还亮着但服务没有就绪：系统可能正在重新绑定（首次授权 / 进程重启后的 15 秒宽限期内属正常）；" +
                 "超过宽限期仍未恢复时，请点「去开启」，在系统无障碍页把「少花点儿」关掉再重新打开一次。" +
@@ -205,7 +184,7 @@ object AccessibilityHealth {
                 "source=$source api=${Build.VERSION.SDK_INT} device=${RomCompat.displayName()}"
         )
         AccessibilityAnomaly(
-            title = if (closed) "系统撤销了无障碍授权" else "无障碍开关还开着，但服务已失效",
+            title = if (closed) "无障碍授权已关闭" else "无障碍开关还开着，但服务已失效",
             detail = detail,
             advice = advice,
             signature = signature
@@ -226,11 +205,6 @@ object AccessibilityHealth {
         return true
     }
 
-    /**
-     * 把现场翻译成人话结论。
-     * v1.2.3 重点：pid 稳定就直接排除后台保活这条错误方向，把侧载受限设置 /
-     * Android 17 高级保护模式列为首要嫌疑，并给出可执行的 ADB 解法。
-     */
     private fun diagnose(
         enabled: Boolean,
         everConnected: Boolean,
@@ -243,33 +217,14 @@ object AccessibilityHealth {
     ): String {
         if (!everConnected) return "服务从未连上过，请先在系统无障碍里开启少花点儿。"
         if (enabled) {
-            return "系统开关仍显示开启，但服务已被解绑。这更接近进程被回收或服务被系统重启，" +
-                "请关闭再打开一次无障碍开关；侧载设备也请一并检查「允许受限设置」。"
+            return "组件仍已登记。请核对服务绑定、初始化和最近识屏结果，单看开关无法判断读屏是否正常。"
         }
         return buildString {
-            append("系统关闭了无障碍开关（撤销授权），不是 App 崩溃、不是 ANR、也不是识屏逻辑报错。")
-            if (pidStable) {
-                append("多次连接 / 断开期间进程 pid 始终相同（共 $connectCount 次连接），进程根本没被杀；")
-                append("因此后台保活、自启动、电池白名单、一键加速对本案无效，不要再往这个方向排查。")
-            }
-            if (lifespanMs > 0L && lifespanMs <= 60_000L) {
-                append("服务连上后只存活 ${formatDuration(lifespanMs)} 就被撤销，属于「开启后立刻被系统复核重置」；")
-            } else {
-                append("服务上次存活 ${formatDuration(lifespanMs)}；")
-            }
-            if (revokeCount >= 2) {
-                append("已累计 $revokeCount 次，说明是稳定复现的系统策略，反复手动重试开关没有意义。")
-            }
-            if (isSideloaded(source)) {
-                append("安装来源 $source 属于侧载：")
-                if (apiLevel >= 33) append("Android 13+ 的「受限设置」会拦截侧载应用的无障碍授权；")
-                if (apiLevel >= 37) {
-                    append("本机 Android 17 还新增「高级保护模式」，开启时会强制撤销非辅助类应用的无障碍权限。")
-                }
-                append("优先做：① 关闭高级保护模式；② 允许受限设置（或用下方 ADB 命令一次性解除）；")
-                append("③ 必要时用会话安装器覆盖安装去掉侧载标记。")
-            }
-            append("以上都做完仍会被关，只能用 Shevery / Shizuku 等系统级工具的「无障碍服务锁定」。")
+            append("当前未检测到授权。无法仅凭断开记录区分手动关闭、系统策略或其他原因。")
+            if (pidStable) append("最近连接进程相同（共 $connectCount 次连接）。")
+            if (lifespanMs > 0L) append("上次连接持续 ${formatDuration(lifespanMs)}。")
+            if (revokeCount >= 2) append("已多次提示异常，请对照时间线排查。")
+            if (isSideloaded(source) && apiLevel >= 33) append("请查看系统是否提示受限设置。")
         }
     }
 
@@ -285,37 +240,13 @@ object AccessibilityHealth {
             .getInt(KEY_REVOKE_COUNT, 0)
     }.getOrDefault(0)
 
-    /**
-     * 稳定运行步骤（v1.2.3 重排）。
-     * 上一版把后台保活放前面，但真机 pid 不变证明进程没死，方向错了；
-     * 现在按「系统策略 → 授权解除 → 安装来源 → 才轮到保活」排序。
-     */
-    fun stableRunGuide(): List<String> = buildList {
-        add("【先排除 Android 17 高级保护】设置 → 安全 → 高级保护模式（或设置顶栏搜「高级保护」）：确认关闭。" +
-            "该模式开启时系统会强制撤销非辅助类应用的无障碍权限，应用内任何设置都改不了它。")
-        add("【侧载必做 · 允许受限设置】设置 → 应用管理 → 少花点儿 → 右上角 ⋮ / 更多 → 「允许受限设置」并验证锁屏密码。" +
-            "安装来源显示 com.android.packageinstaller 就是侧载，Android 13+ 会拦截侧载应用的无障碍授权；" +
-            "vivo 若隐藏该菜单，直接用第 3 步的 ADB 命令。")
-        add("【ADB 一次性解除，菜单找不到就用这个】电脑连手机执行：" +
-            "adb shell appops set com.azu.bookkeeper ACCESS_RESTRICTED_SETTINGS allow 。" +
-            "完整命令见下方「ADB 授权命令」，仓库内也有一键脚本 scripts/android_unlock_accessibility.sh unlock。无需 root。")
-        if (RomCompat.isVivoFamily()) {
-            add("【vivo / iQOO 次要项】i管家 → 允许「后台高耗电」，加入「一键加速白名单」；" +
-                "设置 → 快捷与辅助 → 无障碍 → 已下载的服务 → 少花点儿 重新打开开关。" +
-                "注意：本案 pid 不变、进程没被杀，这些只在确实被清后台时才有用。")
-        } else {
-            add("【次要项】最近任务锁定卡片、允许自启动、电池不限制。" +
-                "注意：本案 pid 不变、进程没被杀，这些只在确实被清后台时才有用。")
-        }
-        add("【仍是侧载标记可试】用 SAI / 系统会话安装器覆盖安装同一个 APK，让安装来源不再是「手动装 APK」；" +
-            "同签名覆盖安装不丢账单数据。部分 ROM 会因此不再拦截无障碍授权。")
-        add("【长时间运行后被关 → 诊断与手动恢复】App 默认不再通过 WRITE_SECURE_SETTINGS 自动改写系统无障碍设置" +
-            "（不会覆盖你主动关闭的授权）。发现开关被关闭或服务未就绪时，自检页会给出实际状态与「恢复识屏」入口，" +
-            "按提示在系统无障碍页重新打开即可；一键脚本 scripts/android_unlock_accessibility.sh restore 仍可用于部署期解除受限设置。")
-        add("【系统级锁定】以上都做完仍被自动撤销时，用 Shevery、Shizuku 等工具的「无障碍服务锁定」锁住本服务" +
-            "（系统不向第三方 App 提供锁定入口，App 自己实现不了）。")
-        add("系统升级或重启后打开一次「少花点儿」，确认自动化设置里「服务状态：运行中」。")
-    }
+    fun stableRunGuide(): List<String> = listOf(
+        "先打开识屏自检，分别核对系统授权、服务连接、初始化状态和暂停状态。",
+        "授权关闭时，请在系统无障碍设置中自行开启。若系统提示安装来源受限，请先确认应用来源可信。",
+        "授权仍在但服务未连接时，等待 15 秒。若仍未恢复，请手动关闭再打开本服务。",
+        "服务已连接时点「恢复识屏」，然后回到单笔已完成的账单页重试。无文字的自绘页面需要另行授权截图，禁止截屏的页面请手动记账。",
+        "若锁屏后反复断开，请检查本机后台管理并对照高级诊断中的连接和进程退出时间。"
+    )
 
     /** 可复制的 ADB 一次性授权命令，用户点「复制稳定运行说明」即可带走。 */
     fun adbUnlockText(): String = """
@@ -369,10 +300,10 @@ object AccessibilityHealth {
             appendLine("最后连接：${if (connected > 0L) timeFormat.format(Date(connected)) else "从未连上"}")
             appendLine("最后断开：${if (disconnected > 0L) timeFormat.format(Date(disconnected)) else "无记录"}")
             appendLine("本次服务存活：${formatDuration(lifespanMs)}")
-            appendLine("累计连接 / 被撤销：${guide.accessibilityConnectCount()} 次 / $count 次")
+            appendLine("累计连接 / 异常提示：${guide.accessibilityConnectCount()} 次 / $count 次")
             appendLine("进程 pid 是否稳定：${if (pidStable) "是（多次连接 pid 相同，进程未被杀）" else "否 / 数据不足"}")
             appendLine("连接时 pid：${guide.accessibilityConnectPid()} · 进程已运行 ${formatDuration(guide.accessibilityProcessAgeAtConnectMs())}")
-            appendLine("截屏能力：${guide.accessibilityCanTakeScreenshot()}（v1.2.3 起移除高风险声明，false 属预期）")
+            appendLine("截屏能力：${guide.accessibilityCanTakeScreenshot()}（能力声明不代表已启用截屏）")
             appendLine("安装来源：$source${if (isSideloaded(source)) "（侧载）" else ""}")
             appendLine("WRITE_SECURE_SETTINGS：" +
                 if (canAutoRestore(app)) "已授予（仅作诊断，App 不会自动改写系统无障碍设置）" else "未授予（不影响使用）")

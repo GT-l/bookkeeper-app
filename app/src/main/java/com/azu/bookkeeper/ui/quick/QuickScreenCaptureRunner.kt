@@ -65,19 +65,19 @@ class QuickScreenCaptureRunner @Inject constructor(
                 toast("识屏已暂停，可在通知栏点「恢复识屏」")
                 return@launch
             }
-            val service = PaymentAccessibilityService.current()
+            val service = capture.awaitReader()
             if (service == null) {
                 // v1.5.2：主动识屏时先说清楚是「功能关闭」，不是「这个页面识别不了」。
                 // 通知栏这条路径必须有无障碍才能判断面板状态，没有就直接中止并提醒。
                 com.azu.bookkeeper.automation.permission.A11yAlertBus.publish(
                     com.azu.bookkeeper.automation.permission.AccessibilityAnomaly(
-                        title = "识屏功能已关闭",
+                        title = "识屏服务未连接",
                         detail = "系统里的「少花点儿」无障碍服务没有连接，主动识屏无法读取页面。",
                         advice = "点「去开启」回到系统无障碍页面打开少花点儿，再点通知栏的识屏按钮。",
                         signature = "notification_capture_closed:${System.currentTimeMillis() / 60_000L}"
                     )
                 )
-                toast("识屏功能已关闭，请到系统无障碍里打开少花点儿")
+                toast("识屏服务未连接，请稍后重试或检查无障碍设置")
                 return@launch
             }
             toast("正在识别屏幕上这一笔…")
@@ -248,7 +248,7 @@ class QuickScreenCaptureRunner @Inject constructor(
             val usableMerchant = outcome.merchant.trim().let {
                 it.length >= 2 && it !in setOf("支付", "付款", "账单", "已完成", "微信支付", "支付宝")
             }
-            if (outcome.confidence < AUTO_RECORD_CONFIDENCE && !usableMerchant) {
+            if (!outcome.hasReceiptEvidence || (outcome.confidence < AUTO_RECORD_CONFIDENCE && !usableMerchant)) {
                 openForm(amount, outcome.remark)
                 return@launch
             }

@@ -39,7 +39,7 @@ class PaymentTextAnalyzer @Inject constructor() {
         val paidConfirmed = lines.any { line -> PAID_OK_KEYWORDS.any { it in line } }
         val paymentRejected = lines.any { line -> PAID_BAD_KEYWORDS.any { it in line } }
 
-        val amountFen = extractBestAmount(lines, paidConfirmed)
+        val amountFen = PaidAmount.fen(lines.joinToString("\n")) ?: extractBestAmount(lines, paidConfirmed)
         // v1.3.26 · 受微信账单适配模块约束：先走版面解析器。
         // 它的 P0 是「LOGO 下方居中标题行」（有坐标），其次「金额上溯」，最后标签兜底，
         // 并且强制排除收单机构 / 通道名。旧的标签与定位器逻辑作为进一步降级。

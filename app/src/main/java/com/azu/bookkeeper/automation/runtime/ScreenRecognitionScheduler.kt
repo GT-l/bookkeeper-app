@@ -6,6 +6,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -301,7 +303,10 @@ class ScreenRecognitionScheduler(
                 AdmissionDecision.EVICT_AND_ACCEPT -> {
                     val idx = SchedulerPolicy.evictIndex(snapshot)
                     if (idx in queue.indices) {
-                        queue.removeAt(idx)
+                        // 排队中的扫描还未进入 finally，被挤出时必须释放单飞标志。
+                        if (queue.removeAt(idx).request.trigger == RecognitionTrigger.POLL) {
+                            scanInFlight.set(false)
+                        }
                         evicted.incrementAndGet()
                     }
                     enqueueLocked(request, block, now)
@@ -360,7 +365,7 @@ class ScreenRecognitionScheduler(
             staleDropped.incrementAndGet()
             return false
         }
-        if (!scanInFlight.compareAndSet(false, true)) {
+        if (!synchronized(lock) { isCurrentSession(sessionId) && scanInFlight.compareAndSet(false, true) }) {
             scanRejected.incrementAndGet()
             return false
         }
@@ -376,11 +381,15 @@ class ScreenRecognitionScheduler(
             try {
                 block()
             } finally {
-                scanInFlight.set(false)
+                releaseScan(sessionId)
             }
         }
-        if (!accepted) scanInFlight.set(false)
+        if (!accepted) releaseScan(sessionId)
         return accepted
+    }
+
+    private fun releaseScan(sessionId: Long) = synchronized(lock) {
+        if (isCurrentSession(sessionId)) scanInFlight.set(false)
     }
 
     /** OCR 并发限制：拿不到许可返回 null，不阻塞、不无限排队。 */
@@ -487,7 +496,10 @@ class ScreenRecognitionScheduler(
             }
             lastLatencyMs.set((clock() - started).coerceAtLeast(0L))
         } catch (c: CancellationException) {
-            throw c
+            // 子任务主动取消或内部超时不能让常驻 worker 永久退出。
+            currentCoroutineContext().ensureActive()
+            failed.incrementAndGet()
+            lastFailure = "${req.trigger.name}: ${c.javaClass.simpleName}"
         } catch (t: Throwable) {
             failed.incrementAndGet()
             lastFailure = "${req.trigger.name}: ${t.javaClass.simpleName}: ${t.message}".take(160)

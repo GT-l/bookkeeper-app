@@ -38,7 +38,8 @@ fun AuroraSelectPill(
     text: String,
     selected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    maxLines: Int = 1
 ) {
     val dark = isSystemInDarkTheme()
     val enabled = rememberAuroraEnabled()
@@ -97,7 +98,7 @@ fun AuroraSelectPill(
             color = fg,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
+            maxLines = maxLines,
             overflow = TextOverflow.Ellipsis
         )
     }

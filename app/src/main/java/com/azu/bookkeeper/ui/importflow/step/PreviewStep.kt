@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.ui.importflow.step
 
+import com.azu.bookkeeper.ui.common.AuroraSelectPill
 import com.azu.bookkeeper.ui.common.CutePrimaryButton
 import com.azu.bookkeeper.ui.common.CuteOutlinedButton
 import androidx.compose.foundation.horizontalScroll
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -78,10 +78,10 @@ fun PreviewStep(viewModel: ImportViewModel) {
                 .padding(horizontal = 12.dp)
         ) {
             ImportViewModel.RowFilter.ALL_VALUES.forEach { filter ->
-                FilterChip(
+                AuroraSelectPill(
+                    text = filter.label,
                     selected = state.rowFilter == filter,
                     onClick = { viewModel.setRowFilter(filter) },
-                    label = { Text(filter.label) },
                     modifier = Modifier.padding(end = 6.dp)
                 )
             }

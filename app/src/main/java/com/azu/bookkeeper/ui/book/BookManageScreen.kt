@@ -1,5 +1,7 @@
 package com.azu.bookkeeper.ui.book
 
+import com.azu.bookkeeper.ui.common.auroraEnter
+import com.azu.bookkeeper.ui.common.AuroraDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -104,7 +105,7 @@ fun BookManageScreen(viewModel: BookManageViewModel = hiltViewModel()) {
     }
 
     if (creating) {
-        AlertDialog(
+        AuroraDialog(
             onDismissRequest = { creating = false },
             shape = MaterialTheme.shapes.large,
             containerColor = MaterialTheme.colorScheme.surface,
@@ -160,7 +161,7 @@ private fun BookCard(
     onDelete: () -> Unit
 ) {
     val archived = book.status == BookStatus.ARCHIVED
-    SoftCard(modifier = Modifier.fillMaxWidth()) {
+    SoftCard(modifier = Modifier.fillMaxWidth().auroraEnter(offsetY = 8.dp)) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(

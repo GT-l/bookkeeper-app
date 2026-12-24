@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.ui.importflow.step
 
+import com.azu.bookkeeper.ui.common.AuroraLinearProgress
 import com.azu.bookkeeper.ui.common.CutePrimaryButton
 import com.azu.bookkeeper.ui.common.CuteOutlinedButton
 import android.content.Context
@@ -7,7 +8,6 @@ import android.content.Intent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
 import androidx.core.content.FileProvider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -37,8 +37,7 @@ fun ConfirmStep(viewModel: ImportViewModel) {
 
         if (state.importing) {
             Text("正在后台导入 ${state.progress}%", modifier = Modifier.padding(top = 12.dp))
-            LinearProgressIndicator(
-                progress = { state.progress / 100f },
+            AuroraLinearProgress(progress = state.progress / 100f,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
             )
         }

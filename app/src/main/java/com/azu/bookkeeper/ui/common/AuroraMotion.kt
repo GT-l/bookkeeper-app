@@ -1,5 +1,7 @@
 package com.azu.bookkeeper.ui.common
 
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -19,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -253,4 +256,35 @@ fun rememberBounceScale(
         )
     }
     return scale.value
+}
+
+/**
+ * 统一入场动效：淡入 + 上移 + 轻微缩放（320ms，可错峰 delay）。
+ * 首次组合从 0 播到 1，列表项 / 卡片入场不生硬；关闭「极光动效」时直接落终态。
+ */
+@Composable
+fun Modifier.auroraEnter(
+    delayMillis: Int = 0,
+    offsetY: Dp = 10.dp,
+    enabled: Boolean = rememberAuroraEnabled()
+): Modifier {
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
+    val progress by animateFloatAsState(
+        targetValue = if (entered || !enabled) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = 320,
+            delayMillis = if (enabled) delayMillis else 0,
+            easing = FastOutSlowInEasing
+        ),
+        label = "auroraEnter"
+    )
+    val offsetPx = with(LocalDensity.current) { offsetY.toPx() }
+    return this.graphicsLayer {
+        alpha = progress
+        translationY = (1f - progress) * offsetPx
+        val s = 0.98f + 0.02f * progress
+        scaleX = s
+        scaleY = s
+    }
 }

@@ -439,17 +439,11 @@ private fun AnnotationLineGrid(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     row.forEach { line ->
-                        FilterChip(
+                        AuroraSelectPill(
+                            text = line,
                             selected = line in savedLines,
                             onClick = { onPick(line) },
-                            label = { Text(line, maxLines = 2) },
-                            shape = MaterialTheme.shapes.small,
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            ),
+                            maxLines = 2,
                             modifier = Modifier.weight(1f)
                         )
                     }

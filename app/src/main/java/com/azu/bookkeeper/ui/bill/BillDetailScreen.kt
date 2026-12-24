@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.ui.bill
 
+import com.azu.bookkeeper.ui.common.CuteTextField
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
 import androidx.compose.material3.Divider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -488,15 +488,14 @@ private fun AmountEditSheet(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(text = "改金额", style = MaterialTheme.typography.titleMedium)
-            OutlinedTextField(
+            CuteTextField(
                 value = text,
                 onValueChange = { text = it },
-                label = { Text("金额（元）") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                label = "金额（元）",
+                keyboardType = KeyboardType.Decimal,
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
             )
-            Button(
+            CutePrimaryButton(
                 onClick = { onConfirm(text) },
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
             ) { Text("保存") }
@@ -520,14 +519,13 @@ private fun RemarkEditSheet(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(text = "改备注", style = MaterialTheme.typography.titleMedium)
-            OutlinedTextField(
+            CuteTextField(
                 value = text,
                 onValueChange = { text = it },
-                label = { Text("备注") },
-                singleLine = true,
+                label = "备注",
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
             )
-            Button(
+            CutePrimaryButton(
                 onClick = { onConfirm(text) },
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
             ) { Text("保存") }
@@ -641,12 +639,11 @@ private fun TimeEditSheet(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(text = "改时间", style = MaterialTheme.typography.titleMedium)
-            OutlinedTextField(
+            CuteTextField(
                 value = text,
                 onValueChange = { text = it },
-                label = { Text("时间（如 2026-01-01 12:00）") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                label = "时间（如 2026-01-01 12:00）",
+                keyboardType = KeyboardType.Number,
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
             )
             Row(
@@ -655,7 +652,7 @@ private fun TimeEditSheet(
             ) {
                 TextButton(onClick = onSetNow) { Text("改为现在") }
                 Spacer(modifier = Modifier.weight(1f))
-                Button(onClick = { onConfirm(text) }) { Text("保存") }
+                CutePrimaryButton(onClick = { onConfirm(text) }) { Text("保存") }
             }
             Spacer(modifier = Modifier.height(24.dp))
         }

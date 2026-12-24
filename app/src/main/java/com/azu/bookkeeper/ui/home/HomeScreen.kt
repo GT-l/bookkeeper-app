@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.ui.home
 
+import com.azu.bookkeeper.ui.common.auroraEnter
 import com.azu.bookkeeper.ui.common.SoftCard
 import androidx.compose.foundation.layout.height
 import androidx.compose.animation.core.tween
@@ -51,7 +52,6 @@ import androidx.navigation.NavController
 import com.azu.bookkeeper.R
 import com.azu.bookkeeper.core.DateTimeUtils
 import com.azu.bookkeeper.core.Money
-import com.azu.bookkeeper.ui.common.AnimatedMoney
 import com.azu.bookkeeper.ui.common.ConfirmDialog
 import com.azu.bookkeeper.ui.common.EmptyState
 import com.azu.bookkeeper.ui.common.auroraSheen
@@ -101,15 +101,6 @@ fun HomeScreen(
     val currentBook = state.books.firstOrNull { it.bookId == state.bookId }
     // v1.3.9：dayGroups / 合计都已随状态算好，这里只取一次，不再每次重组重算
     val groups = state.dayGroups
-    // 概览卡显示严格「本月」口径（与「我的」/统计页一致）：不能用可见账单合计，
-    // 列表分页会把上个月金额也滚进可见范围，导致「本月支出」残留上月数字。
-    val totalIncome = state.monthIncomeFen
-    val totalExpense = state.monthExpenseFen
-
-    // 今日小结：直接从已加载的分组里取今天那一组，不额外查库
-    val todayStart = DateTimeUtils.startOfDay(DateTimeUtils.nowMillis())
-    val todayGroup = groups.firstOrNull { it.dayStart == todayStart }
-
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -195,15 +186,7 @@ fun HomeScreen(
         }
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            OverviewCard(
-                expenseFen = totalExpense,
-                incomeFen = totalIncome,
-                todayExpenseFen = todayGroup?.expenseFen ?: 0L,
-                todayCount = todayGroup?.bills?.size ?: 0,
-                onClick = { navController.navigate(Screen.Statistics.route) }
-            )
-
-            // v1.7.2：近 7 日支出柱状条（方案 H 补齐），数据取自已加载日分组
+            // v1.7.3：首页顶部只保留近 7 日支出柱状图（原概览卡与统计页重复，已移除）
             WeekBarCard(dayGroups = groups)
 
             // A1：预算已常驻底部 Tab，这里不再重复放一个跳转入口
@@ -276,72 +259,6 @@ fun HomeScreen(
     }
 }
 
-/**
- * 概览卡（A2 + B1 紧凑单行式，整卡高度 ≤ 88dp）。
- *
- * A2：收入 / 结余与统计页 StatsSummaryCards 完全重复，这里不再双列大数字展示，
- *     只留本月支出（主要数据）+ 今天一行统计；收入 / 结余数据仍由 HomeViewModel 原样传入，
- *     数据流一个字没动，只是不在首页重复渲染。
- * B1：删掉 18dp 纵向内边距与 displaySmall 大字，改成左侧 titleLarge 加粗、右侧两行 labelSmall，
- *     整卡仍可点进统计、仍保留渐变背景。
- */
-@Composable
-private fun OverviewCard(
-    expenseFen: Long,
-    incomeFen: Long,
-    todayExpenseFen: Long,
-    todayCount: Int,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(
-                Brush.linearGradient(
-                    listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
-                )
-            )
-            .auroraSheen()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // 左侧：本月支出是主角
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "本月支出",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f)
-            )
-            AnimatedMoney(
-                fen = expenseFen,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onPrimary
-            )
-        }
-        // 右侧：两行小字，数据仍来自原有状态（收入/结余只在这里压缩显示，统计页保留完整卡片）
-        Column(horizontalAlignment = Alignment.End) {
-            Text(
-                text = "收 ${Money.format(incomeFen)} · 余 ${Money.format(incomeFen - expenseFen)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f)
-            )
-            Text(
-                text = if (todayCount > 0) {
-                    "今天 $todayCount 笔 · 支 ${Money.format(todayExpenseFen)}"
-                } else {
-                    "今天还没有记账"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f)
-            )
-        }
-    }
-}
-
 /** 三个快捷入口（A1 删预算+B2 降高）：图标 + 文字，方块圆角，一眼能认。 */
 @Composable
 private fun ShortcutRow(
@@ -404,7 +321,9 @@ private fun WeekBarCard(dayGroups: List<HomeViewModel.DayGroup>) {
         }
     }
     val maxFen = days.maxOfOrNull { it.second } ?: 0L
-    SoftCard(flat = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)) {
+    SoftCard(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).auroraSheen().auroraEnter()
+    ) {
         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(

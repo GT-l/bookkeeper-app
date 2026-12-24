@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.ui.home
 
+import com.azu.bookkeeper.ui.common.auroraEnter
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -293,6 +294,7 @@ fun BillRow(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
+            .auroraEnter(offsetY = 8.dp)
             .clip(MaterialTheme.shapes.medium)
             .combinedClickable(
                 onClick = onClick,

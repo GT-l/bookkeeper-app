@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -50,10 +49,14 @@ fun SoftCard(
      * 账单几百条时上下滑动会明显掉帧。行的层次本来就靠间距 + 描边区分，不需要阴影。
      */
     flat: Boolean = false,
+    /** 可选状态色（警告 / 提示 / 成功）：保留语义色，同时套用玻璃渐变与高光描边。 */
+    tint: Color? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
-    val fill = if (dark) {
+    val fill = if (tint != null) {
+        Brush.linearGradient(listOf(tint.copy(alpha = 0.90f), tint.copy(alpha = 0.68f)))
+    } else if (dark) {
         Brush.linearGradient(
             listOf(Color(0xFF3B3446).copy(alpha = 0.86f), Color(0xFF2E2838).copy(alpha = 0.72f))
         )
@@ -247,7 +250,7 @@ fun ConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    AuroraDialog(
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.large,
         containerColor = MaterialTheme.colorScheme.surface,

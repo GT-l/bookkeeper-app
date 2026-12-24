@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.ui.export
 
+import com.azu.bookkeeper.ui.common.AuroraDialog
 import com.azu.bookkeeper.ui.common.AuroraSelectPill
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -239,7 +239,7 @@ fun ExportScreen(viewModel: ExportViewModel = hiltViewModel()) {
     }
 
     if (choosingBook) {
-        AlertDialog(
+        AuroraDialog(
             onDismissRequest = { choosingBook = false },
             shape = MaterialTheme.shapes.large,
             containerColor = MaterialTheme.colorScheme.surface,

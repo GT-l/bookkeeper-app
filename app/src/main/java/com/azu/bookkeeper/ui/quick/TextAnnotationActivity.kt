@@ -1,5 +1,7 @@
 package com.azu.bookkeeper.ui.quick
 
+import com.azu.bookkeeper.ui.common.AuroraSelectPill
+import com.azu.bookkeeper.ui.common.AuroraDialog
 import com.azu.bookkeeper.ui.common.CuteTextField
 import android.content.Context
 import android.content.Intent
@@ -20,7 +22,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -305,15 +306,15 @@ private fun AnnotationScreen(
 
             FieldSection("5. 这笔是支付还是收款？") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
+                    AuroraSelectPill(
+                        text = "支付（花出去了）",
                         selected = direction == TextAnnotationPolicy.DIRECTION_EXPENSE,
-                        onClick = { direction = TextAnnotationPolicy.DIRECTION_EXPENSE },
-                        label = { Text("支付（花出去了）") }
+                        onClick = { direction = TextAnnotationPolicy.DIRECTION_EXPENSE }
                     )
-                    FilterChip(
+                    AuroraSelectPill(
+                        text = "收款（收到钱）",
                         selected = direction == TextAnnotationPolicy.DIRECTION_INCOME,
-                        onClick = { direction = TextAnnotationPolicy.DIRECTION_INCOME },
-                        label = { Text("收款（收到钱）") }
+                        onClick = { direction = TextAnnotationPolicy.DIRECTION_INCOME }
                     )
                 }
             }
@@ -333,12 +334,12 @@ private fun AnnotationScreen(
                 } else {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         itemsIndexed(categories) { _, category ->
-                            FilterChip(
+                            AuroraSelectPill(
+                                text = category.name,
                                 selected = selectedPurposeId == category.categoryId,
                                 onClick = {
                                     selectedPurposeId = if (selectedPurposeId == category.categoryId) 0L else category.categoryId
-                                },
-                                label = { Text(category.name) }
+                                }
                             )
                         }
                     }
@@ -368,7 +369,7 @@ private fun AnnotationScreen(
     }
 
     if (showAddPurpose) {
-        AlertDialog(
+        AuroraDialog(
             onDismissRequest = { showAddPurpose = false },
             title = { Text("添加用途") },
             text = {
@@ -462,10 +463,10 @@ private fun LineChips(
             } else {
                 "行${index + 1} · ${line.take(16)}"
             }
-            FilterChip(
+            AuroraSelectPill(
+                text = label,
                 selected = selectedIndex == index,
-                onClick = { onToggle(index) },
-                label = { Text(label) }
+                onClick = { onToggle(index) }
             )
         }
     }
@@ -475,10 +476,10 @@ private fun LineChips(
 private fun MultiLineChips(lines: List<String>, picked: MutableMap<Int, Boolean>) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         itemsIndexed(lines) { index, line ->
-            FilterChip(
+            AuroraSelectPill(
+                text = "行${index + 1} · ${line.take(16)}",
                 selected = picked[index] == true,
-                onClick = { picked[index] = picked[index] != true },
-                label = { Text("行${index + 1} · ${line.take(16)}") }
+                onClick = { picked[index] = picked[index] != true }
             )
         }
     }

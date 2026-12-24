@@ -31,7 +31,7 @@ fun AppTopBar(
 ) {
     TopAppBar(
         title = {
-            Column {
+            Column(modifier = Modifier.auroraEnter(offsetY = 8.dp)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleLarge,

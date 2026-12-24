@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.ui.settings
 
+import com.azu.bookkeeper.ui.common.AuroraDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -406,7 +406,7 @@ private fun ChoiceDialog(
     onSelect: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    AuroraDialog(
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.large,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -459,7 +459,7 @@ private fun TextInputDialog(
     onDismiss: () -> Unit
 ) {
     var text by remember { mutableStateOf(initial) }
-    AlertDialog(
+    AuroraDialog(
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.large,
         containerColor = MaterialTheme.colorScheme.surface,

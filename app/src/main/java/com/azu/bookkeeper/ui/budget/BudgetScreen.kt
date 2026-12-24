@@ -1,5 +1,9 @@
 package com.azu.bookkeeper.ui.budget
 
+import androidx.compose.ui.graphics.graphicsLayer
+import com.azu.bookkeeper.ui.common.rememberAuroraEnabled
+import com.azu.bookkeeper.ui.common.auroraEnter
+import com.azu.bookkeeper.ui.common.AuroraDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -21,7 +25,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -108,7 +111,23 @@ fun BudgetScreen(viewModel: BudgetViewModel = hiltViewModel()) {
             // 用卡片而不是打断式弹窗，避免每次进预算页都被同一张弹窗拦住。
             if (state.isOverBudget) {
                 item {
-                    SoftCard(modifier = Modifier.fillMaxWidth()) {
+                    val shakeAnim = remember { androidx.compose.animation.core.Animatable(0f) }
+                    val warningMotion = rememberAuroraEnabled()
+                    androidx.compose.runtime.LaunchedEffect(warningMotion) {
+                        if (!warningMotion) {
+                            shakeAnim.snapTo(0f)
+                            return@LaunchedEffect
+                        }
+                        shakeAnim.animateTo(-9f, androidx.compose.animation.core.tween(70))
+                        shakeAnim.animateTo(7f, androidx.compose.animation.core.tween(90))
+                        shakeAnim.animateTo(-4f, androidx.compose.animation.core.tween(90))
+                        shakeAnim.animateTo(0f, androidx.compose.animation.core.tween(120))
+                    }
+                    SoftCard(
+                        modifier = Modifier.fillMaxWidth().auroraEnter().graphicsLayer {
+                            translationX = shakeAnim.value
+                        }
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -527,7 +546,7 @@ private fun BudgetEditDialog(
     onDismiss: () -> Unit
 ) {
     var text by remember(initial) { mutableStateOf(initial) }
-    AlertDialog(
+    AuroraDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(26.dp),
         containerColor = MaterialTheme.colorScheme.surface,

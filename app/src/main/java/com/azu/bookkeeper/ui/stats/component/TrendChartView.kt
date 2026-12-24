@@ -1,5 +1,7 @@
 package com.azu.bookkeeper.ui.stats.component
 
+import com.azu.bookkeeper.ui.theme.AuroraEffects
+import com.github.mikephil.charting.animation.Easing
 import android.graphics.Bitmap
 import android.view.ViewGroup
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -127,6 +129,9 @@ fun TrendChartView(
                     }
                 }
                 chart.invalidate()
+                if (AuroraEffects.isEnabled(chart.context)) {
+                    chart.animateY(720, Easing.EaseOutCubic)
+                }
                 if (captureRequest != 0L && captureRequest != lastCapture.longValue) {
                     lastCapture.longValue = captureRequest
                     onCaptured(captureChart(chart))

@@ -1,8 +1,18 @@
-# 少花点儿 · 版本变更记录 — v1.7.2
+# 少花点儿 · 版本变更记录 — v1.7.3
 
 一款**完全本地离线**的 Android 原生记账应用。支持手动记账与多路自动捕获，数据经 SQLCipher 加密存储在本地，不联网、不上传、不收集任何个人信息。
 
-> 当前 tag `v1.7.2`，versionCode 72，数据库版本 10。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+> 当前 tag `v1.7.3`，versionCode 73，数据库版本 10。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+
+## v1.7.3
+
+首页去重 + 全站极光玻璃弹窗 + 统一入场动效 + 旧组件清零，**数据库版本仍为 10**，识别 / 记账 / 备份核心逻辑未改。
+
+- **首页顶部只留柱状图**（`ui/home/HomeScreen.kt`）：删除与统计页重复的 `OverviewCard`（本月支出 / 收入 / 结余及今日小结相关旧逻辑），顶部唯一卡片为近 7 日支出柱状图 `WeekBarCard`，补 `auroraSheen()` 流光与 `auroraEnter()` 入场。
+- **全站极光玻璃弹窗**（`ui/common/AuroraDialog.kt` 新增）：替换 23 处 Material `AlertDialog`（含 `ConfirmDialog` 复用），玻璃渐变背景 + 1dp 高光描边 + spring 0.92→1 回弹 + 180ms 淡入；`usePlatformDefaultWidth = false`、`heightIn(max = 640.dp)` 与 `verticalScroll` 保护，小屏 / 长内容可滚动不溢出。
+- **统一入场与状态动效**（`ui/common/AuroraMotion.kt`、`ui/common/CommonComponents.kt`）：新增 `Modifier.auroraEnter(delayMillis, offsetY, enabled)`（320ms 淡入 + 上移 + 0.98→1 缩放，跟随极光开关），应用到 `AppTopBar`、`BillList`、`BookManageScreen`、`HomeScreen`、`BudgetScreen`；预算超支预警卡改 `Animatable` 阻尼抖动；`SoftCard` 新增 `tint` 语义色参数，替换自动化设置 / 自检页的裸 `Card`；`TrendChartView` 加 `animateY(720, Easing.EaseOutCubic)`。
+- **旧组件清零**：`FilterChip` → `AuroraSelectPill`（`AuroraComponents.kt` 增 `maxLines`）、`OutlinedButton / Button` → `CuteOutlinedButton / CutePrimaryButton`、可编辑 `OutlinedTextField` → `CuteTextField`、`LinearProgressIndicator` → `AuroraLinearProgress`；保留 5 处下拉菜单锚点与 `CaptureLogActivity` 原生 `Button`。
+- **验证**：静态门禁 289/289；JVM 单测 894 例 0 失败 0 跳过；`assembleRelease` 通过。真机视觉与弹窗手感待安装后反馈。
 
 ## v1.7.2
 

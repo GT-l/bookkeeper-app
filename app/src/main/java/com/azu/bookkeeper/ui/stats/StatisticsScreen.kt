@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.ui.stats
 
+import com.azu.bookkeeper.ui.common.AuroraDialog
 import android.app.DatePickerDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,7 +24,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -328,7 +328,7 @@ private fun CustomRangeDialog(
         ).show()
     }
 
-    AlertDialog(
+    AuroraDialog(
         onDismissRequest = onDismiss,
         title = { Text("自定义时间范围") },
         text = {
@@ -597,7 +597,7 @@ private fun PurposePickerDialog(
     val choices = state.expenseCategories.filter { it.categoryId != currentId }
 
     if (showCreate) {
-        AlertDialog(
+        AuroraDialog(
             onDismissRequest = { showCreate = false },
             title = { Text("新建用途分类") },
             text = {
@@ -632,7 +632,7 @@ private fun PurposePickerDialog(
             }
         )
     } else {
-        AlertDialog(
+        AuroraDialog(
             onDismissRequest = viewModel::dismissPurposePicker,
             title = { Text("添加到同一用途") },
             text = {

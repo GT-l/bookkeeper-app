@@ -1,11 +1,13 @@
 package com.azu.bookkeeper.ui.importflow.component
 
+import com.azu.bookkeeper.ui.common.CutePrimaryButton
+import com.azu.bookkeeper.ui.common.CuteTextField
+import com.azu.bookkeeper.ui.common.CuteOutlinedButton
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Divider
 import androidx.compose.material3.DropdownMenuItem
@@ -13,7 +15,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -100,20 +101,19 @@ fun BillPreviewRow(
         }
 
         if (expanded) {
-            OutlinedTextField(
+            CuteTextField(
                 value = timeText,
                 onValueChange = { timeText = it },
-                label = { Text("时间（2025-10-01 12:30）") },
-                singleLine = true,
-                isError = row.isFailed && timeText.isBlank(),
+                label = "时间（2025-10-01 12:30）",
+                supportingText = if (row.isFailed && timeText.isBlank()) "请填写时间" else null,
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
             )
-            OutlinedTextField(
+            CuteTextField(
                 value = amountText,
                 onValueChange = { amountText = it },
-                label = { Text("金额（元）") },
-                singleLine = true,
-                isError = row.isFailed && amountText.isBlank(),
+                label = "金额（元）",
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
+                supportingText = if (row.isFailed && amountText.isBlank()) "请填写金额" else null,
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
             )
             Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
@@ -145,15 +145,14 @@ fun BillPreviewRow(
             }
             CategoryDropdown(categories, categoryId) { categoryId = it }
             AccountDropdown(accounts, accountId) { accountId = it }
-            OutlinedTextField(
+            CuteTextField(
                 value = remark,
                 onValueChange = { remark = it },
-                label = { Text("备注") },
-                singleLine = true,
+                label = "备注",
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
             )
             Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                Button(
+                CutePrimaryButton(
                     onClick = {
                         val category = categories.firstOrNull { it.categoryId == categoryId }
                         val account = accounts.firstOrNull { it.accountId == accountId }
@@ -176,13 +175,13 @@ fun BillPreviewRow(
                     },
                     modifier = Modifier.weight(1f)
                 ) { Text("保存修改") }
-                OutlinedButton(
+                CuteOutlinedButton(
                     onClick = onToggleSkip,
                     modifier = Modifier.padding(start = 8.dp)
                 ) { Text(if (row.skipped) "取消跳过" else "跳过本行") }
             }
             if (row.duplicate) {
-                OutlinedButton(onClick = onForceImportDuplicate, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                CuteOutlinedButton(onClick = onForceImportDuplicate, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
                     Text(if (row.forcedKeep) "取消保留（按重复跳过）" else "仍然导入这一行")
                 }
             }

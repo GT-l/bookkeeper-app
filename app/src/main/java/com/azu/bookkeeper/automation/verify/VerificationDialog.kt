@@ -1,13 +1,14 @@
 package com.azu.bookkeeper.automation.verify
 
+import com.azu.bookkeeper.ui.common.CuteTextField
+import com.azu.bookkeeper.ui.common.CuteOutlinedButton
+import com.azu.bookkeeper.ui.common.AuroraDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -132,7 +133,7 @@ private fun VerificationDialogContent(
     }
     var merchantText by remember(candidate.eventId) { mutableStateOf(candidate.merchant) }
 
-    AlertDialog(
+    AuroraDialog(
         onDismissRequest = onDiscard,
         title = { Text("确认这笔自动识别的账单") },
         text = {
@@ -141,18 +142,17 @@ private fun VerificationDialogContent(
                     "识别来源：${candidate.captureType.label}",
                     style = MaterialTheme.typography.bodySmall
                 )
-                OutlinedTextField(
+                CuteTextField(
                     value = amountText,
                     onValueChange = { amountText = it },
-                    label = { Text("金额（元）") },
-                    singleLine = true,
+                    label = "金额（元）",
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                 )
-                OutlinedTextField(
+                CuteTextField(
                     value = merchantText,
                     onValueChange = { merchantText = it },
-                    label = { Text("商家 / 备注") },
-                    singleLine = true,
+                    label = "商家 / 备注",
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                 )
                 Text(
@@ -162,7 +162,7 @@ private fun VerificationDialogContent(
                     modifier = Modifier.padding(top = 8.dp)
                 )
                 // T7 抖音兜底：识别字段不全时走最短补记路径，保存仍收敛到单一写事务。
-                OutlinedButton(
+                CuteOutlinedButton(
                     onClick = onQuickCapture,
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
                 ) { Text("一键补记（打开表单）") }

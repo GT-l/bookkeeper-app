@@ -1,5 +1,7 @@
 package com.azu.bookkeeper.ui.settings
 
+import com.azu.bookkeeper.ui.common.CuteOutlinedButton
+import com.azu.bookkeeper.ui.common.AuroraDialog
 import com.azu.bookkeeper.ui.common.SoftCard
 import android.Manifest
 import android.content.ClipData
@@ -16,14 +18,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -129,7 +129,7 @@ fun AutomationSettingsScreen(
     // 无障碍被系统关闭 / 解绑：不静默失败，弹窗让用户直接复制 log 或去重新开启。
     // 必须放在 systemSettingsLauncher 之后，弹窗的「去开启」要用到它。
     state.accessibilityAnomaly?.let { anomaly ->
-        AlertDialog(
+        AuroraDialog(
             onDismissRequest = viewModel::dismissAccessibilityAnomaly,
             title = { Text(anomaly.title) },
             text = {
@@ -197,10 +197,8 @@ fun AutomationSettingsScreen(
             // v1.2.2：判断必须覆盖 vivo / iQOO（OriginOS），真机 V2505A 之前因为只判 OPPO 系，
             // 用户根本看不到这张卡片；标题也按厂商显示，别再把 vivo 用户写成 ColorOS。
             if (com.azu.bookkeeper.core.RomCompat.needsKeepAliveGuidance()) {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer
-                    ),
+                SoftCard(
+                    tint = MaterialTheme.colorScheme.tertiaryContainer,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                 ) {
                     Column(Modifier.padding(16.dp)) {
@@ -216,19 +214,19 @@ fun AutomationSettingsScreen(
                             )
                         }
                         Row(modifier = Modifier.padding(top = 8.dp)) {
-                            OutlinedButton(
+                            CuteOutlinedButton(
                                 onClick = {
                                     systemSettingsLauncher.launch(viewModel.appDetailsIntent())
                                 }
                             ) { Text("应用详情") }
-                            OutlinedButton(
+                            CuteOutlinedButton(
                                 onClick = {
                                     systemSettingsLauncher.launch(viewModel.accessibilitySettingsIntent())
                                 },
                                 modifier = Modifier.padding(start = 8.dp)
                             ) { Text("无障碍设置") }
                         }
-                        OutlinedButton(
+                        CuteOutlinedButton(
                             onClick = {
                                 copyToClipboard(context, "稳定运行设置", viewModel.stableRunGuideText())
                                 Toast.makeText(context, "稳定运行说明已复制", Toast.LENGTH_SHORT).show()
@@ -275,7 +273,7 @@ fun AutomationSettingsScreen(
             )
             val currentSensitivity = state.recognitionSensitivity.coerceIn(0, 2)
             Text("识屏灵敏度", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp))
-            OutlinedButton(
+            CuteOutlinedButton(
                 onClick = { sensitivityMenu = true },
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
             ) { Text("当前：${sensitivityLabels[currentSensitivity]}") }
@@ -307,16 +305,16 @@ fun AutomationSettingsScreen(
             SettingSwitch("悬浮球快捷记账（单击记一笔 / 长按识屏 / 双击收起）", state.floatingBallEnabled) {
                 viewModel.setFloatingBallEnabled(it)
             }
-            OutlinedButton(
+            CuteOutlinedButton(
                 onClick = { navController.navigate(Screen.QuickGestureSettings.route) },
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
             ) { Text("系统手势：指纹 / 摇一摇") }
-            OutlinedButton(
+            CuteOutlinedButton(
                 onClick = { navController.navigate(Screen.NotificationSettings.route) },
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
             ) { Text("通知栏显示内容") }
             // 识屏失败时用户能直接看到原因与修复建议（不用再猜「识屏不可用」）
-            OutlinedButton(
+            CuteOutlinedButton(
                 onClick = { navController.navigate(Screen.CaptureDiagnostics.route) },
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
             ) { Text("识屏诊断与日志（复制日志给开发者）") }
@@ -346,10 +344,8 @@ fun AutomationSettingsScreen(
             )
 
             if (state.safeModeActive) {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer
-                    ),
+                SoftCard(
+                    tint = MaterialTheme.colorScheme.errorContainer,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                 ) {
                     Column(Modifier.padding(16.dp)) {
@@ -361,7 +357,7 @@ fun AutomationSettingsScreen(
                         )
                         // 开关此时仍是「开」的状态，用户想重试不会去拨开关；
                         // 给一个明确的动作：清安全模式 + 重新拉起悬浮球（崩了下次启动会再次进入安全模式）
-                        OutlinedButton(
+                        CuteOutlinedButton(
                             onClick = { viewModel.setFloatingBallEnabled(true) },
                             modifier = Modifier.padding(top = 8.dp)
                         ) { Text("重新尝试开启悬浮球") }
@@ -413,10 +409,8 @@ fun AutomationSettingsScreen(
 
             Text("权限与引导", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
             if (state.accessibilityGranted && !state.accessibilityServiceConnected) {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer
-                    ),
+                SoftCard(
+                    tint = MaterialTheme.colorScheme.errorContainer,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                 ) {
                     Text(
@@ -501,7 +495,7 @@ fun AutomationSettingsScreen(
             )
 
             Text("校对方式", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp))
-            OutlinedButton(onClick = { verifyExpanded = true }) {
+            CuteOutlinedButton(onClick = { verifyExpanded = true }) {
                 Text(when (state.verifyMode) {
                     0 -> "自动（前台弹窗优先）"
                     1 -> "悬浮窗"

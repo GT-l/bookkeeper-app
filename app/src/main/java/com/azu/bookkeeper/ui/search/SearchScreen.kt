@@ -1,5 +1,7 @@
 package com.azu.bookkeeper.ui.search
 
+import com.azu.bookkeeper.ui.common.CutePrimaryButton
+import com.azu.bookkeeper.ui.common.AuroraDialog
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -131,25 +132,25 @@ fun SearchScreen(
     }
 
     if (showCategoryDialog) {
-        androidx.compose.material3.AlertDialog(
+        AuroraDialog(
             onDismissRequest = { showCategoryDialog = false },
             title = { Text("批量修改分类") },
             text = {
-                OutlinedTextField(
+                CuteTextField(
                     value = categoryIdText,
                     onValueChange = { categoryIdText = it },
-                    label = { Text("目标分类 ID（在分类管理页查看）") },
-                    singleLine = true
+                    label = "目标分类 ID（在分类管理页查看）",
+                    modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
-                Button(onClick = {
+                CutePrimaryButton(onClick = {
                     categoryIdText.toLongOrNull()?.let { viewModel.batchSetCategory(it) }
                     showCategoryDialog = false
                 }) { Text("确定") }
             },
             dismissButton = {
-                OutlinedButton(onClick = { showCategoryDialog = false }) { Text("取消") }
+                CuteOutlinedButton(onClick = { showCategoryDialog = false }) { Text("取消") }
             }
         )
     }

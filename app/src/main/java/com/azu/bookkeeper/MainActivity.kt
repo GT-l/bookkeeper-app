@@ -1,5 +1,6 @@
 package com.azu.bookkeeper
 
+import com.azu.bookkeeper.ui.common.AuroraDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -9,7 +10,6 @@ import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -118,7 +118,7 @@ class MainActivity : FragmentActivity() {
                         }.getOrNull()
                     }
                     crashReport?.let { report ->
-                        AlertDialog(
+                        AuroraDialog(
                             onDismissRequest = {
                                 runCatching {
                                     com.azu.bookkeeper.core.CrashReportGate.markShown(this@MainActivity)
@@ -189,7 +189,7 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                     exitNotice?.let { notice ->
-                        AlertDialog(
+                        AuroraDialog(
                             onDismissRequest = { exitNotice = null },
                             title = { Text(notice.title) },
                             text = {
@@ -219,7 +219,7 @@ class MainActivity : FragmentActivity() {
                         }.getOrNull()
                     }
                     dbRecoveryKind?.let { kind ->
-                        AlertDialog(
+                        AuroraDialog(
                             onDismissRequest = {
                                 if (!dbRecoveryBusy) {
                                     CrashGuard.clearPendingDbRecovery(this@MainActivity)
@@ -317,7 +317,7 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                     a11yAnomaly?.let { anomaly ->
-                        AlertDialog(
+                        AuroraDialog(
                             onDismissRequest = {
                                 a11yAnomaly = null
                                 A11yAlertBus.clear()
@@ -356,7 +356,7 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                     if (needA11yRecheck) {
-                        AlertDialog(
+                        AuroraDialog(
                             onDismissRequest = { needA11yRecheck = false },
                             title = { Text("更新完成，请重新开启无障碍") },
                             text = {

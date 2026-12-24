@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.ui.settings
 
+import com.azu.bookkeeper.ui.common.AuroraDialog
 import com.azu.bookkeeper.ui.common.CuteOutlinedButton
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -98,7 +98,7 @@ fun CaptureDiagnosticsScreen(
 
     // 无障碍被系统关闭 / 解绑：在调试页第一屏弹窗，直接给「复制 log」和「去开启」
     state.accessibilityAnomaly?.let { anomaly ->
-        AlertDialog(
+        AuroraDialog(
             onDismissRequest = viewModel::dismissAccessibilityAnomaly,
             title = { Text(anomaly.title) },
             text = {
@@ -385,14 +385,12 @@ fun CaptureDiagnosticsScreen(
 
 @Composable
 private fun CheckRow(item: CheckItem) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = if (item.ok) {
-                MaterialTheme.colorScheme.surfaceVariant
-            } else {
-                MaterialTheme.colorScheme.errorContainer
-            }
-        ),
+    SoftCard(
+        tint = if (item.ok) {
+            MaterialTheme.colorScheme.surfaceVariant
+        } else {
+            MaterialTheme.colorScheme.errorContainer
+        },
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
     ) {
         Column(Modifier.padding(12.dp)) {

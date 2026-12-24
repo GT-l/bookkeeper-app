@@ -1,8 +1,18 @@
-# 少花点儿 · 版本变更记录 — v1.7.3
+# 少花点儿 · 版本变更记录 — v1.7.4
 
 一款**完全本地离线**的 Android 原生记账应用。支持手动记账与多路自动捕获，数据经 SQLCipher 加密存储在本地，不联网、不上传、不收集任何个人信息。
 
-> 当前 tag `v1.7.3`，versionCode 73，数据库版本 10。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+> 当前 tag `v1.7.4`，versionCode 74，数据库版本 10。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+
+## v1.7.4
+
+弹窗全站重做 + 设置页二级页面重做 + 饼图配色极光粉彩化，**数据库版本仍为 10**，识别 / 记账 / 备份核心逻辑未改。
+
+- **弹窗外观重做（尺寸不增大）**：清除 9 处 `containerColor = MaterialTheme.colorScheme.surface` / `shape` 覆盖（此前玻璃渐变被盖成纯白卡的根因）。`ui/common/AuroraDialog.kt` 改为暖紫半透明遮罩 + 28dp 圆角玻璃卡 + 顶部 54dp 极光晕染**叠加在卡片背景上不占布局高度** + 标题左侧玫瑰粉竖条 + 0.92→1 spring 回弹与 180ms 淡入；外层水平边距 24dp、高度上限 640dp 与 v1.7.3 一致，内容区 470dp 滚动、按钮固定底部；典型确认弹窗约 176dp < v1.7.3 的约 180dp。
+- **弹窗按钮单行与紧凑化**：弹窗内 28 处裸 `TextButton` 全换 `CutePrimaryButton / CuteOutlinedButton`，新增 `AuroraDialogConfirm / AuroraDialogDismiss` 便捷组件与 `LocalAuroraDialogCompact`（`CommonComponents.kt` 中按钮自动切 14dp × 8dp 内边距、40dp 高度上限，不影响普通页面按钮）；全站 44 处弹窗按钮 `Text` 加 `maxLines = 1, softWrap = false`；`ui/debug/CaptureLogActivity.kt` 原生 `AlertDialog` 换零依赖 framework 极光玻璃弹窗，冠带改叠加、按钮 `isSingleLine = true`。
+- **设置页二级页面 7 个全量重做**：新增 `ui/settings/SettingsAurora.kt`（`SettingsHero` / `SettingsGroup` / `SettingsSwitchRow` / `SettingsTipCard`），覆盖 `SettingsScreen`、`NotificationSettingsScreen`、`QuickGestureSettingsScreen`、`AutomationSettingsScreen`、`CaptureDiagnosticsScreen`、`StorageAuditScreen`、`AboutScreen`；清理裸 `Card` / `Surface` / `TextButton` / 裸 `Switch`，统一极光渐变页头、玻璃分组与依次入场动效。
+- **饼图配色**（`ui/stats/component/PieChartView.kt`）：`ChartPalette` 弃用 Tailwind 500 高饱和色板，换与 `AuroraPalette` 同源的柔和粉彩 13 色（首色 `#E88AAE` 玫瑰粉，呼应粉 / 薰衣草 / 薄荷 / 蜜桃四团极光），相邻色相拉开；趋势图语义色同步调柔为支出 `#E0564E` / 收入 `#149E83`。
+- **验证**：静态门禁 289/289；JVM 单测 894 例 0 失败 0 跳过；`assembleRelease` 通过。真机视觉与弹窗手感待安装后反馈。
 
 ## v1.7.3
 

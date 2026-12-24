@@ -28,7 +28,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -382,7 +381,7 @@ private fun AnnotationScreen(
                 )
             },
             confirmButton = {
-                TextButton(
+                CutePrimaryButton(
                     enabled = newPurposeName.isNotBlank() && bookId > 0L,
                     onClick = {
                         val name = newPurposeName.trim()
@@ -402,9 +401,9 @@ private fun AnnotationScreen(
                             }
                         }
                     }
-                ) { Text("添加并选中") }
+                ) { Text("添加并选中", maxLines = 1, softWrap = false) }
             },
-            dismissButton = { TextButton(onClick = { showAddPurpose = false }) { Text("取消") } }
+            dismissButton = { CuteOutlinedButton(onClick = { showAddPurpose = false }) { Text("取消", maxLines = 1, softWrap = false) } }
         )
     }
 }

@@ -1,4 +1,6 @@
 package com.azu.bookkeeper
+import com.azu.bookkeeper.ui.common.CuteOutlinedButton
+import com.azu.bookkeeper.ui.common.CutePrimaryButton
 
 import com.azu.bookkeeper.ui.common.AuroraDialog
 import android.content.ClipData
@@ -13,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -134,7 +135,7 @@ class MainActivity : FragmentActivity() {
                                 )
                             },
                             confirmButton = {
-                                TextButton(onClick = {
+                                CutePrimaryButton(onClick = {
                                     runCatching {
                                         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE)
                                             as? ClipboardManager
@@ -152,15 +153,15 @@ class MainActivity : FragmentActivity() {
                                             Intent(this@MainActivity, CaptureLogActivity::class.java)
                                         )
                                     }
-                                }) { Text("复制并看详情") }
+                                }) { Text("复制并看详情", maxLines = 1, softWrap = false) }
                             },
                             dismissButton = {
-                                TextButton(onClick = {
+                                CuteOutlinedButton(onClick = {
                                     runCatching {
                                         com.azu.bookkeeper.core.CrashReportGate.markShown(this@MainActivity)
                                     }
                                     crashReport = null
-                                }) { Text("知道了") }
+                                }) { Text("知道了", maxLines = 1, softWrap = false) }
                             }
                         )
                     }
@@ -202,7 +203,7 @@ class MainActivity : FragmentActivity() {
                                 )
                             },
                             confirmButton = {
-                                TextButton(onClick = { exitNotice = null }) { Text("知道了") }
+                                CutePrimaryButton(onClick = { exitNotice = null }) { Text("知道了", maxLines = 1, softWrap = false) }
                             }
                         )
                     }
@@ -239,7 +240,7 @@ class MainActivity : FragmentActivity() {
                                 )
                             },
                             confirmButton = {
-                                TextButton(
+                                CutePrimaryButton(
                                     enabled = !dbRecoveryBusy,
                                     onClick = {
                                         dbRecoveryBusy = true
@@ -270,16 +271,16 @@ class MainActivity : FragmentActivity() {
                                             }
                                         }
                                     }
-                                ) { Text(if (dbRecoveryBusy) "处理中…" else "备份并恢复") }
+                                ) { Text(if (dbRecoveryBusy) "处理中…" else "备份并恢复", maxLines = 1, softWrap = false) }
                             },
                             dismissButton = {
-                                TextButton(
+                                CuteOutlinedButton(
                                     enabled = !dbRecoveryBusy,
                                     onClick = {
                                         CrashGuard.clearPendingDbRecovery(this@MainActivity)
                                         dbRecoveryKind = null
                                     }
-                                ) { Text("暂不恢复") }
+                                ) { Text("暂不恢复", maxLines = 1, softWrap = false) }
                             }
                         )
                     }
@@ -330,19 +331,19 @@ class MainActivity : FragmentActivity() {
                                 )
                             },
                             confirmButton = {
-                                TextButton(onClick = {
+                                CutePrimaryButton(onClick = {
                                     a11yAnomaly = null
                                     A11yAlertBus.clear()
                                     runCatching {
                                         startActivity(permissionGuide.accessibilitySettingsIntent())
                                     }
-                                }) { Text("去开启") }
+                                }) { Text("去开启", maxLines = 1, softWrap = false) }
                             },
                             dismissButton = {
-                                TextButton(onClick = {
+                                CuteOutlinedButton(onClick = {
                                     a11yAnomaly = null
                                     A11yAlertBus.clear()
-                                }) { Text("知道了") }
+                                }) { Text("知道了", maxLines = 1, softWrap = false) }
                             }
                         )
                     }
@@ -367,15 +368,15 @@ class MainActivity : FragmentActivity() {
                                 )
                             },
                             confirmButton = {
-                                TextButton(onClick = {
+                                CutePrimaryButton(onClick = {
                                     needA11yRecheck = false
                                     runCatching {
                                         startActivity(permissionGuide.accessibilitySettingsIntent())
                                     }
-                                }) { Text("去开启") }
+                                }) { Text("去开启", maxLines = 1, softWrap = false) }
                             },
                             dismissButton = {
-                                TextButton(onClick = { needA11yRecheck = false }) { Text("稍后") }
+                                CuteOutlinedButton(onClick = { needA11yRecheck = false }) { Text("稍后", maxLines = 1, softWrap = false) }
                             }
                         )
                     }

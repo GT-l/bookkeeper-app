@@ -107,8 +107,6 @@ fun BookManageScreen(viewModel: BookManageViewModel = hiltViewModel()) {
     if (creating) {
         AuroraDialog(
             onDismissRequest = { creating = false },
-            shape = MaterialTheme.shapes.large,
-            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("新建账本") },
             text = {
                 Column {
@@ -136,9 +134,9 @@ fun BookManageScreen(viewModel: BookManageViewModel = hiltViewModel()) {
                         creating = false
                     },
                     enabled = newName.isNotBlank()
-                ) { Text("创建") }
+                ) { Text("创建", maxLines = 1, softWrap = false) }
             },
-            dismissButton = { CuteOutlinedButton(onClick = { creating = false }) { Text("取消") } }
+            dismissButton = { CuteOutlinedButton(onClick = { creating = false }) { Text("取消", maxLines = 1, softWrap = false) } }
         )
     }
 

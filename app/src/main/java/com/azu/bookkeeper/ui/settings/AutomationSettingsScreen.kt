@@ -1,8 +1,10 @@
 package com.azu.bookkeeper.ui.settings
+import com.azu.bookkeeper.ui.common.CutePrimaryButton
 
 import com.azu.bookkeeper.ui.common.CuteOutlinedButton
 import com.azu.bookkeeper.ui.common.AuroraDialog
 import com.azu.bookkeeper.ui.common.SoftCard
+import com.azu.bookkeeper.ui.common.auroraEnter
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -18,18 +20,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -144,21 +141,21 @@ fun AutomationSettingsScreen(
                 }
             },
             confirmButton = {
-                TextButton(
+                CutePrimaryButton(
                     onClick = {
                         copyToClipboard(context, "无障碍诊断", viewModel.accessibilityReportText())
                         Toast.makeText(context, "无障碍 log 已复制，可直接粘贴发送", Toast.LENGTH_LONG).show()
                         viewModel.dismissAccessibilityAnomaly()
                     }
-                ) { Text("复制 log") }
+                ) { Text("复制 log", maxLines = 1, softWrap = false) }
             },
             dismissButton = {
-                TextButton(
+                CuteOutlinedButton(
                     onClick = {
                         viewModel.dismissAccessibilityAnomaly()
                         systemSettingsLauncher.launch(viewModel.accessibilitySettingsIntent())
                     }
-                ) { Text("去开启") }
+                ) { Text("去开启", maxLines = 1, softWrap = false) }
             }
         )
     }
@@ -171,8 +168,14 @@ fun AutomationSettingsScreen(
                 .padding(padding)
                 .padding(16.dp)
         ) {
+            SettingsHero(
+                title = "自动化识屏",
+                subtitle = "读屏 · 通知 · 短信，全部本机完成",
+                emoji = "🪄"
+            )
+
             // 能力说明固定文案（AC-13 / AC-8）
-            SoftCard(modifier = Modifier.fillMaxWidth()) {
+            SoftCard(modifier = Modifier.fillMaxWidth().padding(top = 12.dp).auroraEnter(delayMillis = 60)) {
                 Column(Modifier.padding(16.dp)) {
                     Text(
                         stringResource(R.string.automation_capability_title),
@@ -395,7 +398,7 @@ fun AutomationSettingsScreen(
                         }
                         val route = entry.settingsRoute
                         if (route != null) {
-                            TextButton(onClick = {
+                            CuteOutlinedButton(onClick = {
                                 when (route) {
                                     "notification_settings" -> navController.navigate(Screen.NotificationSettings.route)
                                     "quick_gesture_settings" -> navController.navigate(Screen.QuickGestureSettings.route)
@@ -610,13 +613,7 @@ fun AutomationSettingsScreen(
 /** 阈值滑块只读展示；如需可配置，可在 ViewModel 暴露 setOcrThreshold 后放开。 */
 @Composable
 private fun SettingSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    androidx.compose.foundation.layout.Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
-    }
+    SettingsSwitchRow(label = label, checked = checked, onChange = onChange, showDivider = false)
 }
 
 /** 一次性 SnackBar 式提示清理：显示数秒后清除 message。 */

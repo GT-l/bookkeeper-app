@@ -18,16 +18,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -49,6 +44,7 @@ import com.azu.bookkeeper.automation.runtime.RuntimeDisplayState
 import com.azu.bookkeeper.ui.common.AppTopBar
 import com.azu.bookkeeper.ui.common.CutePrimaryButton
 import com.azu.bookkeeper.ui.common.SoftCard
+import com.azu.bookkeeper.ui.common.auroraEnter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -113,21 +109,21 @@ fun CaptureDiagnosticsScreen(
                 }
             },
             confirmButton = {
-                TextButton(
+                CutePrimaryButton(
                     onClick = {
                         copyText(context, "无障碍诊断", viewModel.accessibilityReportText())
                         Toast.makeText(context, "无障碍 log 已复制，直接粘贴发送", Toast.LENGTH_LONG).show()
                         viewModel.dismissAccessibilityAnomaly()
                     }
-                ) { Text("复制 log") }
+                ) { Text("复制 log", maxLines = 1, softWrap = false) }
             },
             dismissButton = {
-                TextButton(
+                CuteOutlinedButton(
                     onClick = {
                         viewModel.dismissAccessibilityAnomaly()
                         context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     }
-                ) { Text("去开启") }
+                ) { Text("去开启", maxLines = 1, softWrap = false) }
             }
         )
     }
@@ -140,7 +136,13 @@ fun CaptureDiagnosticsScreen(
                 .padding(padding)
                 .padding(16.dp)
         ) {
-            SoftCard(modifier = Modifier.fillMaxWidth()) {
+            SettingsHero(
+                title = "识屏自检",
+                subtitle = "链路体检 · 真实状态 · 一键恢复",
+                emoji = "🩺"
+            )
+
+            SoftCard(modifier = Modifier.fillMaxWidth().padding(top = 12.dp).auroraEnter(delayMillis = 60)) {
                 Column(Modifier.padding(16.dp)) {
                     Text("识屏链路：无障碍读屏 → 智能提取（截图 OCR 仅兜底）", style = MaterialTheme.typography.titleSmall)
                     Text(
@@ -207,7 +209,7 @@ fun CaptureDiagnosticsScreen(
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
             ) { Text("复制诊断 + 日志（反馈点这里）") }
 
-            TextButton(
+            CuteOutlinedButton(
                 onClick = {
                     showDiagnostics = !showDiagnostics
                     if (showDiagnostics) {
@@ -236,7 +238,7 @@ fun CaptureDiagnosticsScreen(
                 }
             }
 
-            TextButton(
+            CuteOutlinedButton(
                 onClick = { showAdvanced = !showAdvanced },
                 modifier = Modifier.padding(top = 4.dp)
             ) { Text(if (showAdvanced) "收起高级操作" else "高级操作（截屏授权 / 通道恢复）") }
@@ -335,10 +337,8 @@ fun CaptureDiagnosticsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 report.reason?.let { reason ->
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer
-                        ),
+                    SoftCard(
+                        tint = MaterialTheme.colorScheme.errorContainer,
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                     ) {
                         Column(Modifier.padding(12.dp)) {
@@ -346,10 +346,8 @@ fun CaptureDiagnosticsScreen(
                             Text(reason.advice, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
                         }
                     }
-                } ?: Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer
-                    ),
+                } ?: SoftCard(
+                    tint = MaterialTheme.colorScheme.secondaryContainer,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                 ) {
                     Text(

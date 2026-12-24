@@ -364,7 +364,7 @@ private fun CustomRangeDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            CutePrimaryButton(onClick = {
                 val start = DateTimeUtils.parse(startText.trim(), "yyyy-MM-dd")
                 val end = DateTimeUtils.parse(endText.trim(), "yyyy-MM-dd")
                 when {
@@ -373,9 +373,9 @@ private fun CustomRangeDialog(
                     start > end -> error = "开始日期不能晚于结束日期"
                     else -> onConfirm(start, end)
                 }
-            }) { Text("确定") }
+            }) { Text("确定", maxLines = 1, softWrap = false) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+        dismissButton = { CuteOutlinedButton(onClick = onDismiss) { Text("取消", maxLines = 1, softWrap = false) } }
     )
 }
 
@@ -516,7 +516,7 @@ private fun OtherExpenseDrillList(
                     modifier = Modifier.weight(1f)
                 )
                 if (remaining.isNotEmpty()) {
-                    TextButton(onClick = viewModel::toggleSelectAllRemaining) {
+                    CuteOutlinedButton(onClick = viewModel::toggleSelectAllRemaining) {
                         Text(if (allRemainingSelected) "取消全选" else "全选")
                     }
                 }
@@ -617,7 +617,7 @@ private fun PurposePickerDialog(
                 }
             },
             confirmButton = {
-                TextButton(
+                CutePrimaryButton(
                     enabled = newName.isNotBlank(),
                     onClick = {
                         val name = newName.trim()
@@ -625,10 +625,10 @@ private fun PurposePickerDialog(
                         newName = ""
                         viewModel.createAndApplyPurpose(name)
                     }
-                ) { Text("新建并归类") }
+                ) { Text("新建并归类", maxLines = 1, softWrap = false) }
             },
             dismissButton = {
-                TextButton(onClick = { showCreate = false }) { Text("返回") }
+                CuteOutlinedButton(onClick = { showCreate = false }) { Text("返回", maxLines = 1, softWrap = false) }
             }
         )
     } else {
@@ -660,7 +660,7 @@ private fun PurposePickerDialog(
                 }
             },
             confirmButton = {
-                TextButton(onClick = viewModel::dismissPurposePicker) { Text("取消") }
+                CutePrimaryButton(onClick = viewModel::dismissPurposePicker) { Text("取消", maxLines = 1, softWrap = false) }
             }
         )
     }

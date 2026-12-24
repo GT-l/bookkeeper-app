@@ -125,8 +125,6 @@ fun AccountListScreen(
     calibrating?.let { account ->
         AuroraDialog(
             onDismissRequest = { calibrating = null },
-            shape = MaterialTheme.shapes.large,
-            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("校准「${account.name}」") },
             text = {
                 Column {
@@ -150,9 +148,9 @@ fun AccountListScreen(
                 CutePrimaryButton(onClick = {
                     viewModel.calibrate(account.accountId, actualText)
                     calibrating = null
-                }) { Text("确认") }
+                }) { Text("确认", maxLines = 1, softWrap = false) }
             },
-            dismissButton = { CuteOutlinedButton(onClick = { calibrating = null }) { Text("取消") } }
+            dismissButton = { CuteOutlinedButton(onClick = { calibrating = null }) { Text("取消", maxLines = 1, softWrap = false) } }
         )
     }
 }

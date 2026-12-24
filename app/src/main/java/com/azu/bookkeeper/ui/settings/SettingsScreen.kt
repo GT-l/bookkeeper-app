@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -30,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -42,6 +44,8 @@ import com.azu.bookkeeper.ui.common.CuteOutlinedButton
 import com.azu.bookkeeper.ui.common.CutePrimaryButton
 import com.azu.bookkeeper.ui.common.CuteTextField
 import com.azu.bookkeeper.ui.common.SoftCard
+import com.azu.bookkeeper.ui.common.auroraEnter
+import com.azu.bookkeeper.ui.theme.AuroraPalette
 
 /**
  * 设置页（从「我的」右上角进入）。
@@ -83,6 +87,14 @@ fun SettingsScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            item {
+                SettingsHero(
+                    title = "偏好设置",
+                    subtitle = "外观 · 记账 · 安全 · 数据，只影响这台设备",
+                    emoji = "⚙️"
+                )
+            }
+
             item {
                 SettingGroup(title = "外观") {
                     SettingSwitchRow(
@@ -285,17 +297,29 @@ private enum class SettingDialog { Book, Account, Currency, DateFormat, WeekStar
 
 private fun weekLabel(day: Int): String = if (day == 7) "周日" else "周一"
 
-/** 分组：小标题 + 白卡容器。 */
+/** 分组：小标题 + 极光玻璃卡 + 依次入场（v1.7.4）。 */
 @Composable
 private fun SettingGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 6.dp, bottom = 6.dp)
-        )
-        SoftCard(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(start = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(15.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(MaterialTheme.colorScheme.primary)
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp)
+            )
+        }
+        SoftCard(modifier = Modifier.fillMaxWidth().auroraEnter(delayMillis = 60)) {
             Column { content() }
         }
     }
@@ -359,7 +383,10 @@ private fun SettingSwitchRow(
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -381,7 +408,13 @@ private fun SettingSwitchRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary)
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                checkedThumbColor = androidx.compose.ui.graphics.Color.White,
+                uncheckedTrackColor = AuroraPalette.InkFaint.copy(alpha = 0.36f),
+                uncheckedThumbColor = androidx.compose.ui.graphics.Color.White,
+                uncheckedBorderColor = androidx.compose.ui.graphics.Color.Transparent
+            )
         )
     }
 }
@@ -408,8 +441,6 @@ private fun ChoiceDialog(
 ) {
     AuroraDialog(
         onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.large,
-        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(title) },
         text = {
             if (options.isEmpty()) {
@@ -442,7 +473,7 @@ private fun ChoiceDialog(
                 }
             }
         },
-        confirmButton = { CuteOutlinedButton(onClick = onDismiss) { Text("取消") } }
+        confirmButton = { CuteOutlinedButton(onClick = onDismiss) { Text("取消", maxLines = 1, softWrap = false) } }
     )
 }
 
@@ -461,8 +492,6 @@ private fun TextInputDialog(
     var text by remember { mutableStateOf(initial) }
     AuroraDialog(
         onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.large,
-        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(title) },
         text = {
             Column {
@@ -488,7 +517,7 @@ private fun TextInputDialog(
                 }
             }
         },
-        confirmButton = { CutePrimaryButton(onClick = { onConfirm(text.trim()) }) { Text("保存") } },
-        dismissButton = { CuteOutlinedButton(onClick = onDismiss) { Text("取消") } }
+        confirmButton = { CutePrimaryButton(onClick = { onConfirm(text.trim()) }) { Text("保存", maxLines = 1, softWrap = false) } },
+        dismissButton = { CuteOutlinedButton(onClick = onDismiss) { Text("取消", maxLines = 1, softWrap = false) } }
     )
 }

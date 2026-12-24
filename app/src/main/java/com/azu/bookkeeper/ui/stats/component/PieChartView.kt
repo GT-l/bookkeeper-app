@@ -195,32 +195,31 @@ internal fun captureChart(view: android.view.View): Bitmap {
 }
 
 /**
- * 图表配色（v1.5.9 重选，v1.6.0 增加 colorAt 统一入口）。
+ * 图表配色（v1.7.4 重做：与极光玻璃界面同源的柔和粉彩）。
  *
- * - 趋势图语义色保留中国记账习惯：支出红、收入绿，但改成更柔和的珊瑚红 / 青绿，
- *   与主题的草莓粉主色不打架。
- * - 饼图分类色取自 Tailwind CSS v3 官方调色板的 500 档（rose / indigo / teal / amber /
- *   fuchsia / sky / orange / violet / emerald / cyan / pink / blue / lime），
- *   首色 rose-500 与主色 #C74372 同属玫红家族；相邻扇区色相拉开，在奶油白底上干净现代。
+ * - 旧版 Tailwind 500 高饱和色板在奶油白 + 粉紫极光底上过于跳脱，用户反馈「颜色和软件不搭」；
+ *   这一版把色相从极光四团（粉 / 薰衣草 / 薄荷 / 蜜桃）与主色玫瑰粉 #C74372 延伸出来，
+ *   统一压到中等饱和度与柔和明度区间，相邻色相拉开，既保证扇区与排行可区分，又不抢界面。
+ * - 趋势图语义色对齐 [com.azu.bookkeeper.ui.theme.AuroraPalette] 的支出珊瑚红 / 收入青绿。
  */
 object ChartPalette {
-    val expenseColor: Int = android.graphics.Color.parseColor("#E4584C")
-    val incomeColor: Int = android.graphics.Color.parseColor("#1C9C7D")
+    val expenseColor: Int = android.graphics.Color.parseColor("#E0564E")
+    val incomeColor: Int = android.graphics.Color.parseColor("#149E83")
 
     val colors: List<Int> = listOf(
-        android.graphics.Color.parseColor("#F43F5E"), // rose-500
-        android.graphics.Color.parseColor("#6366F1"), // indigo-500
-        android.graphics.Color.parseColor("#14B8A6"), // teal-500
-        android.graphics.Color.parseColor("#F59E0B"), // amber-500
-        android.graphics.Color.parseColor("#D946EF"), // fuchsia-500
-        android.graphics.Color.parseColor("#0EA5E9"), // sky-500
-        android.graphics.Color.parseColor("#F97316"), // orange-500
-        android.graphics.Color.parseColor("#8B5CF6"), // violet-500
-        android.graphics.Color.parseColor("#10B981"), // emerald-500
-        android.graphics.Color.parseColor("#06B6D4"), // cyan-500
-        android.graphics.Color.parseColor("#EC4899"), // pink-500
-        android.graphics.Color.parseColor("#3B82F6"), // blue-500
-        android.graphics.Color.parseColor("#84CC16")  // lime-500
+        android.graphics.Color.parseColor("#E88AAE"), // 玫瑰粉（主色同源）
+        android.graphics.Color.parseColor("#B39AE8"), // 薰衣草
+        android.graphics.Color.parseColor("#7FD3BE"), // 薄荷青
+        android.graphics.Color.parseColor("#F4B183"), // 蜜桃橙
+        android.graphics.Color.parseColor("#8FB8E8"), // 雾霾蓝
+        android.graphics.Color.parseColor("#EFA08F"), // 珊瑚粉
+        android.graphics.Color.parseColor("#C9D588"), // 奶油橄榄
+        android.graphics.Color.parseColor("#C79AD8"), // 淡紫罗兰
+        android.graphics.Color.parseColor("#7EC8D9"), // 湖水青
+        android.graphics.Color.parseColor("#F2C87A"), // 柔杏黄
+        android.graphics.Color.parseColor("#D99BB8"), // 干玫瑰
+        android.graphics.Color.parseColor("#9BB6C9"), // 灰蓝
+        android.graphics.Color.parseColor("#B7C89A")  // 鼠尾草绿
     )
 
     /** 第 index 个分类的颜色（扇区与排行色点 / 占比条共用，避免两处漂移）。 */

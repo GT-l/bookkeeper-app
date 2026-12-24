@@ -548,8 +548,6 @@ private fun BudgetEditDialog(
     var text by remember(initial) { mutableStateOf(initial) }
     AuroraDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(26.dp),
-        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(title, style = MaterialTheme.typography.titleMedium) },
         text = {
             Column {
@@ -574,10 +572,10 @@ private fun BudgetEditDialog(
             }
         },
         confirmButton = {
-            CutePrimaryButton(onClick = { onConfirm(text) }) { Text("保存") }
+            CutePrimaryButton(onClick = { onConfirm(text) }) { Text("保存", maxLines = 1, softWrap = false) }
         },
         dismissButton = {
-            CuteOutlinedButton(onClick = { onConfirm("") }) { Text("清除") }
+            CuteOutlinedButton(onClick = { onConfirm("") }) { Text("清除", maxLines = 1, softWrap = false) }
         }
     )
 }

@@ -205,8 +205,6 @@ fun CategoryManageScreen(viewModel: CategoryManageViewModel = hiltViewModel()) {
     when (val target = editing) {
         EditTarget.Create -> AuroraDialog(
             onDismissRequest = { editing = null },
-            shape = MaterialTheme.shapes.large,
-            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text(if (parentId == 0L) "新增一级分类" else "在「$parentName」下加子分类") },
             text = {
                 CuteTextField(
@@ -225,15 +223,13 @@ fun CategoryManageScreen(viewModel: CategoryManageViewModel = hiltViewModel()) {
                         editing = null
                     },
                     enabled = name.isNotBlank()
-                ) { Text("新增") }
+                ) { Text("新增", maxLines = 1, softWrap = false) }
             },
-            dismissButton = { CuteOutlinedButton(onClick = { editing = null }) { Text("取消") } }
+            dismissButton = { CuteOutlinedButton(onClick = { editing = null }) { Text("取消", maxLines = 1, softWrap = false) } }
         )
 
         is EditTarget.Rename -> AuroraDialog(
             onDismissRequest = { editing = null },
-            shape = MaterialTheme.shapes.large,
-            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("重命名「${target.category.name}」") },
             text = {
                 CuteTextField(
@@ -250,9 +246,9 @@ fun CategoryManageScreen(viewModel: CategoryManageViewModel = hiltViewModel()) {
                         editing = null
                     },
                     enabled = name.isNotBlank()
-                ) { Text("保存") }
+                ) { Text("保存", maxLines = 1, softWrap = false) }
             },
-            dismissButton = { CuteOutlinedButton(onClick = { editing = null }) { Text("取消") } }
+            dismissButton = { CuteOutlinedButton(onClick = { editing = null }) { Text("取消", maxLines = 1, softWrap = false) } }
         )
 
         null -> Unit

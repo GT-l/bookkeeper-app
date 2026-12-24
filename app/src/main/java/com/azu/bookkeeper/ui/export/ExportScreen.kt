@@ -241,8 +241,6 @@ fun ExportScreen(viewModel: ExportViewModel = hiltViewModel()) {
     if (choosingBook) {
         AuroraDialog(
             onDismissRequest = { choosingBook = false },
-            shape = MaterialTheme.shapes.large,
-            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("选择账本") },
             text = {
                 Column {
@@ -269,7 +267,7 @@ fun ExportScreen(viewModel: ExportViewModel = hiltViewModel()) {
                     }
                 }
             },
-            confirmButton = { CuteOutlinedButton(onClick = { choosingBook = false }) { Text("取消") } }
+            confirmButton = { CuteOutlinedButton(onClick = { choosingBook = false }) { Text("取消", maxLines = 1, softWrap = false) } }
         )
     }
 }

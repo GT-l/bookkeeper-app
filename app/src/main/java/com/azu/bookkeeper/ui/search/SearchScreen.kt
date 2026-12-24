@@ -147,10 +147,10 @@ fun SearchScreen(
                 CutePrimaryButton(onClick = {
                     categoryIdText.toLongOrNull()?.let { viewModel.batchSetCategory(it) }
                     showCategoryDialog = false
-                }) { Text("确定") }
+                }) { Text("确定", maxLines = 1, softWrap = false) }
             },
             dismissButton = {
-                CuteOutlinedButton(onClick = { showCategoryDialog = false }) { Text("取消") }
+                CuteOutlinedButton(onClick = { showCategoryDialog = false }) { Text("取消", maxLines = 1, softWrap = false) }
             }
         )
     }

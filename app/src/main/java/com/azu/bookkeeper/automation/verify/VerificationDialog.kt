@@ -1,4 +1,5 @@
 package com.azu.bookkeeper.automation.verify
+import com.azu.bookkeeper.ui.common.CutePrimaryButton
 
 import com.azu.bookkeeper.ui.common.CuteTextField
 import com.azu.bookkeeper.ui.common.CuteOutlinedButton
@@ -9,9 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -169,16 +168,16 @@ private fun VerificationDialogContent(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            CutePrimaryButton(onClick = {
                 val fen = Money.parse(amountText)
                 if (fen != null && fen > 0L) onConfirm(fen, merchantText.trim())
-            }) { Text("确认入账") }
+            }) { Text("确认入账", maxLines = 1, softWrap = false) }
         },
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 // v1.4.3：还没入账也能标「记错了」，复用同一套负反馈
-                TextButton(onClick = onMisrecord) { Text("记错了") }
-                TextButton(onClick = onDiscard) { Text("这次不记") }
+                CuteOutlinedButton(onClick = onMisrecord) { Text("记错了", maxLines = 1, softWrap = false) }
+                CuteOutlinedButton(onClick = onDiscard) { Text("这次不记", maxLines = 1, softWrap = false) }
             }
         }
     )

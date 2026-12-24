@@ -2,27 +2,28 @@
 
 **纯本地记账应用。** 手动记 / 自动识屏 / 一键补记三条路都能进账，数据用 SQLCipher 加密后只存在这台手机上；只有你在关于页主动点「检查更新」时才会联网读取 GitHub Releases 并下载 APK。
 
-当前版本 **v1.7.3**（versionCode 73，Release 包，Android 8.0+）
+当前版本 **v1.7.4**（versionCode 74，Release 包，Android 8.0+）
 
 > 发布包为 release 构建（`debuggable = false`），签名与旧包一致，可直接覆盖安装，账单不丢。
 
 ---
 
-## 这一版（v1.7.3）
+## 这一版（v1.7.4）
 
-**首页去重 + 全站极光玻璃弹窗 + 统一入场动效 + 旧组件清零**；数据库结构不变（仍为版本 10），识别 / 记账 / 备份逻辑未改。
+**弹窗全站重做 + 设置页二级页面重做 + 饼图配色换成极光粉彩**；数据库结构不变（仍为版本 10），识别 / 记账 / 备份逻辑未改。
 
-- **首页顶部只留柱状图**：删掉与统计页功能重复的「本月支出 / 收入 / 结余」概览卡，顶部唯一卡片为「近 7 日支出」柱状图 `WeekBarCard`（加斜向流光与入场动效），首页不再两处显示同一组数字。
-- **弹窗全站换极光玻璃**：新增 `AuroraDialog`，替换 23 处 Material `AlertDialog`——玻璃渐变 + 1dp 高光描边 + spring 回弹入场 + 180ms 淡入；使用全宽弹窗、640dp 高度上限与滚动保护，小屏与长内容不再被挤压；`ConfirmDialog` 复用同一套外观。
-- **统一入场与状态动效**：新增 `Modifier.auroraEnter`（320ms 淡入 + 上移 + 0.98→1 缩放，跟随「极光动效」开关），应用到顶栏、账单行、账本卡、首页、预算页；预算超支预警卡加阻尼抖动；趋势图切换 / 重绘加 720ms 缓动动画。
-- **旧组件清零**：`FilterChip` → `AuroraSelectPill`、`OutlinedButton / Button` → `CuteOutlinedButton / CutePrimaryButton`、可编辑 `OutlinedTextField` → `CuteTextField`、`LinearProgressIndicator` → `AuroraLinearProgress`；`SoftCard` 支持 `tint` 语义色，替换自动化设置 / 自检页的裸状态卡。下拉菜单锚点与原生 `Button` 两处保留。
-- **验证**：静态门禁 289/289、JVM 单测 894 例 0 失败 0 跳过；真机视觉与弹窗手感待安装后反馈。
+- **弹窗极光玻璃重做（尺寸不变大）**：清掉 9 处 `containerColor = surface` 纯白覆盖（此前看起来仍极简的根因）；`AuroraDialog` 改为暖紫遮罩 + 28dp 玻璃卡 + 顶部极光晕染**叠加不占高度** + 标题玫瑰粉竖条 + 按钮区固定底部；内容区 470dp 内滚动，长内容不再把按钮滚走。典型确认弹窗高度约 176dp，低于 v1.7.3 的约 180dp。
+- **弹窗按钮全换胶囊且文字强制单行**：弹窗内 28 处裸 `TextButton` 全换 `CutePrimaryButton / CuteOutlinedButton`，新增 `LocalAuroraDialogCompact` 让弹窗内按钮自动切紧凑内边距（14dp × 8dp）与 40dp 高度上限，普通页面按钮不变；全站 44 处弹窗按钮 `Text` 统一加 `maxLines = 1, softWrap = false`，不会折成多行；`CaptureLogActivity` 原生弹窗也换成零依赖 framework 极光玻璃弹窗。
+- **设置页二级页面 7 个全量重做**：新增 `ui/settings/SettingsAurora.kt`（极光渐变页头 `SettingsHero`、玻璃分组卡 `SettingsGroup`、整行可点极光开关 `SettingsSwitchRow`、提示条 `SettingsTipCard`），覆盖设置主页、通知栏显示内容、快捷手势、自动化识屏、识屏自检、存储排查、关于页；清掉残留裸 `Card` / `Surface` / `TextButton` / 裸 `Switch`。
+- **饼图配色换极光同色系**：`ChartPalette` 弃用 Tailwind 500 高饱和色板，改用与极光四团和主色 `#C74372` 同源的柔和粉彩 13 色（`#E88AAE` 玫瑰粉 → `#B39AE8` 薰衣草 → `#7FD3BE` 薄荷 → `#F4B183` 蜜桃…），相邻色相拉开；趋势图支出红 / 收入绿同步调柔对齐 `AuroraPalette`。
+- **验证**：静态门禁 289/289、JVM 单测 894 例 0 失败 0 跳过；`assembleRelease` 通过。真机视觉与弹窗手感待安装后反馈。
 
 <details>
-<summary>往期版本要点（v1.7.2 ~ v1.5.0）</summary>
+<summary>往期版本要点（v1.7.3 ~ v1.5.0）</summary>
 
 | 版本 | 要点 |
 |---|---|
+| v1.7.3 | 首页顶部只留「近 7 日支出」柱状图（删重复概览卡）；全站 23 处弹窗换极光玻璃；`Modifier.auroraEnter` 统一入场动效、预算超支预警阻尼抖动、趋势图缓动；旧版 Material 组件清零。 |
 | v1.7.2 | 全界面补齐极光玻璃风格（剩余 20 多页）；首页「近 7 日支出」柱状条与记一笔「本月同类累计」；修识屏成功浮层贴顶；短信识别补全 10 家银行短号、国家码前缀、动账关键词、无小数金额与总开关联动（+6 例测试，894 例通过）。 |
 | v1.7.1 | 无障碍识屏可靠性修复：扫描停摆 / 重绑误报 / 混窗口记账 / 实付金额判错四类问题；`BillPagePolicy` / `PaidAmount` 新增，+10 例测试（888 例通过）；数据库仍为 10。 |
 | v1.7.0 | 极光玻璃界面改版：全局极光背景 + 玻璃卡片 + 悬浮底栏；主卡流光与金额滚动；预算页环形进度与超支预警条；统计页环形图 900ms 扫过、占比条生长；记一笔渐变胶囊与金额弹跳；成功浮层回弹 + 14 颗粒子；设置新增「极光动效」开关。 |

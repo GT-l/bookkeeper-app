@@ -44,6 +44,8 @@ import com.azu.bookkeeper.BuildConfig
 import com.azu.bookkeeper.ui.common.AppTopBar
 import com.azu.bookkeeper.ui.common.CuteOutlinedButton
 import com.azu.bookkeeper.ui.common.SoftCard
+import com.azu.bookkeeper.ui.common.auroraEnter
+import com.azu.bookkeeper.ui.common.auroraSheen
 
 /**
  * 关于与更新介绍。
@@ -83,7 +85,7 @@ fun AboutScreen() {
             }
 
             item {
-                SoftCard(modifier = Modifier.fillMaxWidth()) {
+                SoftCard(modifier = Modifier.fillMaxWidth().auroraEnter()) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
                             text = "更新介绍",
@@ -91,17 +93,18 @@ fun AboutScreen() {
                             fontWeight = FontWeight.SemiBold
                         )
                         ChangelogRow(
-                            version = "v1.7.3 · 最新",
+                            version = "v1.7.4 · 最新",
                             items = listOf(
-                                "首页顶部只留「近 7 日支出」柱状图，删掉与统计页重复的概览卡，打开首页一眼看到趋势",
-                                "全站 23 处弹窗统一换成极光玻璃弹窗：磨砂渐变 + 回弹入场，小屏可滚动不溢出，关掉更利落",
-                                "顶栏、账单行、账本卡、预算、统计等页面元素加统一入场动效（淡入 + 上移 + 轻微缩放），跟随「极光动效」开关",
-                                "旧版 Material 组件清零：筛选胶囊、按钮、输入框、进度条全部换成极光组件；预算超支预警卡加阻尼抖动，趋势图切换带缓动过渡"
+                                "弹窗全站重做极光玻璃：顶部极光晕染 + 磨砂渐变 + 玫瑰粉竖条标题，按钮固定底部不随长内容滚走；尺寸比上一版更紧凑，不会变大",
+                                "弹窗按钮全换渐变胶囊，按钮文字强制单行不换行；清掉 9 处纯白覆盖，彻底告别极简白卡和裸 TextButton",
+                                "设置页点进去的 7 个二级页面统一重做：极光渐变页头 + 玻璃分组卡 + 整行可点极光开关 + 依次入场动效",
+                                "饼图换掉刺眼的高饱和配色，改用与极光背景同源的柔和粉彩 13 色；支出红 / 收入绿也调柔，与界面不再打架"
                             )
                         )
                         ChangelogRow(
                             version = "v1.7 系列 · 极光玻璃",
                             items = listOf(
+                                "v1.7.3：首页顶部只留「近 7 日支出」柱状图（删重复概览卡）；全站 23 处弹窗换极光玻璃并加入统一入场动效；旧版 Material 组件清零、预算超支预警加阻尼抖动、趋势图切换带缓动",
                                 "v1.7.2：全部页面补齐极光玻璃风格；修识屏成功浮层跑顶；短信识别补全 10 家银行短号 / 国家码前缀 / 动账关键词与无小数金额，单独开短信识别联动总开关",
                                 "v1.7.1：识屏可靠性修复——扫描不再停摆、重绑不再误报、只读活动窗口不再拼页、实付金额优先于原价、否定信号不被翻盘",
                                 "全新极光玻璃界面：奶油白到淡紫的渐变底上漂着 4 团极光，卡片改成半透明白玻璃 + 高光描边，底栏变成悬浮胶囊",
@@ -244,7 +247,7 @@ private fun UpdateCard(
     onOpenBrowser: () -> Unit,
     onPickLocal: () -> Unit
 ) {
-    SoftCard(modifier = Modifier.fillMaxWidth()) {
+    SoftCard(modifier = Modifier.fillMaxWidth().auroraEnter()) {
         Column(Modifier.padding(16.dp)) {
             Text(
                 text = "检查更新",
@@ -331,6 +334,8 @@ private fun Header() {
                     listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
                 )
             )
+            .auroraSheen()
+            .auroraEnter()
             .padding(20.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -409,7 +414,7 @@ private fun ChangelogRow(version: String, items: List<String>, last: Boolean = f
 
 @Composable
 private fun InfoCard(title: String, lines: List<String>) {
-    SoftCard(modifier = Modifier.fillMaxWidth()) {
+    SoftCard(modifier = Modifier.fillMaxWidth().auroraEnter()) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
                 text = title,

@@ -20,9 +20,7 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,13 +68,32 @@ fun StorageAuditScreen(viewModel: StorageAuditViewModel = hiltViewModel()) {
                 title = "存储排查",
                 subtitle = "历史版本留下的数据库与文件",
                 actions = {
-                    TextButton(onClick = { viewModel.rescan() }) { Text("重新扫描") }
+                    CuteOutlinedButton(onClick = { viewModel.rescan() }) { Text("重新扫描") }
                 }
             )
         },
         bottomBar = {
             if (state.hasSelection) {
-                Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 6.dp) {
+                Box(
+                    modifier = Modifier.background(
+                        if (androidx.compose.foundation.isSystemInDarkTheme()) {
+                            androidx.compose.ui.graphics.Brush.linearGradient(
+                                listOf(
+                                    androidx.compose.ui.graphics.Color(0xFF3B3446),
+                                    androidx.compose.ui.graphics.Color(0xFF2E2838)
+                                )
+                            )
+                        } else {
+                            androidx.compose.ui.graphics.Brush.linearGradient(
+                                listOf(
+                                    com.azu.bookkeeper.ui.theme.AuroraPalette.BlobPink.copy(alpha = 0.34f),
+                                    com.azu.bookkeeper.ui.theme.AuroraPalette.BlobLavender.copy(alpha = 0.34f),
+                                    com.azu.bookkeeper.ui.theme.AuroraPalette.BlobMint.copy(alpha = 0.28f)
+                                )
+                            )
+                        }
+                    )
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -124,6 +141,13 @@ fun StorageAuditScreen(viewModel: StorageAuditViewModel = hiltViewModel()) {
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                item {
+                    SettingsHero(
+                        title = "存储排查",
+                        subtitle = "找出旧版残留，删前逐个确认",
+                        emoji = "🧹"
+                    )
+                }
                 item { SummaryCard(state, viewModel::selectObsolete) }
                 // v1.3.27：数据库体积构成 + 手动整理（回收删除后没释放的空间）
                 state.dbStats?.let { stats -> item { DbSpaceCard(stats, state.organizing, viewModel::organizeDatabase) } }
@@ -170,9 +194,9 @@ fun StorageAuditScreen(viewModel: StorageAuditViewModel = hiltViewModel()) {
 
         state.message?.let { message ->
             Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.BottomCenter) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
+                SoftCard(
+                    flat = true,
+                    tint = com.azu.bookkeeper.ui.theme.AuroraPalette.BlobMint.copy(alpha = 0.40f),
                     modifier = Modifier.padding(16.dp)
                 ) {
                     Text(
@@ -390,8 +414,6 @@ private fun ConfirmDeleteDialog(
     val more = if (items.size > 8) "\n… 还有 ${items.size - 8} 项" else ""
     AuroraDialog(
         onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.large,
-        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text("确认删除 ${items.size} 项？") },
         text = {
             Column {
@@ -407,7 +429,7 @@ private fun ConfirmDeleteDialog(
                 )
             }
         },
-        confirmButton = { CutePrimaryButton(onClick = onConfirm) { Text("确认删除") } },
-        dismissButton = { CuteOutlinedButton(onClick = onDismiss) { Text("再想想") } }
+        confirmButton = { CutePrimaryButton(onClick = onConfirm) { Text("确认删除", maxLines = 1, softWrap = false) } },
+        dismissButton = { CuteOutlinedButton(onClick = onDismiss) { Text("再想想", maxLines = 1, softWrap = false) } }
     )
 }

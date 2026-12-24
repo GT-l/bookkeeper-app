@@ -1,9 +1,12 @@
 package com.azu.bookkeeper.ui.debug
 
 import android.app.Activity
+import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue
@@ -107,16 +110,102 @@ class CaptureLogActivity : Activity() {
             recreate()
             return
         }
-        android.app.AlertDialog.Builder(this)
-            .setTitle("关闭识屏日志")
-            .setMessage("关闭后将删除已有日志")
-            .setPositiveButton("确认关闭") { _, _ ->
-                CaptureLog.setEnabled(this, false)
-                Toast.makeText(this, "已关闭并删除日志", Toast.LENGTH_SHORT).show()
-                recreate()
+        showAuroraConfirmDialog("关闭识屏日志", "关闭后将删除已有日志", "确认关闭") {
+            CaptureLog.setEnabled(this, false)
+            Toast.makeText(this, "已关闭并删除日志", Toast.LENGTH_SHORT).show()
+            recreate()
+        }
+    }
+
+    /** 纯 framework 实现极光玻璃弹窗，保持本页零 Compose / 零 Hilt 依赖。 */
+    private fun showAuroraConfirmDialog(
+        title: String,
+        message: String,
+        confirmText: String,
+        onConfirm: () -> Unit
+    ) {
+        val d = resources.displayMetrics.density
+        fun dp(v: Float) = (v * d).toInt()
+        val card = android.widget.FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#FAF6FB"))
+                cornerRadius = 28f * d
+                setStroke(dp(1f), Color.WHITE)
             }
-            .setNegativeButton("取消", null)
-            .show()
+        }
+        // 顶部极光晕染叠加在卡片上，不额外增加弹窗高度
+        card.addView(android.view.View(this).apply {
+            layoutParams = android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(54f), Gravity.TOP
+            )
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(
+                    Color.parseColor("#FFC4D8"), Color.parseColor("#D6C6FF"),
+                    Color.parseColor("#AEEADE"), Color.parseColor("#FFD9BB")
+                )
+            ).apply {
+                cornerRadii = floatArrayOf(28f * d, 28f * d, 28f * d, 28f * d, 0f, 0f, 0f, 0f)
+                alpha = 210
+            }
+        })
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        card.addView(content)
+        val bodyPad = dp(20f)
+        content.addView(TextView(this).apply {
+            text = title
+            setTextColor(Color.parseColor("#463A43"))
+            textSize = 17f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(bodyPad, dp(14f), bodyPad, dp(6f))
+        })
+        content.addView(TextView(this).apply {
+            text = message
+            setTextColor(Color.parseColor("#8B7A87"))
+            textSize = 13.5f
+            setPadding(bodyPad, 0, bodyPad, dp(16f))
+        })
+        fun pill(label: String, primary: Boolean, click: () -> Unit) = TextView(this).apply {
+            text = label
+            isSingleLine = true
+            maxLines = 1
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(if (primary) Color.WHITE else Color.parseColor("#C74372"))
+            setPadding(dp(14f), dp(8f), dp(14f), dp(8f))
+            background = GradientDrawable().apply {
+                cornerRadius = 28f * d
+                if (primary) {
+                    colors = intArrayOf(Color.parseColor("#C74372"), Color.parseColor("#E88AAE"))
+                    orientation = GradientDrawable.Orientation.LEFT_RIGHT
+                } else {
+                    setColor(Color.parseColor("#FCEEF4"))
+                    setStroke(dp(1.5f), Color.parseColor("#E8B8CE"))
+                }
+            }
+            setOnClickListener { click() }
+        }
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(bodyPad, 0, bodyPad, dp(6f))
+        }
+        val dialog = Dialog(this).apply {
+            setContentView(card)
+            window?.apply {
+                setDimAmount(0.46f)
+                attributes = attributes.apply {
+                    width = (resources.displayMetrics.widthPixels * 0.88f).toInt()
+                }
+            }
+        }
+        actions.addView(pill("取消", false) { dialog.dismiss() })
+        actions.addView(pill(confirmText, true) {
+            dialog.dismiss()
+            onConfirm()
+        })
+        content.addView(actions)
+        dialog.show()
     }
 
     /** 拼装完整诊断文本；任何一段失败都只影响该段，不影响整页。 */

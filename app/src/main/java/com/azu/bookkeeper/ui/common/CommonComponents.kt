@@ -1,4 +1,6 @@
 package com.azu.bookkeeper.ui.common
+import com.azu.bookkeeper.ui.common.CuteOutlinedButton
+import com.azu.bookkeeper.ui.common.CutePrimaryButton
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -24,7 +27,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -106,9 +108,11 @@ fun CutePrimaryButton(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale = if (pressed && enabled) 0.95f else 1f
+    val compact = LocalAuroraDialogCompact.current
     Button(
         onClick = onClick,
         modifier = modifier
+            .heightIn(max = 40.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .background(
                 brush = Brush.horizontalGradient(
@@ -129,7 +133,11 @@ fun CutePrimaryButton(
             disabledContentColor = MaterialTheme.colorScheme.onPrimaryContainer
         ),
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp, pressedElevation = 0.dp),
-        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
+        contentPadding = if (compact) {
+            PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+        } else {
+            PaddingValues(horizontal = 22.dp, vertical = 12.dp)
+        },
         content = content
     )
 }
@@ -142,9 +150,10 @@ fun CuteOutlinedButton(
     enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit
 ) {
+    val compact = LocalAuroraDialogCompact.current
     OutlinedButton(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.heightIn(max = 40.dp),
         enabled = enabled,
         shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
         colors = ButtonDefaults.outlinedButtonColors(
@@ -153,7 +162,11 @@ fun CuteOutlinedButton(
             disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
         ),
         border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
-        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
+        contentPadding = if (compact) {
+            PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+        } else {
+            PaddingValues(horizontal = 22.dp, vertical = 12.dp)
+        },
         content = content
     )
 }
@@ -252,22 +265,22 @@ fun ConfirmDialog(
 ) {
     AuroraDialog(
         onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.large,
-        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(text = title, style = MaterialTheme.typography.titleLarge) },
         text = { Text(text = message, style = MaterialTheme.typography.bodyMedium) },
-        confirmButton = { CutePrimaryButton(onClick = onConfirm) { Text(confirmText) } },
+        confirmButton = { CutePrimaryButton(onClick = onConfirm) { Text(confirmText, maxLines = 1, softWrap = false) } },
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (extraText != null && onExtra != null) {
-                    TextButton(onClick = onExtra) {
+                    CuteOutlinedButton(onClick = onExtra) {
                         Text(
                             text = extraText,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
-                CuteOutlinedButton(onClick = onDismiss) { Text(dismissText) }
+                CuteOutlinedButton(onClick = onDismiss) { Text(dismissText, maxLines = 1, softWrap = false) }
             }
         }
     )

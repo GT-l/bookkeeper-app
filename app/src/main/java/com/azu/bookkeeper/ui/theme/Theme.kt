@@ -109,7 +109,8 @@ fun BookkeeperTheme(
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
-            val windowBg = if (darkTheme) DarkBackground else LightBackground
+            // 状态栏 / 导航栏与窗口底色对齐极光底顶部色，避免顶底两条纯色带切断极光渐变
+            val windowBg = if (darkTheme) AuroraPalette.DarkBgTop else AuroraPalette.LightBgTop
             window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(windowBg.toArgb()))
             window.statusBarColor = windowBg.toArgb()
             window.navigationBarColor = windowBg.toArgb()

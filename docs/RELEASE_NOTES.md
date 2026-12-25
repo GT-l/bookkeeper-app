@@ -1,8 +1,22 @@
-# 少花点儿 · 版本变更记录 — v1.7.4
+# 少花点儿 · 版本变更记录 — v1.7.5
 
 一款**完全本地离线**的 Android 原生记账应用。支持手动记账与多路自动捕获，数据经 SQLCipher 加密存储在本地，不联网、不上传、不收集任何个人信息。
 
-> 当前 tag `v1.7.4`，versionCode 74，数据库版本 10。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+> 当前 tag `v1.7.5`，versionCode 75，数据库版本 10。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+
+## v1.7.5
+
+修复「极光玻璃全部退化成白色、开关无反应」，**数据库版本仍为 10**，识别 / 记账 / 备份核心逻辑未改。
+
+- **根因**：`MainActivity.kt` 根内容自 Initial commit 起为默认不透明 `Surface(fillMaxSize())`（`LightSurface = 0xFFFFFFFF`），叠加在 `Theme.kt` 的 `CuteBackdrop` 之上，将极光背景完全遮挡；`SoftCard` 白色玻璃渐变（alpha 0.78 → 0.46）与白描边叠纯白底后视觉恒为纯白；原「极光动效」开关只驱动 `CuteBackdrop` 动静态与动效组件，`SoftCard` / `AuroraDialog` 未订阅该状态，静态色块还额外衰减 alpha。
+- **修复（8 文件）**：
+  - `MainActivity.kt`：根 `Surface` 改透明 `Box`，放开极光背景。
+  - `CommonComponents.kt` `SoftCard`：读 `rememberAuroraEnabled()`——开启用原型 0.64 → 0.34 半透玻璃 + 高光白边 + 薰衣草/主色柔光 `Modifier.shadow`；关闭用实色 `surface` + `outlineVariant` 描边；`tint` 语义卡两态保留。
+  - `AuroraDialog.kt`：改响应式 `rememberAuroraEnabled()`；开启时浅色 0.88 → 0.82 粉紫玻璃底（dark 0.88 → 0.82 深紫玻璃），关闭近实色；`crownAlpha` 与描边随开关变化；布局尺寸与紧凑按钮不变。
+  - `CuteDecor.kt`：`StaticBlob` 去掉外层额外 alpha 衰减，浓度对齐动态极光团（core 0.88 / mid 0.42），关动效只停漂移。
+  - `SettingsScreen.kt`：开关标题改「极光玻璃效果」，副标题明确两态效果。
+  - `BudgetScreen.kt` / `BillDetailScreen.kt` / `Theme.kt`：预算页 2 张裸 `Surface` 白卡改 `SoftCard`；预算 / 账单详情底栏改 `Color.Transparent` 且 `tonalElevation = 0.dp`；窗口与状态/导航栏底色改 `AuroraPalette.LightBgTop` / `DarkBgTop`。
+- **验证**：静态门禁 289/289；JVM 单测 894 例 0 失败 0 跳过；`assembleRelease` 通过。真机极光透色与开关切换待安装后确认。
 
 ## v1.7.4
 

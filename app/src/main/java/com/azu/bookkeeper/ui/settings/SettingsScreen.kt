@@ -99,8 +99,8 @@ fun SettingsScreen(
                 SettingGroup(title = "外观") {
                     SettingSwitchRow(
                         emoji = "✨",
-                        title = "极光动效",
-                        subtitle = "背景漂移、数字滚动与卡片流光；关闭后退回静态底，更省电",
+                        title = "极光玻璃效果",
+                        subtitle = "开启：极光背景 + 半透玻璃卡 + 动效；关闭：静态极光底 + 实色卡，更省电",
                         checked = auroraEnabled,
                         onCheckedChange = {
                             com.azu.bookkeeper.ui.theme.AuroraEffects.setEnabled(context, it)

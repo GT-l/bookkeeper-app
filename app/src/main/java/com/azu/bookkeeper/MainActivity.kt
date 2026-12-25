@@ -11,9 +11,9 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -106,7 +106,8 @@ class MainActivity : FragmentActivity() {
         observeTodayExpenseForNotification()
         setContent {
             BookkeeperTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
+                // 注意：这里必须透明，不能再套默认不透明 Surface——否则会把 BookkeeperTheme 里的极光背景整屏盖住
+                Box(modifier = Modifier.fillMaxSize()) {
                     val navController = rememberNavController()
                     AppNavHost(navController = navController, startDestination = startDestination)
 

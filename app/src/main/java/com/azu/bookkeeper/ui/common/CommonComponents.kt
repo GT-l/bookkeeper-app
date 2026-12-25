@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -39,6 +40,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import com.azu.bookkeeper.core.AppError
+import com.azu.bookkeeper.ui.theme.AuroraPalette
 
 /** 极光玻璃卡：白到半透的斜向渐变 + 1dp 高光白描边 + 主色柔影（v1.7.0 方案 B 落地）。 */
 @Composable
@@ -56,38 +58,55 @@ fun SoftCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
-    val fill = if (tint != null) {
-        Brush.linearGradient(listOf(tint.copy(alpha = 0.90f), tint.copy(alpha = 0.68f)))
-    } else if (dark) {
-        Brush.linearGradient(
-            listOf(Color(0xFF3B3446).copy(alpha = 0.86f), Color(0xFF2E2838).copy(alpha = 0.72f))
-        )
-    } else {
-        Brush.linearGradient(
-            listOf(Color.White.copy(alpha = 0.78f), Color.White.copy(alpha = 0.46f))
-        )
+    // 跟随「极光玻璃效果」开关：开 = 半透玻璃透出背后的极光；关 = 简洁实色卡 + 浅描边
+    val glassEnabled = rememberAuroraEnabled()
+    val cardShape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp)
+    val solidSurface = MaterialTheme.colorScheme.surface
+    val fill = when {
+        tint != null && glassEnabled ->
+            Brush.linearGradient(listOf(tint.copy(alpha = 0.86f), tint.copy(alpha = 0.62f)))
+        tint != null ->
+            Brush.linearGradient(listOf(tint.copy(alpha = 0.96f), tint.copy(alpha = 0.92f)))
+        dark && glassEnabled ->
+            Brush.linearGradient(
+                listOf(Color(0xFF3B3446).copy(alpha = 0.72f), Color(0xFF2E2838).copy(alpha = 0.54f))
+            )
+        !dark && glassEnabled ->
+            // 对齐原型 b-aurora.html 的 .glass：rgba(255,255,255,.64) → .34，透出底下四团极光
+            Brush.linearGradient(
+                listOf(Color.White.copy(alpha = 0.64f), Color.White.copy(alpha = 0.34f))
+            )
+        else ->
+            Brush.linearGradient(listOf(solidSurface, solidSurface))
     }
-    val glassEdge = if (dark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.82f)
+    val glassEdge = when {
+        dark && glassEnabled -> Color.White.copy(alpha = 0.14f)
+        glassEnabled -> Color.White.copy(alpha = 0.88f)
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+    val outerModifier = when {
+        flat -> modifier
+        glassEnabled -> modifier.shadow(
+            elevation = 8.dp,
+            shape = cardShape,
+            ambientColor = AuroraPalette.BlobLavender,
+            spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)
+        )
+        else -> modifier.shadow(elevation = 1.dp, shape = cardShape)
+    }
     Card(
-        modifier = modifier,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+        modifier = outerModifier,
+        shape = cardShape,
         colors = CardDefaults.cardColors(
             containerColor = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onSurface
         ),
-        elevation = if (flat) {
-            CardDefaults.cardElevation(defaultElevation = 0.dp, pressedElevation = 0.dp)
-        } else {
-            CardDefaults.cardElevation(
-                defaultElevation = 2.dp,
-                pressedElevation = 5.dp
-            )
-        },
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
         border = BorderStroke(1.dp, glassEdge)
     ) {
         Column(
             modifier = Modifier
-                .background(fill, androidx.compose.foundation.shape.RoundedCornerShape(24.dp))
+                .background(fill, cardShape)
         ) {
             content()
         }

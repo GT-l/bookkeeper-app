@@ -38,12 +38,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.azu.bookkeeper.ui.theme.AuroraEffects
 import com.azu.bookkeeper.ui.theme.AuroraPalette
 
 /** 弹窗内按钮自动切紧凑胶囊，避免按钮宽高把弹窗撑大；普通页面按钮不受影响。 */
@@ -71,8 +69,7 @@ fun AuroraDialog(
     containerColor: Color = Color.Unspecified,
     properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false)
 ) {
-    val context = LocalContext.current
-    val motion = AuroraEffects.isEnabled(context)
+    val motion = rememberAuroraEnabled()
     val dark = isSystemInDarkTheme()
     var entered by remember { mutableStateOf(!motion) }
     LaunchedEffect(Unit) { entered = true }
@@ -96,22 +93,45 @@ fun AuroraDialog(
             )
         )
     } else if (dark) {
+        if (motion) {
+            Brush.linearGradient(
+                listOf(
+                    Color(0xFF3B3446).copy(alpha = 0.88f),
+                    Color(0xFF2E2838).copy(alpha = 0.82f)
+                )
+            )
+        } else {
+            Brush.linearGradient(
+                listOf(
+                    Color(0xFF3B3446).copy(alpha = 0.98f),
+                    Color(0xFF2E2838).copy(alpha = 0.98f)
+                )
+            )
+        }
+    } else if (motion) {
+        // 半透粉紫玻璃底：透一点背后遮罩下的极光色，但保持文字清晰，高度完全不变
         Brush.linearGradient(
             listOf(
-                Color(0xFF3B3446).copy(alpha = 0.97f),
-                Color(0xFF2E2838).copy(alpha = 0.95f)
+                Color.White.copy(alpha = 0.88f),
+                Color(0xFFF9F1FF).copy(alpha = 0.82f)
             )
         )
     } else {
         Brush.linearGradient(
-            listOf(
-                Color.White.copy(alpha = 0.97f),
-                Color(0xFFFDF5FA).copy(alpha = 0.92f)
-            )
+            listOf(Color.White.copy(alpha = 0.98f), Color(0xFFFCF8FB).copy(alpha = 0.98f))
         )
     }
-    val glassEdge = if (dark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.95f)
-    val crownAlpha = if (dark) 0.26f else if (containerColor != Color.Unspecified) 0.12f else 0.34f
+    val glassEdge = when {
+        dark && motion -> Color.White.copy(alpha = 0.18f)
+        dark -> Color.White.copy(alpha = 0.10f)
+        motion -> Color.White.copy(alpha = 0.95f)
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+    val crownAlpha = when {
+        dark -> if (motion) 0.30f else 0.14f
+        containerColor != Color.Unspecified -> 0.12f
+        else -> if (motion) 0.36f else 0.16f
+    }
 
     Dialog(onDismissRequest = onDismissRequest, properties = properties) {
         Box(

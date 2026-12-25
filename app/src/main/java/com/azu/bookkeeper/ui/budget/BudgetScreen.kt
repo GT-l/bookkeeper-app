@@ -80,7 +80,7 @@ fun BudgetScreen(viewModel: BudgetViewModel = hiltViewModel()) {
             AppTopBar("预算", subtitle = "${state.month} · 本月已花 ${Money.format(state.spentFen)}")
         },
         bottomBar = {
-            Surface(color = MaterialTheme.colorScheme.background, tonalElevation = 4.dp) {
+            Surface(color = Color.Transparent, tonalElevation = 0.dp, shadowElevation = 0.dp) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -402,10 +402,7 @@ private fun TotalLimitRow(
     onClick: () -> Unit
 ) {
     val noRipple = remember { MutableInteractionSource() }
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp,
+    SoftCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(interactionSource = noRipple, indication = null, onClick = onClick)
@@ -466,10 +463,7 @@ private fun CategoryBudgetRow(
     }
     val noRipple = remember { MutableInteractionSource() }
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
+    SoftCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(interactionSource = noRipple, indication = null, onClick = onClick)

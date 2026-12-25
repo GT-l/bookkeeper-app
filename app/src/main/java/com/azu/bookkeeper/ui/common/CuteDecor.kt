@@ -22,7 +22,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -261,16 +260,18 @@ private fun StaticBlobs(w: Dp, h: Dp, dark: Boolean) {
 
 @Composable
 private fun StaticBlob(color: Color, size: Dp, x: Dp, y: Dp, alphaScale: Float) {
+    // 浓度对齐动态极光团（core 0.88 / mid 0.42）：关动效只停漂移，不把极光底色一起调淡
+    val core = 0.88f * alphaScale
+    val mid = 0.42f * alphaScale
     Box(
         Modifier
             .offset(x = x, y = y)
             .size(size)
-            .alpha(if (alphaScale < 1f) 0.5f else 0.75f)
             .background(
                 Brush.radialGradient(
                     listOf(
-                        color.copy(alpha = 0.55f * alphaScale),
-                        color.copy(alpha = 0.22f * alphaScale),
+                        color.copy(alpha = core),
+                        color.copy(alpha = mid),
                         color.copy(alpha = 0f)
                     )
                 ),

@@ -121,7 +121,7 @@ fun BillDetailScreen(
         bottomBar = {
             // 三个操作固定在底部：内容再长也不影响点得到
             if (bill != null) {
-                Surface(color = MaterialTheme.colorScheme.background, tonalElevation = 4.dp) {
+                Surface(color = Color.Transparent, tonalElevation = 0.dp, shadowElevation = 0.dp) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

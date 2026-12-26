@@ -1,31 +1,32 @@
 # 少花点儿 · Android 记账 App
 
-[v1.7.7 改动说明 · 支付宝首页拦截、同单重复与微信账单方向、主动识屏超时](docs/review/PAYMENT_PAGE_REPLAY.md)
+[v1.7.8 全仓复查 · 微信账单触发、通知栏、去重与报表查询、日志隐私](docs/review/SYSTEM_AUDIT_V177.md)
 
 **纯本地记账应用。** 手动记 / 自动识屏 / 一键补记三条路都能进账，数据用 SQLCipher 加密后只存在这台手机上；只有你在关于页主动点「检查更新」时才会联网读取 GitHub Releases 并下载 APK。
 
-当前版本 **v1.7.7**（versionCode 77，Release 包，Android 8.0+）
+当前版本 **v1.7.8**（versionCode 78，Release 包，Android 8.0+）
 
 > 发布包为 release 构建（`debuggable = false`），签名与旧包一致，可直接覆盖安装，账单不丢。
 
 ---
 
-## 这一版（v1.7.7）
+## 这一版（v1.7.8）
 
-**拦截支付宝首页误记与同单重复，修好微信四类账单的金额 / 备注 / 方向，给主动识屏加上 16 秒总期限**；数据库结构不变（仍为版本 10）。
+**修好微信账单的触发链路与通知栏误判，给去重 / 报表 / 搜索做性能收敛，并收紧识屏日志隐私**；数据库结构不变（仍为版本 10）。
 
-- **支付宝首页拦截**（新 `AlipayHomeGuard`）：按导航、常用功能和消息摘要识别首页，卡片内的付款文案不再触发记账；`BillPagePolicy` / `CaptureCoordinator` 同链路接入。
-- **微信账单识别**（`WechatReceipt` / `ReceiptDetails` / `PaymentTextAnalyzer`）：修复四类样本——微信小店、速通卡（高速通行费）、对方昵称已收款、你已收款存入零钱；状态栏网速不计入金额，恢复换行单号，「在此商户的交易」「发起群收款」等操作入口不当作商户名；转账与收款时间同时存在时按收款主体定方向；识别本人收款为收入并忽略「零钱余额」入口；退款成功仍拦截。
-- **同单重复治理**（`ReceiptMatch` / `ScreenRepeatGuard` / `ReceiptLookup` / `BillRepositoryImpl`）：已开启去重时完整订单号在自动与确认写入两条路径都过事务复核，长页面保留尾部单号；快捷入口遇到单号跳过同商户同价预提示，交给写入事务核对；确定重复的自动事件不再单独弹卡；详情分步加载导致首帧时间错误时，额外核对最近 64 行同账本 / 同来源 / 同金额 / 同方向的近期记录；不同单号、方向或账本均保留。
-- **校对与反馈**（`ReportMisrecordUseCase` / `VerificationController` / `CaptureCoordinator`）：「记错了」立即在本进程内暂停该交易自动触发 10 分钟；持久化反馈达到抑制条件时静默丢弃，要求核对的反馈才显示校对卡；重复校对卡按账本 + 交易标识限频 90 秒。
-- **主动识屏超时**（新 `CaptureDeadline` / `LightweightCapture` / `QuickScreenCaptureRunner` / `ShakeQuickAddService`）：读屏与 OCR 共用 16 秒总期限，迟到结果不入账；通知栏入口另有面板收起等待与写入前复核；失败保留可标注文字，成功卡无法展示时用系统短提示；页面只给导航节点时仅在已有可用截图通道时尝试 OCR，不绕过系统禁截屏。
-- **验证**：Debug / Release 各 932 项 JVM 单测 0 失败 0 跳过（新增 14 项，重点 `PaymentPageReplayTest`）；静态门禁 289/289；`assembleRelease` 通过。真机验收步骤见 [docs/review/PAYMENT_PAGE_REPLAY.md](docs/review/PAYMENT_PAGE_REPLAY.md)。
+- **微信账单触发**（`PaymentAccessibilityService` / `ScreenTextCollector` / `WechatReceipt`）：微信窗口事件与空闲后的内容变化会提前安排一次轮询，连续事件不再反复推迟；微信事件可读取同包前台宿主窗口，截图前后仍复核真实窗口与文本；一次遍历同时产出常规文本与微信补充文本，只允许可见、非密码的无坐标节点补齐单笔已支付详情或含转账 + 收款时间的已收款页，冲突金额 / 聊天线索 / 退款保留原判断，合并文本超 400 行或 6000 字符即停；金额与状态合并在同一无障碍描述时也能识别，只剩导航字段时仅在已授权截图通道可用时尝试 OCR，空壳本身没有入账资格。
+- **通知栏与前台判定**（新 `ForegroundTarget`）：前台应用、展开的系统面板、窗口未知三种状态分开判断；活动 / 聚焦的系统窗口需宽度至少半屏、高度至少三分之一屏才算大面板候选，窄状态栏不能单独遮蔽聚焦应用；Android 12 起只调用专用收起动作（`GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE`），不再发送全局返回；主动入口只探测最上层应用，无法确认窗口时停止并提示检查连接。
+- **去重与写入**（`CaptureCoordinator` / `ReceiptLookup` / `ReceiptMatch`）：高分候选只在余额事务中查重一次；需校对的候选在提示前查重，已入账静默结束，同额存疑交用户判断。
+- **报表与查询**（`StatsEnhanceCalculator` / `BillDao` / `ProfileViewModel` / `CalendarStatsScreen`）：日历 / 热力图 / 同比环比按日汇总一次并复用结果；个人页改用精简列、分类改名独立刷新；常驻通知与桌面组件一条 SQL 汇总本月 / 今日支出与笔数（排除余额校准、零元、收入、转账）；默认搜索走 SQL 分页、同秒按账单 ID 排序；标签支持单元素数组，删除只更新匹配账单的标签列。
+- **日志与应用锁**（`CaptureLog` / `CaptureLogActivity` / `AppLockPolicy` / `AppLockViewModel`）：识屏日志去掉屏幕预览原文、商品行和商户；密钥不可用时日志只留内存，清空后旧快照不得回写；诊断页异步核实应用锁，状态读取失败拒绝展示及复制。
+- **验证**：Debug / Release 各 943 项 JVM 单测 0 失败 0 跳过（111 个测试类，新增 `ForegroundTargetTest` / `AppLockPolicyTest` / `CaptureLogBoundsTest` 等）；静态门禁 289/289；新增 `scripts/verify_data_paths.py` 数据路径 SQLite 回归全部通过；Lint Debug 0 错误；`assembleRelease` 通过。后续整改清单见 [docs/review/SYSTEM_AUDIT_V177.md](docs/review/SYSTEM_AUDIT_V177.md)。
 
 <details>
-<summary>往期版本要点（v1.7.6 ~ v1.5.0）</summary>
+<summary>往期版本要点（v1.7.7 ~ v1.5.0）</summary>
 
 | 版本 | 要点 |
 |---|---|
+| v1.7.7 | 拦截支付宝首页误记与同单重复，修复微信小店 / 速通卡 / 收款几类账单的金额 / 备注 / 方向，主动识屏加 16 秒总期限（932 例测试通过）。 |
 | v1.7.6 | 统一订单与实付识别、补齐微信金额页、跨应用去重并入记账事务、修复辅助学习与通知 / 短信通道（918 例测试通过）。 |
 | v1.7.5 | 修复极光玻璃全变白的根因（拆掉主界面不透明白底盖层），玻璃卡真正通透、「极光玻璃效果」开关两态立辨，清理漏网白块。 |
 | v1.7.4 | 弹窗全站重做极光玻璃且尺寸收紧、按钮文字强制单行；设置页 7 个二级页面重做极光页头与玻璃分组；饼图换极光同源柔和粉彩 13 色。 |

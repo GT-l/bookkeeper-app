@@ -1,8 +1,19 @@
-# 少花点儿 · 版本变更记录 — v1.7.7
+# 少花点儿 · 版本变更记录 — v1.7.8
 
 一款**完全本地离线**的 Android 原生记账应用。支持手动记账与多路自动捕获，数据经 SQLCipher 加密存储在本地，不联网、不上传、不收集任何个人信息。
 
-> 当前 tag `v1.7.7`，versionCode 77，数据库版本 10。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+> 当前 tag `v1.7.8`，versionCode 78，数据库版本 10。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+
+## v1.7.8
+
+修复微信账单触发链路与通知栏误判 + 去重 / 报表 / 搜索性能收敛 + 识屏日志隐私收紧，**数据库版本仍为 10**，不改表结构、不批量改写或删除现有账单。
+
+- **微信账单触发**（`PaymentAccessibilityService` / `ScreenTextCollector` / `WechatReceipt`）：微信窗口事件及空闲后的内容变化提前安排一次轮询，连续事件不再反复推迟；微信事件可读取同包当前前台宿主窗口，截图前后仍检查真实窗口与文本；一次遍历生成常规文本与微信补充文本，只允许可见、非密码的无坐标节点补齐单笔已支付详情或含转账 + 收款时间的已收款页，冲突金额 / 聊天线索 / 退款保留原判断，已有坐标且落在窗口外的节点不参与，合并文本达 400 行或 6000 字符即停；金额与状态合并在同一无障碍描述也能识别，只剩导航与字段名时仅在已授权截图通道可用时尝试 OCR，空壳无入账资格。
+- **通知栏与前台判定**（新 `automation/capture/ForegroundTarget.kt`，改 `QuickScreenCaptureRunner` / `PaymentAccessibilityService`）：前台应用、展开的系统面板、窗口未知分开判定；活动或聚焦的系统窗口需宽至少半屏、高至少三分之一屏才算大面板候选，窄状态栏不能遮蔽聚焦应用；Android 12 起只调用专用收起动作 `GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE`，不再发送全局返回；主动入口只探测最上层应用，无法确认窗口时停止并提示检查连接。
+- **去重与写入**（`CaptureCoordinator` / `ReceiptLookup` / `ReceiptMatch`）：高分候选只在余额事务中查重一次；需校对的候选在提示前查重，已入账静默结束，同额存疑交用户判断。
+- **报表与查询**（`StatsEnhanceCalculator` / 新 `domain/model/ReportEntry.kt` / `BillDao` / `BillRepositoryImpl` / `ProfileViewModel` / `CalendarStatsScreen` / `TagRepositoryImpl`）：日历取所选月和前 12 个月、末端截止次月第一刻之前，按日汇总一次并复用于热力图、同比、环比；个人页改用精简列，分类改名独立刷新；常驻通知与桌面组件一条 SQL 汇总本月 / 今日支出与今日笔数（排除余额校准、零元、收入、转账）；默认搜索走 SQL 分页、同秒按账单 ID 排序；标签支持单元素数组，删除只更新匹配账单的标签列。
+- **日志与应用锁**（`CaptureLog` / `CaptureLogActivity` / `core/AppLockPolicy.kt` / `AppLockViewModel`）：识屏日志去掉屏幕预览原文、商品行与商户日志；密钥不可用时日志只留内存，清空后旧快照不得回写；诊断页异步核实应用锁，状态读取失败拒绝展示及复制。
+- **验证**：Debug / Release 各 943 项 JVM 单测 0 失败 0 跳过（111 个测试类）；静态门禁 289/289；新增 `scripts/verify_data_paths.py` 数据路径 SQLite 回归通过；Lint Debug 0 错误；`assembleRelease` 通过。详见 `docs/review/SYSTEM_AUDIT_V177.md`。
 
 ## v1.7.7
 

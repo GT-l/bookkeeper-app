@@ -39,7 +39,9 @@ class PaymentTextAnalyzer @Inject constructor() {
         val paidConfirmed = lines.any { line -> PAID_OK_KEYWORDS.any { it in line } }
         val paymentRejected = lines.any { line -> PAID_BAD_KEYWORDS.any { it in line } }
 
-        val amountFen = PaidAmount.fen(lines.joinToString("\n")) ?: extractBestAmount(lines, paidConfirmed)
+        val normalized = lines.joinToString("\n")
+        val amountFen = if (PaidAmount.unsafe(normalized)) null else
+            PaidAmount.resolved(normalized) ?: extractBestAmount(PaidAmount.candidateLines(lines), paidConfirmed)
         // v1.3.26 · 受微信账单适配模块约束：先走版面解析器。
         // 它的 P0 是「LOGO 下方居中标题行」（有坐标），其次「金额上溯」，最后标签兜底，
         // 并且强制排除收单机构 / 通道名。旧的标签与定位器逻辑作为进一步降级。
@@ -72,7 +74,8 @@ class PaymentTextAnalyzer @Inject constructor() {
         // 并成功自动入账。三条抽取路径都已排除，这里再兜一层：
         // 只要最终商户仍是 UI / 提示 / 促销文案，就留空走人工校对，绝不写进账本。
         if (UiChromeText.isUiChrome(merchant)) merchant = ""
-        val goods = extractBestGoods(lines, merchant)
+        if (layout.isEmpty() || merchant.isBlank()) merchant = ReceiptDetails.merchant(lines).ifBlank { merchant }
+        val goods = normalizeGoods(ReceiptDetails.goods(lines, merchant), merchant).ifBlank { extractBestGoods(lines, merchant) }
 
         var confidence = 0f
         if (amountFen != null) confidence += 0.5f

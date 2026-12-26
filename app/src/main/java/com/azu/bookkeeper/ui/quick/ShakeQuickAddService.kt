@@ -334,7 +334,7 @@ class ShakeQuickAddService : Service() {
                 detail = "$detail\n本次：${Money.format(amount)} ${outcome.merchant}".trim(),
                 confirmLabel = "仍然记账",
                 editLabel = "修改",
-                onConfirm = { autoRecord(outcome, capture, amount) },
+                onConfirm = { autoRecord(outcome, capture, amount, userConfirmed = true) },
                 onEdit = { openCaptureForm(capture, amount, outcome.remark, "修改这笔账单") },
                 onDiscard = {
                     com.azu.bookkeeper.core.CaptureLog.i(
@@ -347,7 +347,7 @@ class ShakeQuickAddService : Service() {
     }
 
     /** 高置信度直接落库；失败则退到小弹窗，绝不静默丢掉这笔。 */
-    private fun autoRecord(outcome: CaptureOutcome, capture: LightweightCapture, amount: Long) {
+    private fun autoRecord(outcome: CaptureOutcome, capture: LightweightCapture, amount: Long, userConfirmed: Boolean = false) {
         scope.launch {
             val recorder = runCatching { entryPoint.autoRecord() }.getOrNull()
             val billId = if (recorder == null) {
@@ -364,11 +364,13 @@ class ShakeQuickAddService : Service() {
                         // v1.3.19：收款/到账类页面按收入入账，不再一律记成支出
                         billType = outcome.billType,
                         // v1.4.4：落来源包名，首页删单时也能对齐同一页面
-                        sourcePackage = outcome.packageName
+                        sourcePackage = outcome.packageName,
+                        userConfirmed = userConfirmed
                     )
                 }.getOrNull()?.getOrNull()
             }
             if (billId != null) {
+                capture.recordSuccessful(outcome)
                 // v1.3.1：成功反馈统一走屏幕底部轻卡片（3 秒自消），
                 // 不再 Toast + 常驻通知栏两段打扰。
                 // v1.4.3：和主识屏链路一样给「记错了」——删除这笔 + 回灌负反馈。
@@ -406,7 +408,7 @@ class ShakeQuickAddService : Service() {
                 editLabel = "修改",
                 // v1.4.3：还没入账也能标「记错了」，只回灌负反馈
                 misrecordLabel = "记错了",
-                onConfirm = { autoRecord(outcome, capture, amount) },
+                onConfirm = { autoRecord(outcome, capture, amount, userConfirmed = true) },
                 onEdit = { openCaptureForm(capture, amount, outcome.remark, "请确认金额") },
                 onMisrecord = { reportUnrecordedMisrecord(outcome) },
                 onDiscard = {

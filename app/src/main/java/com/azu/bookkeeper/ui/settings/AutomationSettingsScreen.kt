@@ -62,6 +62,8 @@ fun AutomationSettingsScreen(
     viewModel: AutomationSettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val listenerConnected by com.azu.bookkeeper.automation.service.PaymentNotificationListenerService.connected
+        .collectAsStateWithLifecycle()
     val context = LocalContext.current
     var verifyExpanded by remember { mutableStateOf(false) }
 
@@ -97,7 +99,7 @@ fun AutomationSettingsScreen(
         }
     }
 
-    // 短信 READ_SMS + RECEIVE_SMS 运行时申请（QA F-13）：settings 页前置用途说明后由用户主动触发
+    // 短信 RECEIVE_SMS 运行时申请（QA F-13）：settings 页前置用途说明后由用户主动触发
     val smsPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
@@ -433,14 +435,21 @@ fun AutomationSettingsScreen(
             )
             PermissionStatusCard(
                 title = "通知使用权",
-                description = "读取锁屏上的支付通知，读屏未授权时的降级路径",
+                description = when {
+                    !state.notificationListenerGranted -> "允许读取支付通知。应用内弹窗还需开启无障碍读屏。"
+                    !state.enabled -> "已授权，请开启自动记账总开关。"
+                    state.recognitionPaused -> "已授权，当前已暂停识别。"
+                    !listenerConnected ->
+                        "已授权，等待系统连接。长时间未连接可在系统设置重新开启通知使用权。"
+                    else -> "支付通知监听已连接。应用内弹窗由无障碍服务识别。"
+                },
                 granted = state.notificationListenerGranted,
                 actionLabel = "去开启",
                 onAction = { systemSettingsLauncher.launch(viewModel.notificationListenerSettingsIntent()) }
             )
             PermissionStatusCard(
                 title = "通知权限",
-                description = "常驻通知与校对提醒",
+                description = "仅用于发送常驻通知与校对提醒，不能代替上方的通知使用权",
                 granted = state.notificationGranted,
                 actionLabel = if (state.notificationGranted) "已开启" else "去开启",
                 onAction = {
@@ -526,7 +535,7 @@ fun AutomationSettingsScreen(
             Text("短信识别（银行扣款）", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
             // 前置用途说明（PRD 23.3.2）：先讲清用途与隐私边界，再由用户主动触发运行时授权
             Text(
-                "本地识别银行扣款短信，正文不上传、不存原文；需两项短信权限，随时可关。",
+                "仅处理开启后新收到的银行扣款短信，不读取历史短信。请同时打开自动记账和短信识别。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -538,7 +547,7 @@ fun AutomationSettingsScreen(
                 }
             }
             PermissionStatusCard(
-                title = "短信读取权限",
+                title = "接收新短信权限",
                 description = "本地识别扣款短信，正文不上传不留存",
                 granted = state.smsPermissionGranted,
                 actionLabel = "去授权",

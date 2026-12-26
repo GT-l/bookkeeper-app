@@ -1,5 +1,7 @@
 # 少花点儿 · Android 记账 App
 
+[主分支未发版改动 · 自动识别、辅助学习、跨应用去重与短信通知排查](docs/review/RECOGNITION_V175.md)
+
 **纯本地记账应用。** 手动记 / 自动识屏 / 一键补记三条路都能进账，数据用 SQLCipher 加密后只存在这台手机上；只有你在关于页主动点「检查更新」时才会联网读取 GitHub Releases 并下载 APK。
 
 当前版本 **v1.7.5**（versionCode 75，Release 包，Android 8.0+）

@@ -22,44 +22,70 @@ class NotificationCaptureParser @Inject constructor() {
         val packageName = PaymentScreenRecognizer.normalizePackage(rawPackage)
         val extras = sbn.notification.extras ?: return null
 
-        val parts = mutableListOf<String>()
-        listOf(
-            "android.title", "android.text", "android.bigText",
-            "android.subText", "android.infoText", "android.summaryText"
-        ).forEach { key ->
-            val value = runCatching { extras.getCharSequence(key)?.toString().orEmpty() }.getOrDefault("")
-            if (value.isNotBlank() && value !in parts) parts.add(value)
-        }
-        val ticker = runCatching { sbn.notification.tickerText?.toString().orEmpty() }.getOrDefault("")
-        if (ticker.isNotBlank() && ticker !in parts) parts.add(ticker)
-        val combined = parts.joinToString("\n")
+        val notification = sbn.notification
+        if (notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY != 0) return null
+        val lines = extras.getCharSequenceArray(android.app.Notification.EXTRA_TEXT_LINES)
+            ?.map { it.toString() }.orEmpty()
+        val messages = extras.getParcelableArray(android.app.Notification.EXTRA_MESSAGES)
+            ?.lastOrNull()?.let { (it as? android.os.Bundle)?.getCharSequence("text") }?.toString().orEmpty()
+        val title = extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty()
+        // 一个通知中混有多笔明细时不推测哪一行属于当前订单。
+        if (lines.count { com.azu.bookkeeper.automation.dedup.MoneyKey.fenOf(it) != null } > 1) return null
+        val body = listOf(
+            extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)?.toString().orEmpty(),
+            messages, lines.joinToString("\n"),
+            extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString().orEmpty(),
+            notification.tickerText?.toString().orEmpty()
+        ).firstOrNull { it.isNotBlank() }.orEmpty()
+        val combined = listOf(title, body, extras.getCharSequence("android.subText")?.toString().orEmpty(),
+            extras.getCharSequence(android.app.Notification.EXTRA_INFO_TEXT)?.toString().orEmpty())
+            .filter { it.isNotBlank() }.distinct().joinToString("\n")
+        return fromText(packageName, combined, sbn.postTime, sbn.id, businessTag)
+    }
 
-        if (combined.isBlank()) return null
-        // v1.4.8：通知链路与读屏链路共用同一套否定门禁。
-        // 支付密码 / 付款码现场的银行通知不能进入记账链路；
-        // 退款到账通知也不能被「已到账」判成新收入（冻结词表的 directionOf 不检查否定词，
-        // 必须在入口先拦）。
-        if (PaymentSceneSilencer.shouldSilence(combined)) return null
-        if (RefundPageGuard.isRefundPage(combined)) return null
-        if (!PaymentScreenRecognizer.isSuccessText(combined)) return null
-
-        // v1.4.8：通知事件过去没传 direction，CaptureEvent 默认 EXPENSE，
-        // 导致提现 / 充值 / 零钱通划转经通知链路会静默记成支出。
-        // 这里复用冻结识别器做方向 / 场景判定，再交给 CaptureCoordinator 统一拦截 NEUTRAL。
-        val recognition = runCatching {
-            PaymentScreenRecognizer.classify(packageName, "", combined)
-        }.getOrNull()
-        val direction = directionOf(combined, recognition)
+    /** 保留包名与时间，防止不同来源的通知重复使用相同的通知编号。 */
+    fun fromText(
+        packageName: String, combined: String, postedAt: Long, id: Int, businessTag: BusinessTag
+    ): CaptureEvent? {
+        if (!PaymentScreenRecognizer.isPaymentPackage(packageName) || combined.isBlank()) return null
+        if (BillPagePolicy.reject(combined) || RefundPageGuard.isRefundPage(combined)) return null
+        val title = combined.lineSequence().first().trim()
+        if (packageName == PaymentScreenRecognizer.WECHAT &&
+            listOf("微信支付", "微信收款", "收款到账", "收款提醒", "微信转账", "微信红包", "微信收款助手", "支付成功")
+                .none { title.startsWith(it) }) return null
+        if (listOf("验证码", "动态码", "即将扣款", "扣款提醒：即将", "待确认", "待收款", "尚未支付", "支付请求")
+                .any { it in combined }) return null
+        val recognition = WechatReceipt.classify(packageName, "", combined)
+        val isPaymentNotice = listOf("支付成功", "付款成功", "成功付款", "扣款成功", "已扣款", "已支付",
+            "支付宝到账", "支付完成", "交易成功", "消费成功", "已消费", "已支出", "收款成功", "收款到账", "到账提醒",
+            "已收款", "转账成功", "已收钱", "已存入零钱", "微信支付收款", "成功收款", "收到转账", "收到红包")
+            .any { it in combined } || Regex("""(?:你|您)已向.{1,45}(?:支付|付款|转账)""").containsMatchIn(combined)
+        // 购物社区有私信和内容推送，不能只凭“支付成功”四个字入账。
+        if (packageName in ConsAppOrderRecognizer.shopping) {
+            if (!BillPagePolicy.shoppingReceipt(combined)) return null
+        } else if (!isPaymentNotice) return null
+        if (recognition.direction == BillDirection.NEUTRAL || recognition.reason.startsWith("chat")) return null
+        if (com.azu.bookkeeper.automation.ocr.PaymentTextAnalyzer().analyze(combined).amountFen == null) return null
+        val income = listOf("支付宝到账", "微信支付收款", "收款成功", "成功收款", "收到转账", "收款到账", "到账提醒", "收到红包")
+        val direction = if (income.any { it in combined }) BillDirection.INCOME else directionOf(combined, recognition)
         return CaptureEvent(
-            eventId = sbn.id.toLong() and 0x7fffffff or (sbn.postTime shl 32),
+            eventId = (postedAt * 31L + id + (packageName.hashCode().toLong() shl 32) +
+                combined.hashCode()) and Long.MAX_VALUE,
             captureType = CaptureType.NOTIFICATION,
             rawText = combined,
-            billTime = sbn.postTime,
+            billTime = postedAt,
             packageName = packageName,
             businessTag = businessTag,
             screenType = PaymentScreen.SUCCESS.name,
             direction = direction.name,
-            sceneType = (recognition?.scene ?: PaymentScene.UNKNOWN).name
+            // 收款语音播报通知有时只有平台、方向和金额，不提供交易对方。
+            pendingMerchant = when {
+                direction != BillDirection.INCOME -> ""
+                packageName == PaymentScreenRecognizer.WECHAT && "微信支付收款" in combined -> "微信收款"
+                packageName == PaymentScreenRecognizer.ALIPAY && "支付宝到账" in combined -> "支付宝收款"
+                else -> ""
+            },
+            sceneType = recognition.scene.name
         )
     }
 
@@ -81,5 +107,15 @@ class NotificationCaptureParser @Inject constructor() {
             PaymentScreenRecognizer.looksLikeIncome(text) -> BillDirection.INCOME
             else -> BillDirection.EXPENSE
         }
+    }
+}
+
+/** 只有已验证的支付通知能唤醒严格模式下的同包名读屏，且仅消费一次。 */
+internal object NotificationEvidence {
+    private val posted = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    fun received(pkg: String, time: Long) { posted[pkg] = time }
+    fun consume(pkg: String, now: Long): Boolean {
+        val at = posted.remove(pkg) ?: return false
+        return now - at in 0..PaymentSceneArbiter.NOTIFICATION_FRESH_MS
     }
 }

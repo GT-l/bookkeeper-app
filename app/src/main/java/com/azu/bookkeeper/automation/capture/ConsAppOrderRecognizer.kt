@@ -24,7 +24,12 @@ import com.azu.bookkeeper.core.SafeRegex
 object ConsAppOrderRecognizer {
 
     /** 支持识别的消费 App 包名（与 Constants.PAYMENT_PACKAGES 扩展部分保持一致）。 */
-    val CONS_APP_PACKAGES = setOf(
+    val shopping = setOf(
+        "com.taobao.taobao", "com.tmall.wireless", "com.jingdong.app.mall",
+        "com.xunmeng.pinduoduo", "com.alibaba.wireless", "com.taobao.idlefish",
+        "com.achievo.vipshop", "com.xingin.xhs", "com.smile.gifmaker"
+    )
+    val CONS_APP_PACKAGES = shopping + setOf(
         "com.sankuai.meituan",
         "com.sankuai.meituan.takeoutnew",
         "me.ele",
@@ -92,6 +97,7 @@ object ConsAppOrderRecognizer {
     fun isConsAppOrder(pkg: String, text: String): Boolean {
         if (pkg !in CONS_APP_PACKAGES) return false
         if (text.isBlank()) return false
+        if (pkg in shopping) return BillPagePolicy.shoppingReceipt(text)
         val hasOrderId = ORDER_ID_TOKEN.containsMatchIn(text)
         if (!hasOrderId) return false
         val hasAmount = text.contains('¥') || text.contains('￥') ||

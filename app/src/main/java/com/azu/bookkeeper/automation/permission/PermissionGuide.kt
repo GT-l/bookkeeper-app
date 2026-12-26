@@ -205,12 +205,19 @@ class PermissionGuide @Inject constructor(
     )
 
     fun isNotificationListenerEnabled(): Boolean {
-        val listeners = Settings.Secure.getString(
-            context.contentResolver,
-            "enabled_notification_listeners"
-        ).orEmpty()
-        return listeners.contains(context.packageName)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            val listener = android.content.ComponentName(context,
+                com.azu.bookkeeper.automation.service.PaymentNotificationListenerService::class.java)
+            runCatching {
+                context.getSystemService(android.app.NotificationManager::class.java)
+                    ?.isNotificationListenerAccessGranted(listener)
+            }.getOrNull()?.let { return it }
+        }
+        return runCatching {
+            androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+        }.getOrDefault(false)
     }
+
 
     fun canDrawOverlays(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
@@ -221,8 +228,7 @@ class PermissionGuide @Inject constructor(
             android.content.pm.PackageManager.PERMISSION_GRANTED
 
     /**
-     * 短信识别需 READ_SMS（读取）+ RECEIVE_SMS（接收广播）两项同时授予（QA F-13）。
-     * Manifest 的 receiver 也声明了 RECEIVE_SMS 权限保护，缺一即视为未授权，避免开关打开却收不到广播。
+     * 短信只处理系统新到广播，无须读取历史短信。接收器限制发送方持有 BROADCAST_SMS。
      */
     fun hasSmsPermission(): Boolean = SMS_RUNTIME_PERMISSIONS.all { permission ->
         ContextCompat.checkSelfPermission(context, permission) ==
@@ -256,7 +262,6 @@ class PermissionGuide @Inject constructor(
 
         /** 设置页 ActivityResultContracts.RequestMultiplePermissions 使用，与 hasSmsPermission 同源。 */
         val SMS_RUNTIME_PERMISSIONS: Array<String> = arrayOf(
-            Manifest.permission.READ_SMS,
             Manifest.permission.RECEIVE_SMS
         )
     }

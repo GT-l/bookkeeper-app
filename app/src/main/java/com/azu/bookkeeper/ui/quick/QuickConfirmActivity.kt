@@ -121,7 +121,8 @@ class QuickConfirmActivity : ComponentActivity() {
                     amountFen = amountFen,
                     merchant = merchant,
                     goods = goods,
-                    confidence = confidence
+                    confidence = confidence,
+                    userConfirmed = true
                 )
             }.getOrNull()?.getOrNull()
             if (billId != null) {

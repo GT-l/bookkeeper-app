@@ -53,6 +53,20 @@ object TextAnnotationPolicy {
     fun splitLines(rawText: String): List<String> =
         rawText.lines().map { it.trim() }.filter { it.isNotEmpty() }
 
+    /** 只在当前页面重新定位上次选中的字段，排除原价、余额和多个实付值。 */
+    fun currentAmount(previous: String, marked: String, current: String): Long? {
+        val index = splitLines(previous).indexOf(marked.trim())
+        val lines = splitLines(current)
+        val line = lines.getOrNull(index) ?: return null
+        val paid = com.azu.bookkeeper.automation.ocr.PaidAmount
+        if (paid.unsafe(current) || line !in paid.candidateLines(lines)) return null
+        paid.resolved(current)?.let { return it }
+        if (com.azu.bookkeeper.automation.feedback.PageFingerprint.normalize(line) !=
+            com.azu.bookkeeper.automation.feedback.PageFingerprint.normalize(marked)) return null
+        val digits = amountDigits(line) ?: return null
+        return com.azu.bookkeeper.core.Money.parse(digits)?.takeIf { it in 1L until 10_000_000L }
+    }
+
     /**
      * v1.5.4：金额候选行的「纯数值」——去掉 `¥￥`、`-`、`＋`、逗号、「元」和空白，
      * 只留第一个数字（含小数）。识别成 `-5.95` 的行会给出 `5.95`，点击即可填入金额；

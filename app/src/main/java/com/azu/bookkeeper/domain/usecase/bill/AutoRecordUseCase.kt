@@ -66,7 +66,8 @@ class AutoRecordUseCase @Inject constructor(
         // v1.3.19：以前写死 EXPENSE，摇一摇识别到的「微信收款」也被记成支出
         billType: BillType = BillType.EXPENSE,
         // v1.4.4：识屏来源包名，首页 / 成功卡「记错了」都用它对齐页面指纹
-        sourcePackage: String = ""
+        sourcePackage: String = "",
+        userConfirmed: Boolean = false
     ): Result<Long> {
         if (amountFen <= 0L) {
             return Result.Error(
@@ -103,7 +104,8 @@ class AutoRecordUseCase @Inject constructor(
             annotations.findForPage(sourcePackage, rawText)?.purposeTagId ?: 0L
         }.getOrDefault(0L)
         val categoryId = resolveCategoryId(
-            bookId, merchant, goods, rawText, purposeTag, annotatedCategoryId
+            bookId, merchant, goods, rawText, purposeTag, annotatedCategoryId,
+            if (billType == BillType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE
         )
         val accountId = resolveAccountId(bookId)
 
@@ -114,14 +116,15 @@ class AutoRecordUseCase @Inject constructor(
             categoryId = categoryId,
             tagIds = purposeTag?.let { listOf(it.tagId) } ?: emptyList(),
             accountFrom = accountId,
-            billTime = DateTimeUtils.nowMillis(),
+            billTime = com.azu.bookkeeper.automation.capture.PaymentScreenRecognizer.transactionTimeKey(rawText)
+                .takeIf { it.isNotBlank() }?.let { DateTimeUtils.parseFlexible(it) } ?: DateTimeUtils.nowMillis(),
             remark = composeRemark(merchant, goods),
             source = BillSource.AUTO_CAPTURE,
             captureType = captureType,
             ocrConfidence = confidence,
-            ocrRawText = rawText.take(500),
+            ocrRawText = rawText.take(2000),
             sourcePackage = sourcePackage,
-            verifyStatus = VerifyStatus.AUTO_PASSED
+            verifyStatus = if (userConfirmed) VerifyStatus.USER_CONFIRMED else VerifyStatus.AUTO_PASSED
         )
         return addBill(bill)
     }
@@ -209,15 +212,16 @@ class AutoRecordUseCase @Inject constructor(
         goods: String,
         rawText: String,
         purposeTag: Tag?,
-        annotatedCategoryId: Long = 0L
+        annotatedCategoryId: Long,
+        kind: CategoryKind
     ): Long {
         var categories = runCatching {
-            categoryRepository.observeByBook(bookId, CategoryKind.EXPENSE).first()
+            categoryRepository.observeByBook(bookId, kind).first()
         }.getOrDefault(emptyList())
         if (categories.isEmpty()) {
             runCatching { categoryRepository.ensureDefaults(bookId) }
             categories = runCatching {
-                categoryRepository.observeByBook(bookId, CategoryKind.EXPENSE).first()
+                categoryRepository.observeByBook(bookId, kind).first()
             }.getOrDefault(emptyList())
         }
         // 1) v1.5.4：页面没有提示词可代表用途时，直接用标注页选的「软件现有用途（分类）」。
@@ -245,8 +249,11 @@ class AutoRecordUseCase @Inject constructor(
         guessCategoryName(categoryText)?.let { guess ->
             categories.firstOrNull { it.name.contains(guess) }?.let { return it.categoryId }
         }
-        // 3) 用户设置的默认支出分类
-        val preferred = runCatching { settings.defaultExpenseCategoryId.first() }.getOrDefault(0L)
+        // 3) 用户设置的对应收支分类
+        val preferred = runCatching {
+            if (kind == CategoryKind.INCOME) settings.defaultIncomeCategoryId.first()
+            else settings.defaultExpenseCategoryId.first()
+        }.getOrDefault(0L)
         categories.firstOrNull { it.categoryId == preferred }?.let { return it.categoryId }
         // 4) 「其他」→ 第一个
         return categories.firstOrNull { it.name.contains("其他") }?.categoryId

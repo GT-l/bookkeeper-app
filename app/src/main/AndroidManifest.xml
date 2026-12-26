@@ -19,7 +19,6 @@
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 银行扣款短信捕获（抖音免密支付识别，T6 落地；个人自用需用户主动授权） -->
-    <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <!-- 短信权限会隐含 telephony 硬件要求，显式声明为非必需，避免无电话模块设备被商店过滤 -->
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
@@ -215,8 +214,8 @@
         <!-- T6：银行扣款短信捕获广播（实现类在 T6 落地，此处先声明） -->
         <receiver
             android:name=".automation.receiver.SmsBroadcastReceiver"
-            android:exported="false"
-            android:permission="android.permission.RECEIVE_SMS">
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
             <intent-filter>
                 <action android:name="android.provider.Telephony.SMS_RECEIVED" />
             </intent-filter>

@@ -81,13 +81,19 @@ class AutomationSettingsViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            automation.enabled.collect { v -> _uiState.update { it.copy(enabled = v) } }
+            automation.enabled.collect { v ->
+                _uiState.update { it.copy(enabled = v) }
+                if (v) com.azu.bookkeeper.automation.service.PaymentNotificationListenerService.reconnectIfNeeded(context)
+            }
         }
         viewModelScope.launch {
             automation.serviceRunning.collect { v -> _uiState.update { it.copy(serviceRunning = v) } }
         }
         viewModelScope.launch {
-            automation.smsEnabled.collect { v -> _uiState.update { it.copy(smsEnabled = v) } }
+            automation.smsEnabled.collect { v ->
+                _uiState.update { it.copy(smsEnabled = v) }
+                if (v && permissionGuide.hasSmsPermission()) SmsBroadcastReceiver.setEnabled(context, true)
+            }
         }
         viewModelScope.launch {
             automation.screenCaptureEnabled.collect { v ->
@@ -143,6 +149,12 @@ class AutomationSettingsViewModel @Inject constructor(
                 accessibilityAnomaly = anomaly,
                 recognitionPaused = com.azu.bookkeeper.core.AutomationPause.isPaused(context)
             )
+        }
+        if (_uiState.value.smsEnabled && _uiState.value.smsPermissionGranted) {
+            SmsBroadcastReceiver.setEnabled(context, true)
+        }
+        if (_uiState.value.notificationListenerGranted && _uiState.value.enabled) {
+            com.azu.bookkeeper.automation.service.PaymentNotificationListenerService.reconnectIfNeeded(context)
         }
         // A3：入口总览状态全部读真实 DataStore / 权限，不写死
         viewModelScope.launch {
@@ -315,12 +327,11 @@ class AutomationSettingsViewModel @Inject constructor(
     }
 
     /**
-     * 短信识别开关（QA F-13）：关闭时禁用静态 receiver；开启需 READ_SMS + RECEIVE_SMS
-     * 两项运行时权限同时授予（hasSmsPermission 已做双校验），否则只提示、不写开关。
+     * 短信识别开关（QA F-13）：关闭时禁用静态 receiver；开启需 RECEIVE_SMS 运行时权限，否则只提示、不写开关。
      */
     fun setSmsEnabled(enabled: Boolean) = viewModelScope.launch {
         if (enabled && !permissionGuide.hasSmsPermission()) {
-            _uiState.update { it.copy(message = "请先授予「读取短信 / 接收短信」两项权限") }
+            _uiState.update { it.copy(message = "请先授予接收短信权限") }
             return@launch
         }
         automation.setSmsEnabled(enabled)

@@ -501,8 +501,8 @@ class ScreenRecognitionScheduler(
             failed.incrementAndGet()
             lastFailure = "${req.trigger.name}: ${c.javaClass.simpleName}"
         } catch (t: Throwable) {
-            failed.incrementAndGet()
             lastFailure = "${req.trigger.name}: ${t.javaClass.simpleName}: ${t.message}".take(160)
+            failed.incrementAndGet()
         } finally {
             activeTasks.decrementAndGet()
         }

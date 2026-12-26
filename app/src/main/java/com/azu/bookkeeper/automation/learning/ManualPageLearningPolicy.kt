@@ -37,7 +37,7 @@ object ManualPageLearningPolicy {
         }
         // 时钟回拨按「刚刚发生过」处理，不清零也不异常累积
         val gap = if (nowMs < previous.lastSeenAt) 0L else nowMs - previous.lastSeenAt
-        if (gap >= RESET_AFTER_MS) {
+        if (gap >= RESET_AFTER_MS || (!previous.learned && nowMs - previous.firstSeenAt >= RESET_AFTER_MS)) {
             // 只重置「频繁度」的累积，不撤销已经学到的结果。
             // 已经学过的页面即使隔了一个月再来，也应该继续自动识别；
             // 是否该停用由用户在成功卡上点「记错了」的反馈决定。

@@ -38,6 +38,7 @@ import com.azu.bookkeeper.automation.capture.PendingPaymentCache
 import com.azu.bookkeeper.automation.capture.PollIntervalPolicy
 import com.azu.bookkeeper.automation.capture.ScreenDigestGuard
 import com.azu.bookkeeper.automation.capture.BillPagePolicy
+import com.azu.bookkeeper.automation.capture.WechatReceipt
 import com.azu.bookkeeper.automation.capture.StrictOrderId
 import com.azu.bookkeeper.automation.capture.ScreenTextCollector
 import com.azu.bookkeeper.automation.capture.WechatNonPaymentPageGuard
@@ -278,7 +279,11 @@ class PaymentAccessibilityService : AccessibilityService() {
         val cls = root.className?.toString().orEmpty()
         val parser = runCatching { deps.parser() }.getOrNull() ?: return false
         val snapshot = visibleText(root)
-        if (!isSessionAlive(sid) || BillPagePolicy.reject(snapshot)) return false
+        if (!isSessionAlive(sid)) return false
+        if (BillPagePolicy.reject(snapshot)) {
+            observeCashier(rawPkg, snapshot)
+            return false
+        }
         if (ForegroundShadeGuard.shouldSkip(snapshot)) {
             logScreenThrottled(
                 "下拉通知栏快照跳过 pkg=$rawPkg preview=${ScreenTextCollector.preview(snapshot)}"
@@ -842,7 +847,11 @@ class PaymentAccessibilityService : AccessibilityService() {
                         scheduleScreenshotFallback(parser, packageName, className, eventWindowId)
                         return@withContext
                     }
-                    if (!isSessionAlive(sid) || BillPagePolicy.reject(text)) return@withContext
+                    if (!isSessionAlive(sid)) return@withContext
+                    if (BillPagePolicy.reject(text)) {
+                        observeCashier(packageName, text)
+                        return@withContext
+                    }
                     // v1.5.0：非支付但被学习过的 App 只走「已学习页面」旁路，
                     // 不进入支付状态机，避免把普通页面误当支付场景。
                     if (!isPayment) {
@@ -890,6 +899,13 @@ class PaymentAccessibilityService : AccessibilityService() {
             arbiterState = tick.state
             arbiterMemory = tick.memory
             val hasEvidence = BillPagePolicy.hasEvidence(text)
+            if (hasEvidence && arbiterState == PaymentSceneArbiter.SceneState.IDLE &&
+                com.azu.bookkeeper.automation.capture.NotificationEvidence.consume(pkg, nowMs)) {
+                val armed = PaymentSceneArbiter.reduce(arbiterState, arbiterMemory,
+                    PaymentSceneArbiter.Event.NOTIFICATION_ARRIVED(nowMs, pkg), nowMs, arbiterSensitivity)
+                arbiterState = armed.state
+                arbiterMemory = armed.memory
+            }
             val event = if (hasEvidence) {
                 PaymentSceneArbiter.Event.FRAME(pkg, true, nowMs, arbiterSessionId)
             } else {
@@ -904,12 +920,6 @@ class PaymentAccessibilityService : AccessibilityService() {
             if (hasEvidence) {
                 noEvidenceFrames = 0
                 arbiterSessionAnchorAt = nowMs
-                val frame = PaymentSceneArbiter.Frame(pkg, true, nowMs, arbiterSessionId)
-                arbiterMemory = arbiterMemory.copy(
-                    evidence = PaymentSceneArbiter.EvidenceCounter.onFrame(
-                        arbiterMemory.evidence, frame
-                    )
-                )
             }
             arbiterLastPackage = pkg
             // v1.4.7 耗电优化：SCENE 帧日志原本每 150ms 一条，是 CaptureLog 热路径的
@@ -1107,7 +1117,7 @@ class PaymentAccessibilityService : AccessibilityService() {
             }
         }
 
-        val recognition = PaymentScreenRecognizer.classify(packageName, effectiveClassName, text)
+        val recognition = WechatReceipt.classify(packageName, effectiveClassName, text)
         if (recognition.reason.startsWith("chat")) return
         val sparse = ScreenTextCollector.isSparse(text)
         // v1.3.23 · 受 [问题一-全场景触发] 约束：结构性判定提到分支之前。
@@ -1259,6 +1269,15 @@ class PaymentAccessibilityService : AccessibilityService() {
         return ScreenTextCollector.collectVisible(root, bounds?.takeUnless { it.isEmpty })
     }
 
+    // 收银台不允许写账，但需要结束上一笔同额支付的静默期。
+    private fun observeCashier(pkg: String, text: String) {
+        if (!BillPagePolicy.isCashier(pkg, text)) return
+        synchronized(recognitionLock) {
+            settledPackages.remove(pkg)
+            PaymentOrderSession.onEntry(pkg)
+        }
+    }
+
     private fun submitCapture(
         parser: AccessibilityCaptureParser,
         packageName: String,
@@ -1275,7 +1294,7 @@ class PaymentAccessibilityService : AccessibilityService() {
             if (ocrLines.isEmpty()) scheduleScreenshotFallback(parser, packageName, className)
             return
         }
-        if (!BillPagePolicy.canSubmit(recognition, text)) return
+        if (!BillPagePolicy.canSubmit(recognition, text, packageName)) return
         // 阶段 B：旧连接会话（已解绑 / 已销毁）的结果一律不得提交账单
         val sid = connectionSessionId
         if (!isSessionAlive(sid)) {
@@ -1319,16 +1338,16 @@ class PaymentAccessibilityService : AccessibilityService() {
             currentTimeKey = timeKey,
             scene = recognition.scene
         )
-        if (blocked) {
+        if (blocked && fingerprint == lastSuccessFingerprint) {
             logScreenThrottled(
                 "支付静默期跳过 pkg=$packageName 距上次提交=${now - mark!!.at}ms " +
                     "money=$money time=$timeKey scene=${recognition.scene}"
             )
             return
         }
-        // v1.6.0：同一付款会话（两次收银台之间）同金额页面只提交一次。
-        // 覆盖「成功页 → 几分钟后点开账单详情页」超出 12s/60s 静默期的情况。
-        if (PaymentOrderSession.shouldBlockSameOrder(packageName, money, now)) {
+        // 只压制同一画面的反复投递。不同画面的同额交易交给入账层比较订单号、商户和时间。
+        if (fingerprint == lastSuccessFingerprint && timeKey.isBlank() &&
+            PaymentOrderSession.shouldBlockSameOrder(packageName, money, now)) {
             logScreenThrottled(
                 "同单跨页跳过 pkg=$packageName money=$money scene=${recognition.scene}"
             )
@@ -1601,7 +1620,7 @@ class PaymentAccessibilityService : AccessibilityService() {
                     return@submit
                 }
                 // v1.3.28：截图链路与节点链路用同一套判定，不再「OCR 出字但没命中词表就丢弃」。
-                val base = PaymentScreenRecognizer.classify(
+                val base = WechatReceipt.classify(
                     packageName,
                     ForegroundShadeGuard.classNameForRecognition(className, ocrText),
                     ocrText
@@ -1689,7 +1708,7 @@ class PaymentAccessibilityService : AccessibilityService() {
                 if (WechatNonPaymentPageGuard.shouldSkip(packageName, text)) {
                     return@withContext
                 }
-                val recognition = PaymentScreenRecognizer.classify(packageName, className, text)
+                val recognition = WechatReceipt.classify(packageName, className, text)
                 com.azu.bookkeeper.core.CaptureLog.forceInfo(
                     applicationContext, "SCREEN",
                     "结果页重读 #$attempt len=${text.length} screen=${recognition.screen} reason=${recognition.reason}"

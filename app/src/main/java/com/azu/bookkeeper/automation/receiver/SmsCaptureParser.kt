@@ -29,7 +29,7 @@ class SmsCaptureParser @Inject constructor(
         val bank = whitelist.matches(sender, body) ?: return null
         if (!rules.filterBusinessType(body)) return null
 
-        val amountFen = extractAmountFen(body)
+        val amountFen = extractAmountFen(body.replace("，", ","))
         val timeResult = extractTime(body, arrivalMs)
         val merchant = extractMerchant(body, bank.shortName)
         val maskedTail = rules.maskCardTail(body)
@@ -68,6 +68,10 @@ class SmsCaptureParser @Inject constructor(
      */
     private fun extractAmountFen(body: String): Long? {
         val cleaned = body.replace(rules.balanceSegmentRegex, " ")
+        // 同一条通知可能同时给出订单金额、优惠、实际扣款，不能用最先出现的价格。
+        val paid = com.azu.bookkeeper.automation.ocr.PaidAmount
+        if (paid.unsafe(cleaned)) return null
+        paid.resolved(cleaned)?.let { return it }
         rules.labelledAmountRegex.find(cleaned)?.groupValues?.get(1)?.let { raw ->
             Money.parse(raw)?.takeIf { it > 0L }?.let { return it }
         }
@@ -99,11 +103,11 @@ class SmsCaptureParser @Inject constructor(
             val g = match.groupValues
             val parsed = when (g.size) {
                 6 -> parseFiveGroupTime(g)   // year month day hour minute
-                5 -> parseFourGroupTime(g)   // month day hour minute
+                5 -> parseFourGroupTime(g, arrivalMs)   // month day hour minute
                 4 -> parseDateOnlyTime(g)    // year month day
                 else -> null
             }
-            if (parsed != null) return parsed to TimeSource.BODY
+            if (parsed != null && g.size != 4) return parsed to TimeSource.BODY
         }
         return arrivalMs to TimeSource.SMS_ARRIVAL
     }
@@ -122,12 +126,12 @@ class SmsCaptureParser @Inject constructor(
     }
 
     /** 4 个捕获组：月日 + 时分，年份按当前年补齐。 */
-    private fun parseFourGroupTime(g: List<String>): Long? {
+    private fun parseFourGroupTime(g: List<String>, arrivalMs: Long): Long? {
         val month = g.getOrNull(1)?.toIntOrNull() ?: return null
         val day = g.getOrNull(2)?.toIntOrNull() ?: return null
         val hour = g.getOrNull(3)?.toIntOrNull() ?: return null
         val minute = g.getOrNull(4)?.toIntOrNull() ?: return null
-        val year = DateTimeUtils.localDateTime(System.currentTimeMillis()).year
+        val year = DateTimeUtils.localDateTime(arrivalMs).year
         return DateTimeUtils.parse(
             "%04d-%02d-%02d %02d:%02d".format(year, month, day, hour, minute),
             "yyyy-MM-dd HH:mm"

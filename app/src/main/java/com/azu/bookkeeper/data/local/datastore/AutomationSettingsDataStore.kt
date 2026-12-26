@@ -151,11 +151,19 @@ class AutomationSettingsDataStore @Inject constructor(
 
     val dedupEnabled: Flow<Boolean> = store.data.map { it[Keys.DEDUP_ENABLED] ?: true }
 
+    /** 关闭时跳过自动跨账单比较，同一次系统事件的重复投递仍只处理一次。 */
+    suspend fun receiptSmsWindowMs(): Long? {
+        val prefs = store.data.first()
+        if (prefs[Keys.DEDUP_ENABLED] == false) return null
+        return (prefs[Keys.SMS_DEDUP_TOLERANCE_SEC]?.toLong()
+            ?: Constants.SMS_DEDUP_TOLERANCE_SEC).coerceIn(0L, 600L) * 1000L
+    }
+
     suspend fun setDedupEnabled(value: Boolean) = store.edit { it[Keys.DEDUP_ENABLED] = value }
 
     // ---------- T6：短信 / 抖音 ----------
 
-    /** 短信识别开关默认关闭；开启需用户主动授权 READ_SMS（AC-17）。 */
+    /** 短信识别开关默认关闭；开启需用户主动授权 RECEIVE_SMS（AC-17）。 */
     val smsEnabled: Flow<Boolean> = store.data.map { it[Keys.SMS_ENABLED] ?: false }
 
     suspend fun setSmsEnabled(value: Boolean) = store.edit { it[Keys.SMS_ENABLED] = value }

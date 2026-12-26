@@ -98,6 +98,10 @@ interface BillDao {
     )
     suspend fun findByTimeRange(bookId: Long, startMillis: Long, endMillis: Long): List<BillEntity>
 
+    @Query("SELECT * FROM bills WHERE book_id = :bookId AND amount_fen = :amount " +
+        "AND bill_type = :type AND instr(ocr_raw_text, :reference) > 0 ORDER BY bill_time DESC LIMIT 5")
+    suspend fun byReceiptReference(bookId: Long, amount: Long, type: Int, reference: String): List<BillEntity>
+
     @Query("SELECT * FROM bills WHERE bill_id = :billId")
     suspend fun findById(billId: Long): BillEntity?
 

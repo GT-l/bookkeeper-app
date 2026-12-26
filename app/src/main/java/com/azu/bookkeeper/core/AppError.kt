@@ -69,7 +69,7 @@ sealed class AppError(
         override val cause: Throwable? = null
     ) : AppError(code, userMessage, cause)
 
-    /** T6：短信权限被拒（用户未授权 READ_SMS 或组件被禁用）。 */
+    /** T6：短信权限被拒（用户未授权 RECEIVE_SMS 或组件被禁用）。 */
     data class SmsPermission(
         override val code: String = "E_SMS_001",
         override val userMessage: String = "未授予短信读取权限，请在设置中开启",

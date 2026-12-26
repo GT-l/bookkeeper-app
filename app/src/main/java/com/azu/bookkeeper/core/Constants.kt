@@ -101,7 +101,10 @@ object Constants {
         "com.sdu.didi.psnger",           // 滴滴出行（乘客端）
         "com.autonavi.minimap",          // 高德地图（内含高德打车）
         "ctrip.android.view",            // 携程
-        "com.yek.android.kfc.activitys"  // 肯德基
+        "com.yek.android.kfc.activitys", // 肯德基
+        "com.taobao.taobao", "com.tmall.wireless", "com.jingdong.app.mall",
+        "com.xunmeng.pinduoduo", "com.alibaba.wireless", "com.taobao.idlefish",
+        "com.achievo.vipshop", "com.xingin.xhs", "com.smile.gifmaker"
     )
 
     /**

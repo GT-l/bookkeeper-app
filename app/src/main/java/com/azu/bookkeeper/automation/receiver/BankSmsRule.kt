@@ -25,9 +25,10 @@ data class BankInfo(
 class BankSmsWhitelist @Inject constructor() {
 
     private val banks: List<BankInfo> = listOf(
-        BankInfo("ICBC", "工商银行", setOf("95588", "95516")),
+        BankInfo("ICBC", "工商银行", setOf("95588")),
+        BankInfo("UNIONPAY", "银联", setOf("95516")),
         BankInfo("CCB", "建设银行", setOf("95533")),
-        BankInfo("BOC", "中国银行", setOf("95566", "95519")),
+        BankInfo("BOC", "中国银行", setOf("95566")),
         BankInfo("ABC", "农业银行", setOf("95599")),
         BankInfo("BOCOM", "交通银行", setOf("95559")),
         BankInfo("CMB", "招商银行", setOf("95555")),
@@ -118,11 +119,11 @@ class SmsRuleSet @Inject constructor() {
     // 旧表只有「支出/扣款/消费/交易/支付/转出」，动账类短信（只写「发生动账 xx 元」）会被整条过滤掉。
     val expenseKeywords: List<String> = listOf(
         "支出", "扣款", "消费", "交易", "支付", "转出",
-        "动账", "转支", "代扣", "扣费", "划扣", "扣划", "取现", "取款", "付款", "透支", "预授权"
+        "动账", "转支", "代扣", "扣费", "划扣", "扣划", "取现", "取款", "付款", "透支", "刷卡"
     )
     // v1.7.2：「积分」不再做硬排除——信用卡消费短信常附「本次消费……积分 +N」，旧规则会把真实消费误杀。
     val excludeKeywords: List<String> = listOf(
-        "验证码", "营销", "退款", "返还", "收入", "存入", "还款入账", "活动"
+        "验证码", "营销", "退款", "返还", "收入", "存入", "还款入账", "活动", "交易失败", "扣款失败", "支付失败", "消费失败", "付款失败", "交易拒绝", "交易未完成", "消费未完成", "扣款未完成", "支付未完成", "失败原因", "未成功", "撤销", "冻结", "拟扣款", "即将扣款", "待支付", "预授权", "动态码", "入账提醒", "入账金额", "转入"
     )
     val douyinKeywords: List<String> = DouyinBusinessTagger.KEYWORDS
 
@@ -152,6 +153,7 @@ class SmsRuleSet @Inject constructor() {
         SafeRegex.of("""(20\d{2})[-/年](\d{1,2})[-/月](\d{1,2})日?""")
     )
     val merchantRegex = SafeRegex.of("""(?:商户名称|商户|交易对手|收款方)\s*[:：]\s*([^ ,，。；;：:\n]+)""")
+    private val tailOnly = SafeRegex.of("""(?:尾号|尾数|卡号末四位|末四位|卡号[ *]+)[为 :：]*(\d{4})(?!\d)""")
     private val cardTailRegex = SafeRegex.of("""(\d{4})\d{8,11}(\d{4})""")
 
     /** 命中支出类且不含排除类才进入解析。 */
@@ -162,7 +164,7 @@ class SmsRuleSet @Inject constructor() {
     fun maskCardTail(body: String): String =
         cardTailRegex.find(body)?.let { match ->
             "${match.groupValues[1]}****${match.groupValues[2]}"
-        }.orEmpty()
+        } ?: tailOnly.find(body)?.let { "****" + it.groupValues[1] }.orEmpty()
 }
 
 /**
@@ -174,21 +176,11 @@ class BankAccountMapper @Inject constructor() {
 
     fun map(bankInfo: BankInfo, accounts: List<Account>, maskedTail: String = ""): Long? {
         val candidates = accounts.filter { it.enabled }
-        // 1) 备注 / 名称命中银行简称
-        candidates.firstOrNull { account ->
-            account.name.contains(bankInfo.shortName) || account.remark.contains(bankInfo.shortName)
-        }?.let { return it.accountId }
-
-        // 2) 卡尾匹配（脱敏串 "6222****1234" 取前 4 或后 4）
-        if (maskedTail.isNotBlank()) {
-            val parts = maskedTail.split("****")
-            candidates.firstOrNull { account ->
-                parts.any { part -> part.length >= 4 && (account.remark.contains(part) || account.name.contains(part)) }
-            }?.let { return it.accountId }
+        val tail = maskedTail.substringAfterLast("****")
+        if (tail.length == 4) {
+            val matches = candidates.filter { tail in it.remark || tail in it.name }
+            if (matches.isNotEmpty()) return matches.singleOrNull()?.accountId
         }
-
-        // 3) 银行类账户兜底（储蓄卡优先、信用卡次之）
-        return candidates.firstOrNull { it.type == AccountType.DEBIT_CARD }?.accountId
-            ?: candidates.firstOrNull { it.type == AccountType.CREDIT_CARD }?.accountId
+        return candidates.singleOrNull { bankInfo.shortName in it.name || bankInfo.shortName in it.remark }?.accountId
     }
 }

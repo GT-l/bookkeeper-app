@@ -6,11 +6,9 @@ import com.azu.bookkeeper.automation.classify.ClassificationRuleEngine
 import com.azu.bookkeeper.automation.classify.PurposeKeywordStore
 import com.azu.bookkeeper.automation.classify.PurposeTagResolver
 import com.azu.bookkeeper.automation.dedup.CaptureEventPruner
-import com.azu.bookkeeper.automation.dedup.DuplicateDetector
-import com.azu.bookkeeper.automation.dedup.DuplicateRules
+import com.azu.bookkeeper.automation.dedup.ReceiptMatch
+import com.azu.bookkeeper.data.local.db.dao.receiptDecision
 import com.azu.bookkeeper.automation.dedup.PruneCaptureEventsUseCase
-import com.azu.bookkeeper.automation.dedup.SamePageGuard
-import com.azu.bookkeeper.automation.dedup.SuspectedDuplicatePolicy
 import com.azu.bookkeeper.automation.feedback.FeedbackAdaptionPolicy
 import com.azu.bookkeeper.automation.feedback.PageFingerprint
 import com.azu.bookkeeper.automation.learning.PageTextAnnotationUseCase
@@ -73,7 +71,6 @@ class CaptureCoordinator @Inject constructor(
     private val analyzer: PaymentTextAnalyzer,
     private val confidence: ConfidenceCalculator,
     private val classifier: ClassificationRuleEngine,
-    private val dedup: DuplicateDetector,
     private val pruneEvents: PruneCaptureEventsUseCase,
     private val reclaimSpace: DatabaseSpaceReclaimer,
     private val verifier: VerificationController,
@@ -218,6 +215,7 @@ class CaptureCoordinator @Inject constructor(
         val direction = RefundPageGuard.directionOverride(event.rawText)
             // v1.5.8：冻结词表「转账成功」转出优先，支付宝收款页（收款方视角）被误判支出。
             // 这里在唯一汇流点用结构判据覆盖，双方视角共存时返回 null 保持原判。
+            ?: (if (event.packageName == PaymentScreenRecognizer.WECHAT) WechatReceipt.direction(event.rawText) else null)
             ?: TransferIncomeGuard.direction(event.rawText)
             ?: if (event.direction == BillDirection.INCOME.name) {
                 BillDirection.INCOME
@@ -361,6 +359,14 @@ class CaptureCoordinator @Inject constructor(
             )
         }
 
+        // 不把支出模板套到微信收款，也不能沿用其他账本或已删除的分类。
+        val kind = if (billType == BillType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE
+        val preferredCategory = if (annotatedCategoryId > 0L || ruleHit.categoryId > 0L) {
+            val categories = categoryRepository.observeByBook(bookId, kind).first()
+            listOf(annotatedCategoryId, ruleHit.categoryId).firstOrNull { id ->
+                id > 0L && categories.any { it.categoryId == id }
+            }
+        } else null
         val candidate = CaptureCandidate(
             eventId = event.eventId,
             bookId = bookId,
@@ -371,24 +377,23 @@ class CaptureCoordinator @Inject constructor(
             billType = billType,
             merchant = displayRemark,
             billTime = fields.billTime,
-            categoryId = annotatedCategoryId.takeIf { it > 0L } // v1.5.4：标注页选的现有用途优先
-                ?: ruleHit.categoryId.takeIf { it > 0L }
+            categoryId = preferredCategory
                 // v1.6.2：规则库只有 categoryId>0 的规则才算命中，种子通用词（滴滴/高德/美团…）
                 // 全是 0，导致打车等订单直落默认「其他支出」。这里与手动识屏共用关键词归类。
                 ?: keywordCategoryId(
                     bookId,
-                    if (billType == BillType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE,
+                    kind,
                     purposeText
                 ).takeIf { it > 0L }
                 ?: purposeTag?.let {
                     categoryIdForPurposeTag(
                         bookId, it,
-                        if (billType == BillType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE
+                        kind
                     )
                 }.takeIf { it != null && it > 0L }
                 ?: fallbackCategoryId(
                     bookId,
-                    if (billType == BillType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE
+                    kind
                 ).takeIf { it > 0L },
             tagIds = purposeTag?.let { listOf(it.tagId) } ?: emptyList(),
             accountId = resolvedAccountId,
@@ -397,51 +402,20 @@ class CaptureCoordinator @Inject constructor(
             finalScore = score
         )
 
-        // 6) 去重：短信源用可配容差（默认 180s），其余精确键
-        // v1.3.27：页面**读不到交易时间**时，billTime 落成识屏时刻，精确键每扫一次都不同。
-        // 这类页面（微信支付成功 / 转账成功）用「金额 + 商户 + 场景」的同屏守卫兜 5 分钟，
-        // 否则同一笔退出再进来就会被记成两笔。有交易时间的页面不走这条，避免扩大误挡面。
-        val toleranceSec = if (isSms) automationSettings.smsDedupToleranceSec.first() else 0L
-        val samePageRepeat = !isSms && screenTimeMillis == null && dedup.isSamePageRepeat(
-            SamePageGuard.signature(candidate.amountFen, displayRemark, event.sceneType)
-        )
-        // v1.3.35：同一订单在「付款结束 → 回看订单」两个界面各识别一次，
-        // billTime 一个来自识屏时刻、一个来自页面支付时间，备注也抽取不同，
-        // 上面的精确键 / 三元组都会漏判。这里按「金额 + 交易时间」再查一次库，
-        // 备注不确定也能命中——用户工单明确要求「时间相同金额相同在库里也应该做判定」。
-        // 短信源已有 ±180s 容差键，不重复走这一层。
-        val amountTimeRepeat = !isSms && dedup.isSameAmountTimeDuplicate(candidate)
-        // v1.6.0：同一付款 App（支付宝 / 微信 / 云闪付）在 10 分钟窗口内同金额同类型只记一笔，
-        // 覆盖「支付成功页 → 账单详情页」这类同源但时间差超出 5s 的跨页重复。
-        val crossPageRepeat = !isSms && dedup.isSameOrderAcrossPages(candidate)
-        if (samePageRepeat || amountTimeRepeat || crossPageRepeat ||
-            dedup.isDuplicateWithTolerance(candidate, toleranceSec)
-        ) {
-            // 先去重命中不直接丢弃：若近 24 小时内同账本 + 同商户 + 同金额已有 >=2 笔，
-            // 本次就是第 3 笔，属于「疑似重复」而不是确定重复——转人工校验让用户判断
-            // （用户可能确实连续买了 3 次同价商品）。截图文件此时不删，校对弹窗还要看图。
-            // v1.4.8：60s 内「金额+时间」命中不再无条件转人工。
-            // 旧逻辑 `amountTimeRepeat || recentSame >= 2` 会让连续买两杯同价咖啡、
-            // 便利店分两次结账都弹确认窗。现在只有库内已有 >=2 笔同额同商户
-            //（本次是第 3 笔）才怀疑；recentSame 0/1 时按「确定重复」走轻提示丢弃。
-            val recentSame = countRecentSameAmountMerchant(bookId, candidate)
-            if (SuspectedDuplicatePolicy.shouldRequestVerification(recentSame)) {
-                captureDao.markStatus(event.eventId, CaptureEventStatus.LOW_CONFIDENCE.code)
-                // v1.3.1：疑似重复走底部轻卡片，不再发通知栏确认
-                verifier.requestVerify(candidate, duplicate = true)
-                Timber.d(
-                    "suspected duplicate, sent to verify eventId=%d amount=%d hits=%d",
-                    event.eventId, candidate.amountFen ?: 0L, recentSame
-                )
-                return@withContext
-            }
-            // 确定重复：v1.3.1 不再静默丢弃——弹一张 3 秒消失的轻卡片，
-            // 明确告诉用户「已经有同一笔，已跳过」，避免误以为识屏失败。
-            verifier.notifyDuplicated(candidate.amountFen ?: 0L, displayRemark)
+        // 先查近期同额候选和历史订单号。事务内再检查，处理多通道并发。
+        val bill = buildBill(candidate, bookId)
+        val smsWindow = automationSettings.receiptSmsWindowMs()
+        val match = if (amountOk && smsWindow != null) billDao.receiptDecision(bill, smsWindow)
+            else ReceiptMatch.Decision.NEW
+        if (match == ReceiptMatch.Decision.SAME) {
             captureDao.markStatus(event.eventId, CaptureEventStatus.DISCARDED.code)
-            // 终态清理：去重丢弃的截图没有保留价值，删除加密文件释放存储
             deleteCaptureFile(event.imagePath, "dedup_discarded")
-            Timber.d("capture deduped eventId=%d", event.eventId)
+            verifier.notifyDuplicated(candidate.amountFen ?: 0L, displayRemark)
+            return@withContext
+        }
+        if (match == ReceiptMatch.Decision.REVIEW) {
+            captureDao.markStatus(event.eventId, CaptureEventStatus.LOW_CONFIDENCE.code)
+            verifier.requestVerify(candidate, duplicate = true)
             return@withContext
         }
 
@@ -473,7 +447,6 @@ class CaptureCoordinator @Inject constructor(
             return@withContext
         }
 
-        val bill = buildBill(candidate, bookId)
         when (val result = billRepository.addWithBalanceTx(
             bill = bill,
             sourceEventId = event.eventId,
@@ -488,8 +461,13 @@ class CaptureCoordinator @Inject constructor(
                 Timber.d("auto bill created id=%d score=%.2f", result.data, score)
             }
             is Result.Error -> {
+                if (result.error.code == ReceiptMatch.DUPLICATE) {
+                    captureDao.markStatus(event.eventId, CaptureEventStatus.DISCARDED.code)
+                    deleteCaptureFile(event.imagePath, "dedup_race")
+                    return@withContext
+                }
                 captureDao.markStatus(event.eventId, CaptureEventStatus.LOW_CONFIDENCE.code)
-                verifier.requestVerify(candidate)
+                verifier.requestVerify(candidate, duplicate = result.error.code == ReceiptMatch.UNCERTAIN)
             }
             Result.Loading -> Unit
         }
@@ -614,33 +592,6 @@ class CaptureCoordinator @Inject constructor(
         return fromHistory.takeIf { it > 0L && categories.any { category -> category.categoryId == it } } ?: 0L
     }
 
-    /**
-     * 统计近 24 小时内同账本 + 同商户（写库时统一归一化）+ 同金额的账单条数。
-     *
-     * 商户为空或金额非正时无从判断重复程度，返回 0（保持原有「确定重复 → 丢弃」语义）。
-     * 查询异常只记日志并返回 0，绝不因为统计失败而丢失正常记账流程。
-     */
-    private suspend fun countRecentSameAmountMerchant(
-        bookId: Long,
-        candidate: CaptureCandidate
-    ): Int {
-        val amountFen = candidate.amountFen ?: 0L
-        val merchant = candidate.merchant.normalizeRemark()
-        if (!DuplicateRules.isValidPair(amountFen, merchant)) return 0
-        val sinceMillis = System.currentTimeMillis() - SUSPECTED_DUPLICATE_WINDOW_MILLIS
-        return try {
-            billDao.countRecentSameAmountMerchant(
-                bookId = bookId,
-                merchant = merchant,
-                amountFen = amountFen,
-                sinceMillis = sinceMillis
-            )
-        } catch (throwable: Throwable) {
-            Timber.w(throwable, "count recent same amount merchant failed")
-            0
-        }
-    }
-
     /** 高分候选 → 自动账单（verifyStatus=auto_passed，source=auto_capture）。 */
     private fun buildBill(candidate: CaptureCandidate, bookId: Long): Bill {
         val now = System.currentTimeMillis()
@@ -668,8 +619,5 @@ class CaptureCoordinator @Inject constructor(
 
     private companion object {
         const val MAX_RAW_TEXT_LENGTH = 2000
-
-        /** 疑似重复判定的回溯窗口：近 24 小时。 */
-        const val SUSPECTED_DUPLICATE_WINDOW_MILLIS = 24L * 60L * 60L * 1000L
     }
 }

@@ -2,6 +2,11 @@ package com.azu.bookkeeper.automation.service
 
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.cancel
+import com.azu.bookkeeper.data.local.datastore.AutomationSettingsDataStore
 import com.azu.bookkeeper.automation.capture.CaptureCoordinator
 import com.azu.bookkeeper.automation.capture.NotificationCaptureParser
 import com.azu.bookkeeper.automation.classify.BusinessTag
@@ -16,7 +21,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 /**
@@ -40,16 +44,43 @@ class PaymentNotificationListenerService : NotificationListenerService() {
 
     private val scope = CoroutineScope(SupervisorJob())
 
+    companion object {
+        private val connection = MutableStateFlow(false)
+        val connected = connection.asStateFlow()
+        private var lastRebind = -30_000L
+
+        @Synchronized fun reconnectIfNeeded(context: android.content.Context) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (connected.value || now - lastRebind < 30_000L) return
+            val component = android.content.ComponentName(context, PaymentNotificationListenerService::class.java)
+            runCatching {
+                if (com.azu.bookkeeper.automation.permission.PermissionGuide(context).isNotificationListenerEnabled()) {
+                    lastRebind = now
+                    NotificationListenerService.requestRebind(component)
+                }
+            }.onFailure { Timber.w(it, "恢复支付通知监听失败") }
+        }
+    }
+
     override fun onListenerConnected() {
         super.onListenerConnected()
+        connection.value = true
         Timber.w("notification listener connected")
         runCatching { CaptureLog.i(applicationContext, "NOTIF", "通知使用权已连接") }
     }
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
+        connection.value = false
         Timber.w("notification listener disconnected")
+        reconnectIfNeeded(applicationContext)
         runCatching { CaptureLog.w(applicationContext, "NOTIF", "通知使用权被断开") }
+    }
+
+    override fun onDestroy() {
+        connection.value = false
+        scope.cancel()
+        super.onDestroy()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -75,10 +106,15 @@ class PaymentNotificationListenerService : NotificationListenerService() {
 
         val businessTag: BusinessTag = runCatching { tagger.tag(sbn.packageName, "") }
             .getOrDefault(BusinessTag.NONE)
-        val event = runCatching { parser.parse(sbn, businessTag) }.getOrNull() ?: return
-
-        scope.launch {
-            runCatching { withContext(io) { coordinator.onCapture(event) } }
+        if (!com.azu.bookkeeper.automation.capture.PaymentScreenRecognizer.isPaymentPackage(sbn.packageName)) return
+        scope.launch(io) {
+            runCatching {
+                if (!entry.automationSettings().enabled.first() ||
+                    com.azu.bookkeeper.core.AutomationPause.isPaused(applicationContext)) return@launch
+                val event = parser.parse(sbn, businessTag) ?: return@launch
+                com.azu.bookkeeper.automation.capture.NotificationEvidence.received(event.packageName, event.billTime)
+                coordinator.onCapture(event)
+            }
                 .onFailure { t ->
                     Timber.w(t, "notification capture failed (service kept alive)")
                     runCatching { CaptureLog.w(applicationContext, "NOTIF", "通知识别写库失败", t) }
@@ -91,6 +127,7 @@ class PaymentNotificationListenerService : NotificationListenerService() {
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface NotificationDepsEntryPoint {
+    fun automationSettings(): AutomationSettingsDataStore
     fun notificationParser(): NotificationCaptureParser
     fun tagger(): DouyinBusinessTagger
     fun coordinator(): CaptureCoordinator

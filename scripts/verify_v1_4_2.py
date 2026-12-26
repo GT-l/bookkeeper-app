@@ -240,7 +240,8 @@ check("T-ORCH-07 同 hash 只入一次", "countByHash" in orch)
 # 7. Pipeline 旁路调用在 PaymentScreenRecognizer.classify 之前
 # ============================================================
 service = read("app/src/main/java/com/azu/bookkeeper/automation/service/PaymentAccessibilityService.kt")
-classify_pos = service.find("PaymentScreenRecognizer.classify(")
+receipt_classifier = read("app/src/main/java/com/azu/bookkeeper/automation/capture/WechatReceipt.kt")
+classify_pos = service.find("WechatReceipt.classify(")
 pipeline_pos = service.find("PipelineOrchestrator.evaluate(")
 check("T-SVC-01 Pipeline 旁路调用存在", pipeline_pos > 0)
 check("T-SVC-02 Pipeline 在 classify 之前",
@@ -251,8 +252,10 @@ check("T-SVC-04 EntryPoint 扩展 3 DAO",
       "platformRegistryDao()" in service and "pageSignatureDao()" in service
       and "unknownPageDao()" in service)
 check("T-SVC-05 runCatching 包裹旁路", "runCatching" in service and "PipelineOrchestrator" in service)
-check("T-SVC-06 PaymentScreenRecognizer 引用仍在原位置",
-      "PaymentScreenRecognizer.classify(" in service)
+check("T-SVC-06 首帧、重读和截图经过同一入口，并先调用原支付页分类器",
+      service.count("WechatReceipt.classify(") >= 3
+      and "val raw = PaymentScreenRecognizer.classify(pkg, cls, text)" in receipt_classifier
+      and "PaymentScreenRecognizer.classify(" not in service)
 
 # ============================================================
 # 8. TransactionValidator
@@ -607,7 +610,18 @@ check("T-150-UC-06 退款 / 列表页门禁",
       "RefundPageGuard.shouldSkipAutoRecord" in trigger_uc and "UiChromeText.isBillListPage" in trigger_uc)
 check("T-150-UC-07 写库走 AutoRecordUseCase 单一入口",
       "autoRecord(" in trigger_uc and "CaptureType.ACCESSIBILITY_TEXT" in trigger_uc)
-check("T-150-UC-08 疑似重复静默跳过", "hasRecentDuplicate" in trigger_uc)
+# 旧的 24 小时同商户同金额预查会吞掉新订单，现由自动记账共用事务完成去重。
+receipt_repo = read("app/src/main/java/com/azu/bookkeeper/data/repository/BillRepositoryImpl.kt")
+receipt_tx = receipt_repo.split("override suspend fun addWithBalanceTx", 1)[-1].split("override suspend fun updateWithBalanceTx", 1)[0]
+tx_steps = [receipt_tx.find(token) for token in (
+    "database.withTransaction", "billDao.receiptDecision(", "return@withTransaction 0L",
+    "billDao.insert(", "applyDeltas(")]
+check("T-150-UC-08 已学习页面经自动入账事务判重，重复不写账单与余额",
+      "autoRecord(" in trigger_uc and "billId == null || billId <= 0L" in trigger_uc
+      and "hasRecentDuplicate" not in trigger_uc and min(tx_steps) >= 0
+      and tx_steps == sorted(tx_steps) and "ReceiptMatch.Decision.NEW" in receipt_tx
+      and "ReceiptMatch.Decision.SAME -> Result.Error" in receipt_tx
+      and "ReceiptMatch.Decision.REVIEW -> Result.Error" in receipt_tx)
 check("T-150-UC-09 失败静默不弹表单", "openForm" not in trigger_uc)
 
 feedback_eval = read("app/src/main/java/com/azu/bookkeeper/automation/feedback/PageFeedbackEvaluator.kt")

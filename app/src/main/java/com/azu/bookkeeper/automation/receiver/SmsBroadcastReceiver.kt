@@ -1,5 +1,6 @@
 package com.azu.bookkeeper.automation.receiver
 
+import com.azu.bookkeeper.core.getOrNull
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -37,7 +38,7 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
         // 运行时权限校验：未授权直接静默返回，不崩溃
-        if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_SMS) !=
+        if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECEIVE_SMS) !=
             PackageManager.PERMISSION_GRANTED
         ) return
 
@@ -70,22 +71,22 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
                 if (com.azu.bookkeeper.core.AutomationPause.isPaused(context.applicationContext)) {
                     return@launch
                 }
-                val bookId = settings.defaultBookId.first()
+                val bookId = settings.defaultBookId.first().takeIf { it > 0L }
+                    ?: entry.books().findDefault().getOrNull()?.bookId ?: 0L
                 val accounts: List<Account> = if (bookId > 0L) {
                     accountRepository.observeAll(bookId).first()
                 } else {
                     emptyList()
                 }
-                messages.forEach { message ->
-                    val sender = message.displayOriginatingAddress.orEmpty()
-                    val body = message.displayMessageBody.orEmpty()
-                    val arrivalMs = message.timestampMillis.takeIf { it > 0L }
-                        ?: System.currentTimeMillis()
+                // 一次 SMS_RECEIVED 的多段 PDU 属于同一条短信。先按发送方隔离再按原顺序拼接。
+                messages.groupBy { it.displayOriginatingAddress.orEmpty() }.forEach { (sender, parts) ->
+                    val body = parts.joinToString("") { it.displayMessageBody.orEmpty() }
+                    val arrivalMs = parts.first().timestampMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
                     val parsed = parser.parse(sender, body, arrivalMs, accounts) ?: return@forEach
                     val summary = parser.toSummary(parsed, parsed.bankShort)
                     val businessTag = if (parsed.douyinHit) BusinessTag.DOUYIN else BusinessTag.NONE
                     val event = CaptureEvent(
-                        eventId = generateEventId(sender, arrivalMs, parsed.amountFen),
+                        eventId = generateEventId(sender, arrivalMs, parsed.amountFen) xor body.hashCode().toLong().and(0xffffffffL),
                         captureType = CaptureType.SMS,
                         rawText = json.encodeToString(SmsSummary.serializer(), summary),
                         billTime = parsed.billTime,
@@ -138,6 +139,7 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface SmsDepsEntryPoint {
+    fun books(): com.azu.bookkeeper.domain.repository.BookRepository
     fun smsParser(): SmsCaptureParser
     fun coordinator(): CaptureCoordinator
     fun automationSettings(): AutomationSettingsDataStore

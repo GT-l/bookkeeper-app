@@ -82,6 +82,9 @@ class LearnedAutoCaptureUseCase @Inject constructor(
         if (pkg.isBlank() || rawText.isBlank()) return@withContext false
         if (AutomationPause.isPaused(context)) return@withContext false
 
+        if (!com.azu.bookkeeper.automation.capture.BillPagePolicy.canSubmit(
+                com.azu.bookkeeper.automation.capture.WechatReceipt.classify(pkg, "", rawText), rawText, pkg
+            )) return@withContext false
         val currentHash = PageFingerprint.of(pkg, rawText)
         // v1.5.4：联判——上级页 + 当前页联合指纹命中才算学过；再校验大部分内容行一致。
         val jointHash = AdjacentPagePolicy.jointHash(parentHash, currentHash)
@@ -130,17 +133,16 @@ class LearnedAutoCaptureUseCase @Inject constructor(
 
         // 先记下本次尝试，避免同一帧内容在轮询里反复走 DB / 分析
         lastTriggerAnyAt = nowMs
-        lastTriggerByKey[triggerKey] = nowMs
-        pruneGate(nowMs)
 
-        // 已存在同商户同金额：静默跳过，不覆盖、不弹重提醒
-        val duplicate = runCatching { autoRecord.hasRecentDuplicate(amountFen, fields.merchant) }
-            .getOrDefault(false)
-        if (duplicate) return@withContext false
 
+        // 入账事务统一核对订单号与时间，不再把 24 小时内的同价复购直接丢弃。
         // v1.5.8：先问结构判据（支付宝收款页「转账成功 + 已存入余额」不能被转出优先吞掉），
         // 未表态再退回冻结词表的 looksLikeIncome。
+        val receiptDirection = if (pkg == PaymentScreenRecognizer.WECHAT)
+            com.azu.bookkeeper.automation.capture.WechatReceipt.direction(rawText) else null
         val billType = when {
+            receiptDirection == com.azu.bookkeeper.automation.capture.BillDirection.INCOME -> BillType.INCOME
+            receiptDirection == com.azu.bookkeeper.automation.capture.BillDirection.EXPENSE -> BillType.EXPENSE
             com.azu.bookkeeper.automation.capture.TransferIncomeGuard.direction(rawText) ==
                 com.azu.bookkeeper.automation.capture.BillDirection.INCOME -> BillType.INCOME
             // v1.5.9：支出强信号否决 looksLikeIncome 的误报（入账金额 / 到账金额 / 收款提醒等）
@@ -172,6 +174,8 @@ class LearnedAutoCaptureUseCase @Inject constructor(
             "已学习页面自动记账成功 pkg=%s amount=%d conf=%.2f billId=%d",
             pkg, amountFen, fields.confidence, billId
         )
+        lastTriggerByKey[triggerKey] = nowMs
+        pruneGate(nowMs)
         val remark = composeRemark(fields.merchant, fields.goods)
         runCatching {
             overlay.showSuccess(

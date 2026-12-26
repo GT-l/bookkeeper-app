@@ -265,6 +265,7 @@ class QuickScreenCaptureRunner @Inject constructor(
                 )
             }.getOrNull()?.getOrNull()
             if (billId != null) {
+                capture.recordSuccessful(outcome)
                 runCatching {
                     overlay.showSuccess(
                         amount,

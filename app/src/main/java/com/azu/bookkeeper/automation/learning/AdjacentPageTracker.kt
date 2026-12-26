@@ -60,8 +60,7 @@ object AdjacentPageTracker {
         if (seen != null && seen.currentHash == hash) {
             return seen.parentHash.takeIfFresh(seen.atMs, nowMs)
         }
-        observe(packageName, rawText, nowMs)
-        return ""
+        return observe(packageName, rawText, nowMs)
     }
 
     /**

@@ -75,6 +75,7 @@ data class CaptureOutcome(
      * v1.5.1：识别到了文字但没有抽到金额。上层据此拉起逐行标注界面，
      * 让用户标哪行是金额/用途/备注、是支付还是收款，作为下次识别依据。
      */
+    val parentHash: String = "",
     val needAnnotation: Boolean = false
 ) {
     val success: Boolean get() = reason == null
@@ -82,7 +83,7 @@ data class CaptureOutcome(
     /** 只有确认单笔交易，快捷入口才允许跳过人工确认。 */
     val hasReceiptEvidence: Boolean get() =
         com.azu.bookkeeper.automation.capture.BillPagePolicy.canSubmit(
-            PaymentScreenRecognizer.classify(packageName, "", rawText), rawText
+            com.azu.bookkeeper.automation.capture.WechatReceipt.classify(packageName, "", rawText), rawText, packageName
         )
 
     val remark: String get() = composeRemark(merchant, goods)
@@ -303,7 +304,13 @@ class LightweightCapture @Inject constructor(
                 }
                 // v1.3.19：按页面文本判收入/支出（收款、到账类页面不再被记成支出）
                 // v1.5.1：用户上次在该页面标注的方向优先，作为「下次识别依据」
+                val receiptDirection = if (pagePackage == PaymentScreenRecognizer.WECHAT)
+                    com.azu.bookkeeper.automation.capture.WechatReceipt.direction(rawText) else null
                 val billType = when {
+                    receiptDirection == com.azu.bookkeeper.automation.capture.BillDirection.INCOME ->
+                        com.azu.bookkeeper.domain.model.BillType.INCOME
+                    receiptDirection == com.azu.bookkeeper.automation.capture.BillDirection.EXPENSE ->
+                        com.azu.bookkeeper.domain.model.BillType.EXPENSE
                     annotationDirection == TextAnnotationPolicy.DIRECTION_INCOME ->
                         com.azu.bookkeeper.domain.model.BillType.INCOME
                     annotationDirection == TextAnnotationPolicy.DIRECTION_EXPENSE ->
@@ -322,26 +329,9 @@ class LightweightCapture @Inject constructor(
                         com.azu.bookkeeper.domain.model.BillType.INCOME
                     else -> com.azu.bookkeeper.domain.model.BillType.EXPENSE
                 }
-                // v1.5.0：只学习「节点读屏 + 能可靠抽到金额」的手动识屏页面。
-                // 截屏 OCR 的文本每次都有噪声，用它做页面指纹会把同一页面学成很多份。
-                val usableMerchant = merchant.trim().let {
-                    it.length >= 2 && it !in LEARN_NOISE_MERCHANTS
-                }
-                if (captureType == CaptureType.ACCESSIBILITY_TEXT &&
-                    pagePackage.isNotBlank() &&
-                    (confidence >= AUTO_LEARN_CONFIDENCE || usableMerchant)
-                ) {
-                    // v1.5.4：用「上级页 + 当前页」联合指纹学习，避免「新订单」这种通用页
-                    // 把不同入口当成同一页；上级页缺失时退化为单页指纹（兼容旧行为）。
-                    val parentHash = AdjacentPageTracker.parentHash(pagePackage, rawText)
-                    // 联合键 → 样本原文：联判时用它做「大部分内容行一致」的比对。
-                    val jointHash = AdjacentPagePolicy.jointHash(
-                        parentHash, PageFingerprint.of(pagePackage, rawText)
-                    )
-                    AdjacentPageTracker.rememberSample(jointHash, rawText)
-                    runCatching { manualPageLearning.record(pagePackage, rawText, parentHash) }
-                        .onFailure { Timber.w(it, "记录手动识屏页面失败") }
-                }
+                // 只保存当时的页面上下文，入账成功回调才允许增加学习次数。
+                val parentHash = if (captureType == CaptureType.ACCESSIBILITY_TEXT)
+                    AdjacentPageTracker.parentHash(pagePackage, rawText) else ""
                 steps += DiagnosticStep(
                     "提取金额", merchant.isNotBlank(),
                     "¥${amountFen / 100.0} / 商户=${merchant.ifBlank { "未识别" }}" +
@@ -379,7 +369,8 @@ class LightweightCapture @Inject constructor(
                             packageName = pagePackage,
                             goods = goods,
                             billType = billType,
-                            goodsWarning = goodsWarning
+                            goodsWarning = goodsWarning,
+                            parentHash = parentHash
                         )
                     )
                 }
@@ -394,20 +385,20 @@ class LightweightCapture @Inject constructor(
                  * 没有标注或标注无效时原样返回，行为与旧版一致。
                  */
                 suspend fun applySavedAnnotation(text: String, pkg: String, base: ScreenFields): ScreenFields {
-                    if (text.isBlank() || pkg.isBlank()) return base
+                    if (text.isBlank()) return base
                     val saved = runCatching { annotationUseCase.findForPage(pkg, text) }.getOrNull()
                         ?: return base
                     annotationDirection = TextAnnotationPolicy.normalizeDirection(saved.direction)
                     var result = base
-                    // 用户标注的金额行 → 用 Money.parse 重新解析（标注行是原文，带 ¥ 符号）
+                    // 标注只定位，不复用历史交易数值。
                     if (result.amountFen == null && saved.amountLine.isNotBlank()) {
-                        val fen = runCatching { Money.parse(saved.amountLine) }.getOrNull()
+                        val fen = TextAnnotationPolicy.currentAmount(saved.rawText, saved.amountLine, text)
                         if (fen != null && fen > 0L) {
                             result = result.copy(amountFen = fen, confidence = maxOf(result.confidence, 0.8f))
                         }
                     }
                     // 用户标注的用途行 → 覆盖商户（备注）
-                    if (saved.purposeLine.isNotBlank()) {
+                    if (saved.purposeLine.isNotBlank() && saved.purposeLine in text) {
                         result = result.copy(merchant = saved.purposeLine)
                     }
                     // v1.5.6：位置先验补充。落库标注只存「文字」，这里额外记住「第几行是什么」——
@@ -415,14 +406,6 @@ class LightweightCapture @Inject constructor(
                     // 只在落库标注没抽到金额时才启用，避免位置先验覆盖了用户本次的明确标注。
                     val hash = PageFingerprint.of(pkg, text)
                     val lines = TextAnnotationPolicy.splitLines(text)
-                    if (result.amountFen == null) {
-                        val amountIndex = AnnotationPositionTracker.firstIndexOf(hash, AnnotationPositionTracker.ROLE_AMOUNT)
-                        val amountLine = amountIndex?.let { lines.getOrNull(it) }.orEmpty()
-                        val fen = TextAnnotationPolicy.amountDigits(amountLine)?.let { runCatching { Money.parse(it) }.getOrNull() }
-                        if (fen != null && fen > 0L) {
-                            result = result.copy(amountFen = fen, confidence = maxOf(result.confidence, 0.75f))
-                        }
-                    }
                     if (result.merchant.isBlank()) {
                         val purposeIndex = AnnotationPositionTracker.firstIndexOf(hash, AnnotationPositionTracker.ROLE_PURPOSE)
                             ?: AnnotationPositionTracker.firstIndexOf(hash, AnnotationPositionTracker.ROLE_GOODS)
@@ -576,11 +559,7 @@ class LightweightCapture @Inject constructor(
                     // v1.3.26：把 OCR 行坐标带进去，版面解析器才能按「居中标题行」找商户
                     val ocrExtracted = extract(rawText, parseTraceEnabled, payload.lines)
                     // v1.5.1：OCR 抽不到时，用用户上次标注兜底（OCR 文本噪声大，用 package 指纹命中才生效）
-                    val ocrFields = if (pagePackage.isNotBlank()) {
-                        applySavedAnnotation(rawText, pagePackage, ocrExtracted)
-                    } else {
-                        ocrExtracted
-                    }
+                    val ocrFields = applySavedAnnotation(rawText, pagePackage, ocrExtracted)
                     val amountFen = ocrFields.amountFen
                     // v1.5.2：截屏重识后只有正数金额才算成功；负数 / 0 与上一步「抽不到」一样
                     // 进人工标注确认，绝不让异常金额直接写进账本。
@@ -634,6 +613,20 @@ class LightweightCapture @Inject constructor(
                 )
             }
         }
+    }
+
+    /** 重复、未确认、写库失败和截图均不能成为正样本。 */
+    suspend fun recordSuccessful(outcome: CaptureOutcome) {
+        if (!outcome.success || (outcome.amountFen ?: 0L) <= 0L ||
+            outcome.captureType != CaptureType.ACCESSIBILITY_TEXT || outcome.packageName.isBlank() ||
+            !outcome.hasReceiptEvidence) return
+        val usable = outcome.merchant.trim().let { it.length >= 2 && it !in LEARN_NOISE_MERCHANTS }
+        if (outcome.confidence < AUTO_LEARN_CONFIDENCE && !usable) return
+        val hash = AdjacentPagePolicy.jointHash(outcome.parentHash,
+            PageFingerprint.of(outcome.packageName, outcome.rawText))
+        AdjacentPageTracker.rememberSample(hash, outcome.rawText)
+        runCatching { manualPageLearning.record(outcome.packageName, outcome.rawText, outcome.parentHash) }
+            .onFailure { Timber.w(it, "记录手动识屏页面失败") }
     }
 
     /** 一次分析同时拿到金额 / 商户 / 购买内容 / 置信度，避免同一段文本重复跑三遍正则。 */

@@ -18,10 +18,33 @@ object BillPagePolicy {
     private val detail = listOf("账单详情", "交易详情", "转账详情", "订单详情", "支付凭证")
     private val paidFields = listOf("实付", "支付时间", "付款时间", "交易时间", "交易单号", "转账单号", "商户单号")
 
+    private val promo = Regex("""(?:支付|付款|交易)成功(?:后|即可|可获|可领|将获|再领)|为什么显示支付成功|支付成功却|未实际支付|支付成功示例|支付成功截图""")
+    private val checkout = listOf("提交订单", "确认订单", "返回购物车", "立即购买", "待提交", "去结算", "下单支付", "预估实付", "待扣款", "预授权", "扣款失败", "付款处理中", "交易未完成")
+    private val complete = listOf("交易成功", "支付成功", "付款成功", "已支付", "已付款", "交易完成",
+        "已发货", "已签收", "待发货", "待收货", "已送达", "已完成", "交易已完成", "待评价", "已取货")
+    private val unrelated = Regex("""^(?:您|你)?还有(?:一|[0-9]+)笔待(?:付款|支付)订单[。！!]?$""")
+    private val paidLine = Regex("""实付(?:款|金额)?[ :：]*[¥￥]?[0-9]""")
+    private val order = Regex("""(?:订单编号|订单号|交易单号|商户单号)[ :：\n]*[a-zA-Z0-9_-]{6,}""")
+    fun shoppingReceipt(text: String): Boolean {
+        val compact = text.filterNot { it.isWhitespace() }
+        if (reject(text) || RefundPageGuard.shouldSkipAutoRecord(text)) return false
+        val settled = complete.any { it in compact } || "支付时间" in compact || "付款时间" in compact
+        val anchored = order.containsMatchIn(text) || "订单详情" in compact || "交易详情" in compact
+        return settled && anchored && PaidAmount.resolved(text) != null
+    }
+
     fun reject(text: String): Boolean {
         if (text.isBlank()) return false // 仍可走已授权的截图通道
         val normalized = OcrTextNormalizer.normalize(text)
-        val compact = normalized.filterNot { it.isWhitespace() }
+        val lines = normalized.lines().map { it.trim() }
+        val compact = lines.filterNot { unrelated.matches(it) }.joinToString("").filterNot { it.isWhitespace() }
+        if (checkout.any { it in compact } || promo.containsMatchIn(compact)) return true
+        if (PaidAmount.isAggregate(compact) && lines.none {
+                !PaidAmount.isAggregate(it) && PaidAmount.resolved(it) != null
+            }) return true
+        if (lines.firstOrNull { it.isNotBlank() } in setOf("常见问题", "帮助中心", "支付帮助", "商品详情", "购物车")) return true
+        if (paidLine.findAll(normalized).take(2).count() > 1 &&
+            lines.count { it in complete } >= 2) return true
         if (blocked.any { it in compact } || PaymentSceneSilencer.shouldSilence(text)) return true
         if (ForegroundShadeGuard.hasShadeMarkers(normalized)) return true
         if (UiChromeText.isBillListPage(normalized) || PaidAmount.unsafe(normalized)) return true
@@ -31,8 +54,13 @@ object BillPagePolicy {
         return false
     }
 
+    fun isCashier(pkg: String, text: String): Boolean =
+        com.azu.bookkeeper.automation.dedup.PaymentOrderSession.isPaymentApp(pkg) &&
+            PaymentEntryGuard.isEntryLike(text) && !WechatNonPaymentPageGuard.shouldSkip(pkg, text) &&
+            PaymentScreenRecognizer.classify(pkg, "", text).screen == PaymentScreen.ENTRY
+
     fun hasEvidence(text: String): Boolean {
-        if (PaymentEvidence.hasEvidence(text)) return true
+        if (PaymentEvidence.hasEvidence(text) || "实付" in text || WechatReceipt.matches(text)) return true
         val compact = text.filterNot { it.isWhitespace() }
         return PaymentEvidence.hasEvidence(compact) ||
             PaymentEvidence.KIND_SUCCESS_WORD in PaymentEvidence.evidenceKinds(compact) ||
@@ -40,7 +68,10 @@ object BillPagePolicy {
     }
 
     /** 商品说明、收款方或订单号单独配一个价格并不证明付款。 */
-    fun canSubmit(recognition: PaymentScreenRecognizer.Recognition, text: String): Boolean {
+    fun canSubmit(recognition: PaymentScreenRecognizer.Recognition, text: String, packageName: String = ""): Boolean {
+        if (recognition.direction == BillDirection.NEUTRAL || recognition.reason.startsWith("chat")) return false
+        if (PaymentScreenRecognizer.normalizePackage(packageName) in ConsAppOrderRecognizer.shopping)
+            return shoppingReceipt(text)
         if (text.isBlank() || recognition.screen == PaymentScreen.ENTRY || reject(text)) return false
         if (recognition.reason.startsWith("chat") || RefundPageGuard.isRefundPage(text)) return false
         if (recognition.screen == PaymentScreen.SUCCESS && !recognition.reason.startsWith("className:") &&
@@ -51,8 +82,11 @@ object BillPagePolicy {
         val compact = text.filterNot { it.isWhitespace() }
         if ("成功付款" in compact || "已到账" in compact ||
             PaymentEvidence.KIND_SUCCESS_WORD in PaymentEvidence.evidenceKinds(compact.replace("已完成", ""))) return true
-        if (paidFields.any { it in compact }) return true
-        return detail.any { it in compact } && listOf("当前状态", "付款方式", "支付方式", "商户全称", "交易对方")
+        if (complete.any { it in compact } && "实付" in compact) return true
+        if (listOf("支付时间", "付款时间", "交易时间").any { it in compact } &&
+            (detail.any { it in compact } || paidFields.drop(4).any { it in compact })) return true
+        if (WechatReceipt.matches(text)) return true
+        return detail.any { it in compact } && "订单详情" !in compact && listOf("当前状态", "付款方式", "支付方式", "商户全称", "交易对方")
             .any { it in compact }
     }
 

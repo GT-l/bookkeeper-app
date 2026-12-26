@@ -4,6 +4,9 @@ import androidx.room.withTransaction
 import com.azu.bookkeeper.core.Constants
 import com.azu.bookkeeper.core.DateTimeUtils
 import com.azu.bookkeeper.core.Result
+import com.azu.bookkeeper.core.AppError
+import com.azu.bookkeeper.data.local.db.dao.receiptDecision
+import com.azu.bookkeeper.automation.dedup.ReceiptMatch
 import com.azu.bookkeeper.core.chunkedBySize
 import com.azu.bookkeeper.core.di.IoDispatcher
 import com.azu.bookkeeper.core.getOrDefault
@@ -46,6 +49,7 @@ class BillRepositoryImpl @Inject constructor(
     private val billDao: BillDao,
     private val accountDao: AccountDao,
     private val captureDao: CaptureDao,
+    private val automationSettings: com.azu.bookkeeper.data.local.datastore.AutomationSettingsDataStore,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : BillRepository {
 
@@ -77,22 +81,36 @@ class BillRepositoryImpl @Inject constructor(
         bill: Bill,
         sourceEventId: Long?,
         terminalStatus: CaptureEventStatus
-    ): Result<Long> = safeResult {
-        withContext(ioDispatcher) {
-            val entity = bill.normalized().toEntity()
-            database.withTransaction {
-                val billId = billDao.insert(entity)
-                applyDeltas(entity.netDeltas())
-                // 捕获事件置终态与建单、余额变更同处一个事务，杜绝「已入账但事件仍提醒」。
-                // terminalStatus 由调用方裁决：自动入账=CONSUMED_AUTO；用户介入=USER_CORRECTED（T7 显式传）。
-                if (sourceEventId != null) {
-                    val marked = captureDao.markStatus(sourceEventId, terminalStatus.code)
-                    if (marked <= 0) {
-                        throw IllegalStateException("capture event $sourceEventId not found")
+    ): Result<Long> {
+        var decision = ReceiptMatch.Decision.NEW
+        val result = safeResult {
+            withContext(ioDispatcher) {
+                val entity = bill.normalized().toEntity()
+                val auto = bill.source == BillSource.AUTO_CAPTURE &&
+                    bill.verifyStatus == com.azu.bookkeeper.domain.model.VerifyStatus.AUTO_PASSED &&
+                    terminalStatus == CaptureEventStatus.CONSUMED_AUTO
+                val smsWindow = if (auto) automationSettings.receiptSmsWindowMs() else null
+                database.withTransaction {
+                    // 读屏、通知、短信可能同时到达。最终判断与余额变更必须串行。
+                    if (smsWindow != null) {
+                        decision = billDao.receiptDecision(bill, smsWindow)
+                        if (decision != ReceiptMatch.Decision.NEW) return@withTransaction 0L
                     }
+                    val billId = billDao.insert(entity)
+                    applyDeltas(entity.netDeltas())
+                    if (sourceEventId != null) {
+                        check(captureDao.markStatus(sourceEventId, terminalStatus.code) > 0) {
+                            "capture event $sourceEventId not found"
+                        }
+                    }
+                    billId
                 }
-                billId
             }
+        }
+        return when (decision) {
+            ReceiptMatch.Decision.NEW -> result
+            ReceiptMatch.Decision.SAME -> Result.Error(AppError.Validation(ReceiptMatch.DUPLICATE, "这笔交易已经记录"))
+            ReceiptMatch.Decision.REVIEW -> Result.Error(AppError.Validation(ReceiptMatch.UNCERTAIN, "存在同额交易，请核对"))
         }
     }
 

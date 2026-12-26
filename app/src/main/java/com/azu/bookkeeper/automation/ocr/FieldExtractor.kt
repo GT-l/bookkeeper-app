@@ -21,7 +21,9 @@ class FieldExtractor @Inject constructor() {
     private val accountRegex = SafeRegex.of("""(?:银行卡|储蓄卡|信用卡|微信零钱|支付宝余额|付款方式)\s*[:：]?\s*([^ ，。；;：:\n]{2,16})""")
 
     fun extract(text: String, fallbackTime: Long? = null): ExtractedFields {
-        val amountFen = extractAmount(text)
+        val normalized = OcrTextNormalizer.normalize(text)
+        val amountFen = if (PaidAmount.unsafe(normalized)) null else PaidAmount.resolved(normalized)
+            ?: extractAmount(PaidAmount.candidateLines(OcrTextNormalizer.normalizeLines(text)).joinToString("\n"))
         val merchant = merchantRegex.find(text)?.groupValues?.get(1)?.trim().orEmpty()
         val billTime = extractTime(text) ?: fallbackTime
         val accountHint = accountRegex.find(text)?.groupValues?.get(1)?.trim().orEmpty()

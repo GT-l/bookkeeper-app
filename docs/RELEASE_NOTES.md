@@ -1,8 +1,22 @@
-# 少花点儿 · 版本变更记录 — v1.7.5
+# 少花点儿 · 版本变更记录 — v1.7.6
 
 一款**完全本地离线**的 Android 原生记账应用。支持手动记账与多路自动捕获，数据经 SQLCipher 加密存储在本地，不联网、不上传、不收集任何个人信息。
 
-> 当前 tag `v1.7.5`，versionCode 75，数据库版本 10。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+> 当前 tag `v1.7.6`，versionCode 76，数据库版本 10。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+
+## v1.7.6
+
+统一订单与实付识别 + 补齐微信金额页 + 跨应用去重并入记账事务 + 辅助学习与通知 / 短信通道修复，**数据库版本仍为 10**，不改表结构。
+
+- **购物订单与支付详情**：`Constants` 购物白名单补淘宝 / 天猫 / 京东 / 拼多多 / 1688 / 闲鱼 / 唯品会 / 小红书 / 快手；`ConsAppOrderRecognizer` / `BillPagePolicy` 要求单笔详情或订单号 + 已支付 / 履约证据 + 明确成交金额，拦截收银台、待付款、取消、失败、营销页与多笔列表。
+- **微信金额页**（新 `automation/capture/WechatReceipt.kt`）：补转账、红包、群收款、支付收款、零钱明细正负号；区分付款方与收款方，`AutoRecordUseCase` 按收支类型选分类；聊天报价、余额、收款码、自有账户划转不直接记收支，退款交退款管理。
+- **实付金额优先**（`PaidAmount` / `PaymentTextAnalyzer` / `FieldExtractor` / `MoneyKey`）：先找实际支付或实扣，再找交易金额与带正负号明细；剔除原价、优惠、余额等干扰；多个冲突实付值或零实付不自动取原价。
+- **备注字段组合**（新 `automation/ocr/ReceiptDetails.kt`）：优先读店铺、交易对方、商品名称、用途，组合「商户 · 商品」，过滤物流单号等噪声；只给收款金额的部分通知用平台收款名兜底。
+- **手动标注与学习**（`TextAnnotationPolicy` / `LightweightCapture` / `ManualPageLearningPolicy` / `ManualPageLearningUseCase` / `LearnedAutoCaptureUseCase`）：标注只从当前页重新取金额，不复用旧值；快捷识别在实际写入成功后才累计成功样本，三个样本须在同一七天周期内；失败不触发已学习页面冷却。
+- **跨应用去重**（新 `automation/dedup/ReceiptMatch.kt`、`data/local/db/dao/ReceiptLookup.kt`）：保留同屏限流，在自动写账 + 余额变更的同一 Room 事务内复查；按账本 + 方向 + 金额分组，完整订单号可跨天匹配，同应用不同订单号放行；短时间多渠道同商户等强证据判重，仅同额弱证据时转人工校对（`BillRepositoryImpl` / `BillDao` / `ReceiptMatch.Decision`）。
+- **通知通道**（`PaymentNotificationListenerService` / `NotificationCaptureParser` / `PermissionGuide`）：读取展开文本、最新消息与通知行，过滤聚合摘要、验证码、预扣款；区分通知编号复用；区分授权与连接，断开或返回设置时按频率限制请求系统重绑。
+- **短信通道**（`AndroidManifest.xml` / `SmsBroadcastReceiver` / `BankSmsRule` / `SmsCaptureParser`）：接收器允许持有系统 `BROADCAST_SMS` 权限的发送方投递，仅申请 `RECEIVE_SMS`；接收器启停与设置同步，同一次广播按发件人合并长短信；同银行多卡优先匹配卡尾，缺省账本未设置时查询实际默认账本；仅传递结构化摘要。
+- **验证**：Debug / Release 各 918 项 JVM 单测 0 失败 0 跳过（新增 24 项：`RecognitionRegressionTest` / `ReceiptIntegrationTest`）；静态门禁 289/289；`assembleRelease` 通过。详见 `docs/review/RECOGNITION_V175.md`。
 
 ## v1.7.5
 

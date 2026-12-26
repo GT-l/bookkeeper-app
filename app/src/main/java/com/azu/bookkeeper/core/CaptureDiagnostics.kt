@@ -46,6 +46,10 @@ enum class CaptureFailReason(val title: String, val advice: String) {
         "创建虚拟屏幕失败",
         "系统拒绝了屏幕捕获，请重新授权截屏；部分 ROM 需要保持常驻通知运行"
     ),
+    RECOGNITION_TIMEOUT(
+        "识屏超时，已停止本次识别",
+        "请停留在单笔账单页重试，或点击手动填写"
+    ),
     FRAME_TIMEOUT(
         "3 秒内没有拿到屏幕画面",
         "屏幕可能处于锁屏/息屏，或 ROM 拦截了捕获；解锁后再试"

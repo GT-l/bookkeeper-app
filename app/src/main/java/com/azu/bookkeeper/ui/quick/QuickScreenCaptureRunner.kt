@@ -81,7 +81,10 @@ class QuickScreenCaptureRunner @Inject constructor(
                 return@launch
             }
             toast("正在识别屏幕上这一笔…")
-            if (!awaitTargetPageReady(service)) {
+            val ready = scope.awaitCapture(SHADE_TIMEOUT_MS + 500L) {
+                kotlinx.coroutines.withContext(Dispatchers.IO) { awaitTargetPageReady(service) }
+            }
+            if (ready != true) {
                 toast("通知栏还没收起，已取消本次识屏；请上滑收起后再点")
                 return@launch
             }
@@ -105,7 +108,7 @@ class QuickScreenCaptureRunner @Inject constructor(
                             )
                         )
                         Unit
-                    }
+                    }.onFailure { openForm(null, "") }
                 } else {
                     openForm(amount, outcome.remark)
                 }
@@ -224,11 +227,15 @@ class QuickScreenCaptureRunner @Inject constructor(
             // （不用于金额/商户抽取，识别口径与 v1.4.6 完全一致）。
             val guardText = buildString {
                 append(outcome.rawText)
-                val full = runCatching {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        PaymentAccessibilityService.readScreenSnapshot(visibleOnly = false)
+                val full = scope.awaitCapture(2_000L) {
+                    kotlinx.coroutines.withContext(Dispatchers.IO) {
+                        PaymentAccessibilityService.readScreenSnapshot(visibleOnly = false)?.text.orEmpty()
                     }
-                }.getOrNull()?.text.orEmpty()
+                } ?: run {
+                    toast("账单复核超时，请核对后再保存")
+                    openForm(amount, outcome.remark)
+                    return@launch
+                }
                 if (full.isNotBlank()) {
                     append('\n').append(full)
                 }
@@ -238,10 +245,11 @@ class QuickScreenCaptureRunner @Inject constructor(
                 openForm(amount, outcome.remark)
                 return@launch
             }
-            val duplicate = runCatching {
+            val duplicate = if (outcome.hasReceiptReference) null else runCatching {
                 autoRecord.findRecentDuplicate(amount, outcome.merchant)
             }.getOrNull()
             if (duplicate != null) {
+                toast("已找到同额账单，请核对后再保存")
                 openForm(amount, outcome.remark)
                 return@launch
             }
@@ -249,10 +257,11 @@ class QuickScreenCaptureRunner @Inject constructor(
                 it.length >= 2 && it !in setOf("支付", "付款", "账单", "已完成", "微信支付", "支付宝")
             }
             if (!outcome.hasReceiptEvidence || (outcome.confidence < AUTO_RECORD_CONFIDENCE && !usableMerchant)) {
+                toast("已识别 " + com.azu.bookkeeper.core.Money.format(amount) + "，请核对后保存")
                 openForm(amount, outcome.remark)
                 return@launch
             }
-            val billId = runCatching {
+            val result = runCatching {
                 autoRecord(
                     amountFen = amount,
                     merchant = outcome.merchant,
@@ -263,10 +272,15 @@ class QuickScreenCaptureRunner @Inject constructor(
                     billType = outcome.billType,
                     sourcePackage = outcome.packageName
                 )
-            }.getOrNull()?.getOrNull()
+            }.getOrNull()
+            if (result is com.azu.bookkeeper.core.Result.Error &&
+                result.error.code == com.azu.bookkeeper.automation.dedup.ReceiptMatch.DUPLICATE) {
+                toast("该订单已记账")
+                return@launch
+            }
+            val billId = result?.getOrNull()
             if (billId != null) {
-                capture.recordSuccessful(outcome)
-                runCatching {
+                val shown = runCatching {
                     overlay.showSuccess(
                         amount,
                         outcome.remark,
@@ -274,8 +288,11 @@ class QuickScreenCaptureRunner @Inject constructor(
                         // v1.5.2：成功卡新增「改一下」——先标注识别文字，再进编辑表单
                         onEdit = { openAnnotationThenEdit(outcome.rawText, outcome.packageName, billId) }
                     )
-                }
+                }.getOrDefault(false)
+                if (!shown) toast("已记账 " + com.azu.bookkeeper.core.Money.format(amount))
+                capture.recordSuccessful(outcome)
             } else {
+                toast("未能自动保存，请核对账单")
                 openForm(amount, outcome.remark)
             }
         }
@@ -337,7 +354,9 @@ class QuickScreenCaptureRunner @Inject constructor(
     }
 
     private fun toast(message: String) {
-        runCatching { Toast.makeText(context, message, Toast.LENGTH_SHORT).show() }
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            runCatching { Toast.makeText(context, message, Toast.LENGTH_SHORT).show() }
+        }
     }
 
     private companion object {

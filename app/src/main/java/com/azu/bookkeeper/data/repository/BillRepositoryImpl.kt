@@ -89,11 +89,15 @@ class BillRepositoryImpl @Inject constructor(
                 val auto = bill.source == BillSource.AUTO_CAPTURE &&
                     bill.verifyStatus == com.azu.bookkeeper.domain.model.VerifyStatus.AUTO_PASSED &&
                     terminalStatus == CaptureEventStatus.CONSUMED_AUTO
-                val smsWindow = if (auto) automationSettings.receiptSmsWindowMs() else null
+                // 校对与自动提交可能同时完成。允许确认疑似同额交易，禁止确认已存在的相同单号。
+                val confirmedReceipt = bill.source == BillSource.AUTO_CAPTURE && !auto &&
+                    ReceiptMatch.ids(bill.ocrRawText).isNotEmpty()
+                val smsWindow = if (auto || confirmedReceipt) automationSettings.receiptSmsWindowMs() else null
                 database.withTransaction {
                     // 读屏、通知、短信可能同时到达。最终判断与余额变更必须串行。
                     if (smsWindow != null) {
                         decision = billDao.receiptDecision(bill, smsWindow)
+                        if (confirmedReceipt && decision == ReceiptMatch.Decision.REVIEW) decision = ReceiptMatch.Decision.NEW
                         if (decision != ReceiptMatch.Decision.NEW) return@withTransaction 0L
                     }
                     val billId = billDao.insert(entity)

@@ -280,7 +280,11 @@ class PaymentAccessibilityService : AccessibilityService() {
         val parser = runCatching { deps.parser() }.getOrNull() ?: return false
         val snapshot = visibleText(root)
         if (!isSessionAlive(sid)) return false
-        if (BillPagePolicy.reject(snapshot)) {
+        if (WechatReceipt.needsVisualDetail(rawPkg, snapshot)) {
+            scheduleScreenshotFallback(parser, PaymentScreenRecognizer.normalizePackage(rawPkg), cls)
+            return true
+        }
+        if (BillPagePolicy.rejectScreen(rawPkg, snapshot)) {
             observeCashier(rawPkg, snapshot)
             return false
         }
@@ -848,7 +852,11 @@ class PaymentAccessibilityService : AccessibilityService() {
                         return@withContext
                     }
                     if (!isSessionAlive(sid)) return@withContext
-                    if (BillPagePolicy.reject(text)) {
+                    if (WechatReceipt.needsVisualDetail(packageName, text)) {
+                        scheduleScreenshotFallback(parser, packageName, className, eventWindowId)
+                        return@withContext
+                    }
+                    if (BillPagePolicy.rejectScreen(packageName, text)) {
                         observeCashier(packageName, text)
                         return@withContext
                     }
@@ -1266,7 +1274,8 @@ class PaymentAccessibilityService : AccessibilityService() {
 
     private fun visibleText(root: AccessibilityNodeInfo): String {
         val bounds = runCatching { Rect().also { root.getBoundsInScreen(it) } }.getOrNull()
-        return ScreenTextCollector.collectVisible(root, bounds?.takeUnless { it.isEmpty })
+        return WechatReceipt.prepare(windowPackage(root),
+            ScreenTextCollector.collectVisible(root, bounds?.takeUnless { it.isEmpty }))
     }
 
     // 收银台不允许写账，但需要结束上一笔同额支付的静默期。
@@ -1287,8 +1296,10 @@ class PaymentAccessibilityService : AccessibilityService() {
         /** v1.3.26：截图 OCR 的行坐标；节点读屏链路为空。 */
         ocrLines: List<com.azu.bookkeeper.automation.ocr.OcrLine> = emptyList()
     ) {
-        if (BillPagePolicy.reject(text) || recognition.screen == PaymentScreen.ENTRY ||
+        if (BillPagePolicy.rejectScreen(packageName, text) || recognition.screen == PaymentScreen.ENTRY ||
             recognition.reason.startsWith("chat")) return
+        if (com.azu.bookkeeper.automation.dedup.ScreenRepeatGuard.shared.skip(
+                packageName, text, System.currentTimeMillis())) return
         if (BillPagePolicy.needsAmount(text)) {
             // 标题先到、金额后到：不能提前进入静默期，否则完整帧会被当作重复。
             if (ocrLines.isEmpty()) scheduleScreenshotFallback(parser, packageName, className)
@@ -1493,7 +1504,8 @@ class PaymentAccessibilityService : AccessibilityService() {
                 }
                 if (!automaticCaptureAllowed()) return@submit
                 val before = windowText(packageName, expectedWindow) ?: return@submit
-                if (BillPagePolicy.reject(before) || WechatNonPaymentPageGuard.shouldSkip(packageName, before) ||
+                if ((!WechatReceipt.needsVisualDetail(packageName, before) &&
+                        BillPagePolicy.rejectScreen(packageName, before)) ||
                     DouyinVideoFeedGuard.shouldSkip(packageName, before) || ForegroundShadeGuard.shouldSkip(before)
                 ) return@submit
                 synchronized(recognitionLock) {
@@ -1557,7 +1569,7 @@ class PaymentAccessibilityService : AccessibilityService() {
                 }
                 if (!isSessionAlive(sid) || !isScreenInteractive()) return@submit
                 if (windowText(packageName, expectedWindow) != before) return@submit
-                val ocrText = ipc.payload?.text.orEmpty()
+                val ocrText = WechatReceipt.prepare(packageName, ipc.payload?.text.orEmpty())
                 if (ocrText.isBlank()) {
                     // 识别失败必须清掉指纹，否则同一屏接下来 2 分钟会被判成「已识别过」而彻底不重试
                     lastShotDigest = 0L
@@ -1701,7 +1713,7 @@ class PaymentAccessibilityService : AccessibilityService() {
             withContext(dispatcher) {
                 val root = matchingRoot(packageName, expectedWindow) ?: return@withContext
                 val text = visibleText(root)
-                if (!isSessionAlive(sid) || BillPagePolicy.reject(text) ||
+                if (!isSessionAlive(sid) || BillPagePolicy.rejectScreen(packageName, text) ||
                     PaymentSceneSilencer.shouldSilence(text) || ForegroundShadeGuard.shouldSkip(text)
                 ) return@withContext
                 // v1.3.33：重读期间用户可能已切回聊天列表，提交前再判一次非交易页

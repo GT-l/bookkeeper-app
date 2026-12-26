@@ -89,6 +89,10 @@ class CaptureCoordinator @Inject constructor(
 
     suspend fun onCapture(event: CaptureEvent) = withContext(ioDispatcher) {
         // 1) eventId 幂等：同一捕获事件重复投递只处理一次
+        val screen = event.captureType == CaptureType.ACCESSIBILITY_TEXT || event.captureType == CaptureType.PROJECTION_IMAGE
+        val repeats = com.azu.bookkeeper.automation.dedup.ScreenRepeatGuard.shared
+        if (screen && (AlipayHomeGuard.matches(event.packageName, event.rawText) ||
+                repeats.skip(event.packageName, event.rawText, System.currentTimeMillis()))) return@withContext
         if (captureDao.findByEventId(event.eventId) != null) return@withContext
 
         // v1.3.22 问题五方案 E：新事件到来时按 24h 节流清理终态事件，防止事件表只增不减。
@@ -403,6 +407,21 @@ class CaptureCoordinator @Inject constructor(
         )
 
         // 先查近期同额候选和历史订单号。事务内再检查，处理多通道并发。
+        suspend fun prompt(duplicate: Boolean = false) {
+            if (screen && !repeats.claimPrompt(bookId, event.packageName, event.rawText, System.currentTimeMillis())) {
+                captureDao.markStatus(event.eventId, CaptureEventStatus.DISCARDED.code)
+                deleteCaptureFile(event.imagePath, "repeated_prompt")
+                return
+            }
+            captureDao.markStatus(event.eventId, CaptureEventStatus.LOW_CONFIDENCE.code)
+            verifier.requestVerify(candidate, duplicate)
+        }
+        val pageAction = verifier.pageAction(candidate)
+        if (pageAction == FeedbackAdaptionPolicy.Action.SUPPRESS) {
+            captureDao.markStatus(event.eventId, CaptureEventStatus.DISCARDED.code)
+            deleteCaptureFile(event.imagePath, "feedback_suppressed")
+            return@withContext
+        }
         val bill = buildBill(candidate, bookId)
         val smsWindow = automationSettings.receiptSmsWindowMs()
         val match = if (amountOk && smsWindow != null) billDao.receiptDecision(bill, smsWindow)
@@ -410,12 +429,11 @@ class CaptureCoordinator @Inject constructor(
         if (match == ReceiptMatch.Decision.SAME) {
             captureDao.markStatus(event.eventId, CaptureEventStatus.DISCARDED.code)
             deleteCaptureFile(event.imagePath, "dedup_discarded")
-            verifier.notifyDuplicated(candidate.amountFen ?: 0L, displayRemark)
+            // 自动重读命中已入账交易时静默结束，避免成功卡之后立即弹出重复提示。
             return@withContext
         }
         if (match == ReceiptMatch.Decision.REVIEW) {
-            captureDao.markStatus(event.eventId, CaptureEventStatus.LOW_CONFIDENCE.code)
-            verifier.requestVerify(candidate, duplicate = true)
+            prompt(duplicate = true)
             return@withContext
         }
 
@@ -428,18 +446,15 @@ class CaptureCoordinator @Inject constructor(
         val effectiveThreshold = if (isSms) minOf(threshold, Constants.SMS_AUTO_THRESHOLD_CAP) else threshold
         val invalidBillFields = (candidate.categoryId ?: 0L) <= 0L || (candidate.accountId ?: 0L) <= 0L
         if (candidate.needsVerification || score < effectiveThreshold || invalidBillFields) {
-            captureDao.markStatus(event.eventId, CaptureEventStatus.LOW_CONFIDENCE.code)
-            verifier.requestVerify(candidate)
+            prompt()
             return@withContext
         }
 
         // v1.4.2：用户纠错回灌的自适应闸门。
         // 该页面误报已达阈值时不再自动入账，转人工校对；宁可漏记不可错记。
         // 判定只读反馈明细，不改数据库、不改冻结词表；NONE 时行为与旧版完全一致。
-        val pageAction = verifier.pageAction(candidate)
-        if (pageAction != FeedbackAdaptionPolicy.Action.NONE) {
-            captureDao.markStatus(event.eventId, CaptureEventStatus.LOW_CONFIDENCE.code)
-            verifier.requestVerify(candidate)
+        if (pageAction == FeedbackAdaptionPolicy.Action.REQUIRE_CONFIRM) {
+            prompt()
             Timber.d(
                 "adaptive gate eventId=%d action=%s hash=%s",
                 event.eventId, pageAction, PageFingerprint.of(candidate.packageName, candidate.rawText)
@@ -466,8 +481,7 @@ class CaptureCoordinator @Inject constructor(
                     deleteCaptureFile(event.imagePath, "dedup_race")
                     return@withContext
                 }
-                captureDao.markStatus(event.eventId, CaptureEventStatus.LOW_CONFIDENCE.code)
-                verifier.requestVerify(candidate, duplicate = result.error.code == ReceiptMatch.UNCERTAIN)
+                prompt(duplicate = result.error.code == ReceiptMatch.UNCERTAIN)
             }
             Result.Loading -> Unit
         }
@@ -608,7 +622,7 @@ class CaptureCoordinator @Inject constructor(
             captureType = candidate.captureType,
             captureImagePath = candidate.imagePath,
             ocrConfidence = candidate.ocrConfidence,
-            ocrRawText = candidate.rawText.take(MAX_RAW_TEXT_LENGTH),
+            ocrRawText = com.azu.bookkeeper.automation.dedup.ReceiptMatch.boundedText(candidate.rawText, MAX_RAW_TEXT_LENGTH),
             // v1.4.3：落来源包名，供首页「又记错了！」对齐页面指纹
             sourcePackage = candidate.packageName,
             verifyStatus = VerifyStatus.AUTO_PASSED,

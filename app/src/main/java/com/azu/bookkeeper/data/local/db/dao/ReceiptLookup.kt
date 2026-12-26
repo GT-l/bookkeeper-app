@@ -12,7 +12,11 @@ suspend fun BillDao.receiptDecision(bill: Bill, smsWindow: Long = ReceiptMatch.W
     val rows = findByTimeRange(bill.bookId, bill.billTime - window, bill.billTime + window)
         .filter { it.amountFen == bill.amountFen && it.billType == bill.billType.code }
         .map { it.toDomain() }
-    val recent = rows.maxOfOrNull { old ->
+    val visible = if (ReceiptMatch.isWalletScreen(bill)) {
+        recentScreenReceipts(bill.bookId, bill.amountFen, bill.billType.code, bill.sourcePackage,
+            bill.createAt - ReceiptMatch.WINDOW_MS, bill.createAt + ReceiptMatch.WINDOW_MS).map { it.toDomain() }
+    } else emptyList()
+    val recent = (rows + visible).maxOfOrNull { old ->
         val sms = old.captureType == CaptureType.SMS || bill.captureType == CaptureType.SMS
         ReceiptMatch.decide(old, bill, if (sms) smsWindow else ReceiptMatch.WINDOW_MS)
     } ?: ReceiptMatch.Decision.NEW

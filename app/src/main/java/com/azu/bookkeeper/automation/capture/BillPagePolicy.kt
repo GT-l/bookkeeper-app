@@ -33,12 +33,15 @@ object BillPagePolicy {
         return settled && anchored && PaidAmount.resolved(text) != null
     }
 
+    fun rejectScreen(pkg: String, text: String): Boolean =
+        AlipayHomeGuard.matches(pkg, text) || WechatNonPaymentPageGuard.shouldSkip(pkg, text) || reject(text)
+
     fun reject(text: String): Boolean {
         if (text.isBlank()) return false // 仍可走已授权的截图通道
         val normalized = OcrTextNormalizer.normalize(text)
         val lines = normalized.lines().map { it.trim() }
         val compact = lines.filterNot { unrelated.matches(it) }.joinToString("").filterNot { it.isWhitespace() }
-        if (checkout.any { it in compact } || promo.containsMatchIn(compact)) return true
+        if (checkout.any { it in compact } || promo.containsMatchIn(compact) || WechatReceipt.isPendingFee(compact)) return true
         if (PaidAmount.isAggregate(compact) && lines.none {
                 !PaidAmount.isAggregate(it) && PaidAmount.resolved(it) != null
             }) return true
@@ -46,11 +49,12 @@ object BillPagePolicy {
         if (paidLine.findAll(normalized).take(2).count() > 1 &&
             lines.count { it in complete } >= 2) return true
         if (blocked.any { it in compact } || PaymentSceneSilencer.shouldSilence(text)) return true
-        if (ForegroundShadeGuard.hasShadeMarkers(normalized)) return true
+        if (ForegroundShadeGuard.hasShadeMarkers(normalized) &&
+            (!WechatReceipt.isDetail(normalized) || "通知：" in text || "通知:" in text)) return true
         if (UiChromeText.isBillListPage(normalized) || PaidAmount.unsafe(normalized)) return true
         if (normalized.lineSequence().any { it.trim() in listTitles } &&
             normalized.lineSequence().count { MoneyKey.fenOf(it) != null } > 1 &&
-            detail.none { it in compact }) return true
+            detail.none { it in compact } && !WechatReceipt.isDetail(normalized)) return true
         return false
     }
 
@@ -69,7 +73,8 @@ object BillPagePolicy {
 
     /** 商品说明、收款方或订单号单独配一个价格并不证明付款。 */
     fun canSubmit(recognition: PaymentScreenRecognizer.Recognition, text: String, packageName: String = ""): Boolean {
-        if (recognition.direction == BillDirection.NEUTRAL || recognition.reason.startsWith("chat")) return false
+        if (recognition.direction == BillDirection.NEUTRAL || recognition.reason.startsWith("chat") ||
+            AlipayHomeGuard.matches(packageName, text) || WechatNonPaymentPageGuard.shouldSkip(packageName, text)) return false
         if (PaymentScreenRecognizer.normalizePackage(packageName) in ConsAppOrderRecognizer.shopping)
             return shoppingReceipt(text)
         if (text.isBlank() || recognition.screen == PaymentScreen.ENTRY || reject(text)) return false

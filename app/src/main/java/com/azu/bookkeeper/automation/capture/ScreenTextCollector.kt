@@ -46,38 +46,46 @@ object ScreenTextCollector {
     fun collectVisible(root: AccessibilityNodeInfo?, windowBounds: Rect?): String = runCatching {
         if (root == null) return ""
         val lines = LinkedHashSet<String>()
-        walkVisible(root, lines, 0, windowBounds)
+        walkVisible(root, lines, 0, windowBounds, NodeBudget())
         merge(lines)
     }.getOrDefault("")
+
+    // 不可见容器也可能有可见子节点，用节点数和时间双限额约束 Binder 遍历。
+    private class NodeBudget {
+        private val start = System.nanoTime()
+        private var remaining = 600
+        fun exhausted() = remaining <= 0 || System.nanoTime() - start >= 1_200_000_000L
+        fun visit() { remaining-- }
+    }
 
     private fun walkVisible(
         node: AccessibilityNodeInfo,
         out: LinkedHashSet<String>,
         depth: Int,
-        windowBounds: Rect?
+        windowBounds: Rect?,
+        budget: NodeBudget
     ) {
-        if (depth > MAX_DEPTH || out.size >= MAX_LINES) return
+        if (depth > MAX_DEPTH || out.size >= MAX_LINES || budget.exhausted()) return
+        budget.visit()
         val visible = runCatching { node.isVisibleToUser }.getOrDefault(true)
-        if (!visible) return
+        // WebView 的虚拟容器可能标为不可见，但其可见子节点仍有有效坐标。
         val bounds = Rect()
         val hasBounds = runCatching {
             node.getBoundsInScreen(bounds)
             !bounds.isEmpty
         }.getOrDefault(false)
-        if (hasBounds) {
-            if (windowBounds != null && !Rect.intersects(bounds, windowBounds)) return
-        } else if (runCatching { node.childCount }.getOrDefault(0) <= 0) {
-            // 没有坐标的叶子节点无法证明可见，直接丢掉；容器继续向下找有坐标的子节点
-            return
+        if (hasBounds && windowBounds != null && !Rect.intersects(bounds, windowBounds)) return
+        if (visible && hasBounds) {
+            val primary = runCatching { node.text?.toString()?.trim().orEmpty() }.getOrDefault("")
+            val secondary = runCatching { node.contentDescription?.toString()?.trim().orEmpty() }.getOrDefault("")
+            if (primary.isNotEmpty()) out.add(primary)
+            if (secondary.isNotEmpty() && secondary != primary) out.add(secondary)
         }
-        val primary = runCatching { node.text?.toString()?.trim().orEmpty() }.getOrDefault("")
-        val secondary = runCatching { node.contentDescription?.toString()?.trim().orEmpty() }.getOrDefault("")
-        if (primary.isNotEmpty()) out.add(primary)
-        if (secondary.isNotEmpty() && secondary != primary) out.add(secondary)
         val children = runCatching { node.childCount }.getOrDefault(0)
         for (i in 0 until children) {
+            if (budget.exhausted() || out.size >= MAX_LINES) break
             val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
-            walkVisible(child, out, depth + 1, windowBounds)
+            walkVisible(child, out, depth + 1, windowBounds, budget)
         }
     }
 
@@ -132,7 +140,7 @@ object ScreenTextCollector {
     fun refine(packageName: String, text: String): String {
         val pkg = PaymentScreenRecognizer.normalizePackage(packageName)
         return when (pkg) {
-            PaymentScreenRecognizer.WECHAT -> PaymentScreenRecognizer.refineWeChatText(text)
+            PaymentScreenRecognizer.WECHAT -> PaymentScreenRecognizer.refineWeChatText(WechatReceipt.prepare(pkg, text))
             // v1.3.28：抖音走严格订单解析（冻结文件 PaymentScreenRecognizer 不动）
             PaymentScreenRecognizer.DOUYIN -> refineDouyinOrder(text)
             else -> text

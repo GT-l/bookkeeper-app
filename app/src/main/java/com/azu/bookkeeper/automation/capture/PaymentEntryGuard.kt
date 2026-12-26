@@ -32,7 +32,7 @@ object PaymentEntryGuard {
     fun isEntryLike(text: String): Boolean {
         if (text.isBlank()) return false
         val compact = text.filterNot { it.isWhitespace() || it == '\u00A0' || it == '\u3000' }
-        if (FINAL_CUES.any { compact.contains(it) }) return false
+        if (FINAL_CUES.any { compact.contains(it) } || WechatReceipt.isPaidFee(compact)) return false
         return ENTRY_CUES.any { compact.contains(it) }
     }
 }

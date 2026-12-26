@@ -50,6 +50,7 @@ class CaptureProgressNotifier @Inject constructor(
                 .setContentTitle("识屏记账")
                 .setContentText(stage.text)
                 .setOngoing(true)
+                .setTimeoutAfter(18_000L)
                 .setProgress(0, 0, true)
                 .setOnlyAlertOnce(true)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)

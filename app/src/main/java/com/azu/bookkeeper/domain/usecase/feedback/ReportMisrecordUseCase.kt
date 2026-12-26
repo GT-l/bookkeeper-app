@@ -47,6 +47,9 @@ class ReportMisrecordUseCase @Inject constructor(
             return Result.Error(AppError.Validation(code = "E_FB_001", userMessage = "账单不存在"))
         }
 
+        com.azu.bookkeeper.automation.dedup.ScreenRepeatGuard.shared.rejected(
+            request.packageName, request.rawText, System.currentTimeMillis()
+        )
         val feedback = RecognitionFeedbackEntity(
             pageHash = PageFingerprint.of(request.packageName, request.rawText),
             packageName = request.packageName,

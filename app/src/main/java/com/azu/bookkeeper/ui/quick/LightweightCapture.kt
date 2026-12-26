@@ -86,6 +86,10 @@ data class CaptureOutcome(
             com.azu.bookkeeper.automation.capture.WechatReceipt.classify(packageName, "", rawText), rawText, packageName
         )
 
+    // 有单号的单笔凭据直接交给事务核对，不让 24 小时同商户同价提示抢先打开新建表单。
+    val hasReceiptReference: Boolean get() = hasReceiptEvidence &&
+        com.azu.bookkeeper.automation.dedup.ReceiptMatch.ids(rawText).isNotEmpty()
+
     val remark: String get() = composeRemark(merchant, goods)
 }
 
@@ -165,7 +169,33 @@ class LightweightCapture @Inject constructor(
         visibleOnly: Boolean = false,
         onResult: (CaptureOutcome) -> Unit
     ) {
-        scope.launch {
+        scope.launch(mainDispatcher) {
+            val result = try {
+                scope.awaitCapture(16_000L) {
+                    var outcome: CaptureOutcome? = null
+                    readOnce(visibleOnly) { outcome = it }
+                    checkNotNull(outcome)
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                progress.clear()
+                throw cancelled
+            } catch (error: Throwable) {
+                Timber.w(error, "主动识屏未能启动")
+                CaptureOutcome(null, "", CaptureFailReason.UNKNOWN)
+            }
+            val finalResult = result ?: CaptureOutcome(null, "", CaptureFailReason.RECOGNITION_TIMEOUT)
+            if (finalResult.reason == CaptureFailReason.RECOGNITION_TIMEOUT ||
+                finalResult.reason == CaptureFailReason.UNKNOWN) {
+                progress.clear()
+                runCatching { progress.showFailed(manualEntryIntent(), finalResult.reason) }
+                runCatching { toast(finalResult.reason.title) }
+            }
+            onResult(finalResult)
+        }
+    }
+
+    private suspend fun readOnce(visibleOnly: Boolean, onResult: (CaptureOutcome) -> Unit) {
+        withContext(mainDispatcher) read@{
             // v1.5.2：用户主动识屏时先看无障碍系统开关。关着就直接提醒「功能已关闭」，
             // 不再走到「截图也没成功 / 该页面无法自动记账」这种让人误判的提示。
             // 这一步放在所有入口（摇一摇 / 通知栏 / 悬浮球）共用的管线起点，避免各入口漏检。
@@ -210,7 +240,7 @@ class LightweightCapture @Inject constructor(
                         detail = if (a11yDead) "主动识屏时无障碍开关开着但服务未运行" else "主动识屏时无障碍系统开关已关闭"
                     )
                 )
-                return@launch
+                return@read
             }
             // v1.3.22 问题二方案 D：读取可选解析调试开关（默认关）
             val parseTraceEnabled = runCatching {
@@ -250,8 +280,9 @@ class LightweightCapture @Inject constructor(
                     userMessage != null -> userMessage
                     else -> "识屏失败：${reason.title}"
                 }
-                runCatching { toast(message) }
-                onResult(CaptureOutcome(null, "", reason, detail, needAnnotation = needAnnotation))
+                if (reason != CaptureFailReason.UNKNOWN) runCatching { toast(message) }
+                onResult(CaptureOutcome(null, "", reason, detail,
+                    rawText = if (needAnnotation) rawText else "", packageName = pagePackage, needAnnotation = needAnnotation))
             }
 
             // v1.5.1：该页面上次用户标注的方向；succeed 判 billType 时优先采用。
@@ -270,7 +301,7 @@ class LightweightCapture @Inject constructor(
                 // v1.5.2：金额 <= 0（OCR 把「-8.00」/「0.00」当金额）绝不自动记账。
                 // 调用方只在金额 > 0 时才走到这里，这里是最后一道防御。
                 if (amountFen <= 0L) {
-                    steps += DiagnosticStep("金额校验", false, "金额 $amountFen 分不属于有效扣款")
+                    fail(CaptureFailReason.EXTRACT_EMPTY, "金额无效", rawText, needAnnotation = true)
                     return
                 }
                 // v1.3.29 真机日志：10:28 三次摇一摇都在「全部账单」列表页，
@@ -284,8 +315,7 @@ class LightweightCapture @Inject constructor(
                     fail(CaptureFailReason.NOT_SINGLE_BILL, "识别到列表页多笔金额", rawText)
                     return
                 }
-                if (com.azu.bookkeeper.automation.capture.BillPagePolicy.reject(rawText) ||
-                    com.azu.bookkeeper.automation.capture.WechatNonPaymentPageGuard.shouldSkip(pagePackage, rawText)
+                if (com.azu.bookkeeper.automation.capture.BillPagePolicy.rejectScreen(pagePackage, rawText)
                 ) {
                     fail(CaptureFailReason.NOT_SINGLE_BILL, "请打开已完成的单笔账单详情再试", rawText)
                     return
@@ -422,7 +452,11 @@ class LightweightCapture @Inject constructor(
                     val snapshot = withContext(ioDispatcher) {
                         PaymentAccessibilityService.readScreenSnapshot(visibleOnly)
                     }
-                    if (snapshot != null && snapshot.text.isNotBlank()) {
+                    if (snapshot != null && com.azu.bookkeeper.automation.capture.WechatReceipt.needsVisualDetail(
+                            snapshot.packageName, snapshot.text)) {
+                        pagePackage = snapshot.packageName
+                        steps += DiagnosticStep("读屏节点", false, "微信只返回账单导航，尝试识别可见画面")
+                    } else if (snapshot != null && snapshot.text.isNotBlank()) {
                         rawText = snapshot.text
                         pagePackage = snapshot.packageName
                         steps += DiagnosticStep(
@@ -430,11 +464,10 @@ class LightweightCapture @Inject constructor(
                             "${snapshot.nodeCount} 个文本节点 / ${snapshot.text.length} 字 / ${snapshot.packageName}"
                         )
                         runCatching { progress.showStage(CaptureProgressNotifier.Stage.EXTRACT) }
-                        if (com.azu.bookkeeper.automation.capture.BillPagePolicy.reject(rawText) ||
-                            com.azu.bookkeeper.automation.capture.WechatNonPaymentPageGuard.shouldSkip(pagePackage, rawText)
+                        if (com.azu.bookkeeper.automation.capture.BillPagePolicy.rejectScreen(pagePackage, rawText)
                         ) {
                             fail(CaptureFailReason.NOT_SINGLE_BILL, "请打开已完成的单笔账单详情再试", rawText)
-                            return@launch
+                            return@read
                         }
                         val extracted = extract(rawText, parseTraceEnabled)
                         // v1.5.1：用用户上次标注兜底（金额/用途/方向）
@@ -446,7 +479,7 @@ class LightweightCapture @Inject constructor(
                                 amountFen, fields.merchant, fields.goods, fields.confidence, rawText,
                                 CaptureType.ACCESSIBILITY_TEXT, fields.goodsWarning
                             )
-                            return@launch
+                            return@read
                         }
                         steps += DiagnosticStep(
                             "读屏提取", false,
@@ -473,7 +506,7 @@ class LightweightCapture @Inject constructor(
                     val before = withContext(ioDispatcher) { PaymentAccessibilityService.activeWindowKey() }
                     if (before != null && pagePackage.isNotBlank() && before.first != pagePackage) {
                         fail(CaptureFailReason.NOT_SINGLE_BILL, "页面已切换，请停留在单笔账单页重试", "")
-                        return@launch
+                        return@read
                     }
                     val frame = withContext(ioDispatcher) { channels.capture() }
                     val bitmap = frame.bitmap
@@ -505,7 +538,7 @@ class LightweightCapture @Inject constructor(
                             }
                             fail(reason, message, "", userMessage = message)
                         }
-                        return@launch
+                        return@read
                     }
                     steps += DiagnosticStep("截屏（${frame.channel}）", true, frame.detail)
 
@@ -518,13 +551,13 @@ class LightweightCapture @Inject constructor(
                     val after = withContext(ioDispatcher) { PaymentAccessibilityService.activeWindowKey() }
                     if (before != after) {
                         fail(CaptureFailReason.NOT_SINGLE_BILL, "识别期间窗口变化，请重新识屏", "")
-                        return@launch
+                        return@read
                     }
                     if (pagePackage.isBlank()) pagePackage = before?.first.orEmpty()
                     val payload = ipc.payload
                     if (payload == null) {
                         fail(CaptureFailReason.OCR_PROCESS_FAILED, ipc.error ?: "unknown", rawText)
-                        return@launch
+                        return@read
                     }
                     // v1.3.16：引擎异常必须单独报。以前它和「页面真的没字」都是 0 字结果，
                     // 用户只能看到「识别到文字但没找到扣款金额」，真正原因被藏起来了。
@@ -535,7 +568,7 @@ class LightweightCapture @Inject constructor(
                             "OCR 引擎异常：${payload.error}（截图 ${frame.detail}）",
                             rawText
                         )
-                        return@launch
+                        return@read
                     }
                     val ocrNoText = payload.text.isBlank()
                     if (ocrNoText) {
@@ -549,12 +582,12 @@ class LightweightCapture @Inject constructor(
                         )
                     }
                     // 同一窗口内也可能发生页面跳转，禁止将旧节点的商户与新图的金额拼成一笔。
-                    if (!ocrNoText) rawText = payload.text
+                    if (!ocrNoText) rawText = com.azu.bookkeeper.automation.capture.WechatReceipt.prepare(pagePackage, payload.text)
                     // v1.5.1：识屏 + 截图 OCR 都没识别出任何文字 → 放弃识别，明确提醒
                     // 注意：读屏阶段可能已有文字（rawText 非空），这里只判「两路加起来是否一个字都没有」。
                     if (rawText.isBlank()) {
                         fail(CaptureFailReason.OCR_EMPTY, "该页面无法自动记账：截图后仍未识别出文字", "")
-                        return@launch
+                        return@read
                     }
                     // v1.3.26：把 OCR 行坐标带进去，版面解析器才能按「居中标题行」找商户
                     val ocrExtracted = extract(rawText, parseTraceEnabled, payload.lines)
@@ -569,7 +602,7 @@ class LightweightCapture @Inject constructor(
                             amountFen, ocrFields.merchant, ocrFields.goods, ocrFields.confidence, rawText,
                             CaptureType.PROJECTION_IMAGE, ocrFields.goodsWarning
                         )
-                        return@launch
+                        return@read
                     }
                     // 有文字但抽不到 / 抽到异常金额 → 标记 needAnnotation，交给上层拉逐行标注界面确认
                     fail(
@@ -582,7 +615,7 @@ class LightweightCapture @Inject constructor(
                         rawText,
                         needAnnotation = true
                     )
-                    return@launch
+                    return@read
                 }
 
                 // ---------- 两条路都不可用 ----------
@@ -604,6 +637,8 @@ class LightweightCapture @Inject constructor(
                         userMessage = "读屏无文字，截图兜底不可用：$why"
                     )
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (t: Throwable) {
                 // 任何异常都不许逃出：抛出会让前台服务/进程崩掉
                 fail(

@@ -8,10 +8,65 @@ object WechatReceipt {
     private val outgoing = listOf("已存入对方零钱", "对方已收款", "已转入对方", "红包已发出", "已发出红包", "已支付群收款")
     private val signed = Regex("""(?m)^[ \t]*([+−－-])[ \t]*[¥￥]?[ \t]*[0-9,]+\.[0-9]{2}[ \t]*元?[ \t]*$""")
     private val internal = listOf("零钱提现", "提现成功", "提现到账", "零钱充值", "零钱通转入", "零钱通转出")
+    private val feePaid = listOf("扣费成功", "已扣费", "扣款成功", "已扣款", "缴费成功", "已缴费", "支付成功", "已支付", "已付款")
+    private val feeContext = listOf("通行费", "高速费", "高速被扫支付", "高速公路", "ETC", "停车费", "自动扣费", "免密扣费")
+    private val feeFields = listOf("扣费金额", "扣款金额", "通行费金额", "支付金额", "实付", "实际扣款")
+    private val pending = listOf("待缴费", "未缴费", "待扣费", "预计扣费", "扣费失败", "缴费失败", "未扣费", "扣费中", "尚未扣款")
+    private val splitSymbol = Regex("""(?m)^([+−－-]?[ \t]*[¥￥]|[+−－-])[ \t]*\n[ \t]*(?=[¥￥]?[0-9])""")
+    private val splitDecimal = Regex("""(?m)^([+−－-]?[¥￥]?[0-9]{1,5})[ \t]*\n[ \t]*(\.[0-9]{2}元?)[ \t]*$""")
+    private val wrappedId = Regex("""(交易单号[ :：\n\t]*[0-9]{18,30})[ \t]*\n[ \t]*([0-9]{1,10})(?=[ \t]*(?:\n|$))""")
+    private val speed = Regex("""(?im)^[ \t]*[0-9]+(?:\.[0-9]+)?[ \t]*\n?[ \t]*[KM]B/S[ \t]*$""")
+    private val peerTitle = Regex("""(?m)^[ \t]*([^，,。:：¥￥\r\n]{1,24}?)已收款[ \t]*$""")
+
+    fun peer(text: String): String? {
+        if ("转账时间" !in text || "收款时间" !in text || "已存入零钱" in text) return null
+        return peerTitle.find(text)?.groupValues?.get(1)?.trim()
+            ?.takeUnless { it in setOf("你", "您", "我", "自己", "已", "微信", "微信支付") }
+    }
+
+    /** “全部账单”也出现在单笔详情顶部。要求交易状态、时间和单号共同出现。 */
+    fun isDetail(text: String): Boolean =
+        "当前状态" in text && "支付时间" in text && ("交易单号" in text || "商户单号" in text) &&
+            ("支付成功" in text || "付款成功" in text) && signed.findAll(text).singleOrNull() != null
+
+    fun prepare(pkg: String, text: String): String {
+        if (PaymentScreenRecognizer.normalizePackage(pkg) != PaymentScreenRecognizer.WECHAT) return text
+        val joined = splitSymbol.replace(text, "$1").let { splitSymbol.replace(it, "$1") }
+        val amounts = splitDecimal.replace(joined, "$1$2")
+        return wrappedId.replace(speed.replace(amounts, ""), "$1$2")
+    }
+
+    /** 微信自绘页有时只暴露右上角链接。这种空壳仅允许再取一帧，不能直接入账。 */
+    fun needsVisualDetail(pkg: String, text: String): Boolean {
+        if (PaymentScreenRecognizer.normalizePackage(pkg) != PaymentScreenRecognizer.WECHAT) return false
+        val tokens = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        return tokens.size in 1..6 && "全部账单" in tokens &&
+            tokens.all { it in setOf("全部账单", "返回", "关闭", "微信支付", "账单服务", "更多", "账单详情") }
+    }
+
+    fun isPaidFee(text: String): Boolean {
+        val compact = text.filterNot(Char::isWhitespace)
+        if (pending.any { it in compact } || feeContext.none { it in compact }) return false
+        val completed = feePaid.any { it in compact } ||
+            listOf("支付时间", "扣费时间", "扣款时间", "缴费时间").any { it in compact }
+        val receipt = listOf("账单详情", "交易详情", "扣费凭证", "支付凭证", "缴费详情", "交易单号", "订单号", "商户单号").any { it in compact }
+        return completed && (receipt || feeFields.any { it in compact })
+    }
+
+    fun isPendingFee(text: String): Boolean {
+        val compact = text.filterNot(Char::isWhitespace)
+        return pending.any { it in compact }
+    }
+
     fun direction(text: String): BillDirection? {
         val normalized = OcrTextNormalizer.normalize(text)
         val compact = normalized.filterNot { it.isWhitespace() }
         if (internal.any { it in compact }) return BillDirection.NEUTRAL
+        if (peer(normalized) != null) return BillDirection.EXPENSE
+        if ("你已收款" in compact || "您已收款" in compact) return BillDirection.INCOME
+        if (isDetail(normalized)) return if (signed.find(normalized)?.groupValues?.get(1) == "+")
+            BillDirection.INCOME else BillDirection.EXPENSE
+        if (isPaidFee(compact)) return BillDirection.EXPENSE
         if (outgoing.any { it in compact }) return BillDirection.EXPENSE
         if (incoming.any { it in compact }) return BillDirection.INCOME
         if (listOf("账单详情", "零钱明细", "交易详情", "转账详情").none { it in compact }) return null
@@ -23,17 +78,31 @@ object WechatReceipt {
 
     fun classify(pkg: String, cls: String, text: String): PaymentScreenRecognizer.Recognition {
         val raw = PaymentScreenRecognizer.classify(pkg, cls, text)
+        val normalized = PaymentScreenRecognizer.normalizePackage(pkg)
+        if (normalized == PaymentScreenRecognizer.WECHAT && cls.endsWith("LauncherUI") &&
+            !WechatNonPaymentPageGuard.shouldSkip(pkg, text) && (isDetail(text) || isPaidFee(text) ||
+                ("转账时间" in text && "收款时间" in text && "已收款" in text) ||
+                ("账单详情" in text && ("交易单号" in text || "支付时间" in text)))) {
+            // 微信小程序返回的宿主类名仍可能是 LauncherUI，只有明确的独立凭据才重判。
+            return classify(normalized, "", text)
+        }
         if (raw.reason.startsWith("chat") || raw.direction == BillDirection.NEUTRAL) return raw
         if (pkg in ConsAppOrderRecognizer.shopping && BillPagePolicy.shoppingReceipt(text))
             return raw.copy(screen = PaymentScreen.DETAIL, reason = "shoppingReceipt", direction = BillDirection.EXPENSE)
-        if (pkg != PaymentScreenRecognizer.WECHAT) return raw
+        if (normalized != PaymentScreenRecognizer.WECHAT) return raw
         val direction = direction(text) ?: return raw
         if (raw.screen == PaymentScreen.ENTRY && !matches(text)) return raw
         return raw.copy(
             screen = if (raw.screen == PaymentScreen.SUCCESS) raw.screen else PaymentScreen.DETAIL,
             direction = direction,
             reason = "wechatReceipt",
-            scene = if (raw.scene != PaymentScene.UNKNOWN) raw.scene else PaymentScene.WECHAT_BILL_DETAIL
+            scene = when {
+                "转账时间" in text && "收款时间" in text && "已收款" in text ->
+                    if (direction == BillDirection.INCOME) PaymentScene.WECHAT_TRANSFER_IN else PaymentScene.WECHAT_TRANSFER_OUT
+                isDetail(text) -> PaymentScene.WECHAT_BILL_DETAIL
+                raw.scene != PaymentScene.UNKNOWN -> raw.scene
+                else -> PaymentScene.WECHAT_BILL_DETAIL
+            }
         )
     }
 }

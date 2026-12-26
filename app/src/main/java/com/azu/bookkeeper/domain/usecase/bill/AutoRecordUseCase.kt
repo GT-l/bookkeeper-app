@@ -122,7 +122,7 @@ class AutoRecordUseCase @Inject constructor(
             source = BillSource.AUTO_CAPTURE,
             captureType = captureType,
             ocrConfidence = confidence,
-            ocrRawText = rawText.take(2000),
+            ocrRawText = com.azu.bookkeeper.automation.dedup.ReceiptMatch.boundedText(rawText),
             sourcePackage = sourcePackage,
             verifyStatus = if (userConfirmed) VerifyStatus.USER_CONFIRMED else VerifyStatus.AUTO_PASSED
         )

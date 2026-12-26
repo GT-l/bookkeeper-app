@@ -75,7 +75,12 @@ class PaymentTextAnalyzer @Inject constructor() {
         // 只要最终商户仍是 UI / 提示 / 促销文案，就留空走人工校对，绝不写进账本。
         if (UiChromeText.isUiChrome(merchant)) merchant = ""
         if (layout.isEmpty() || merchant.isBlank()) merchant = ReceiptDetails.merchant(lines).ifBlank { merchant }
-        val goods = normalizeGoods(ReceiptDetails.goods(lines, merchant), merchant).ifBlank { extractBestGoods(lines, merchant) }
+        val walletTitle = ReceiptDetails.walletTitle(lines)
+        if (walletTitle.isNotBlank()) merchant = walletTitle
+        val goods = normalizeGoods(ReceiptDetails.goods(lines, merchant), merchant).ifBlank {
+            if (walletTitle.isNotBlank() && lines.none { it == "商品" || it.startsWith("商品说明") }) ""
+            else extractBestGoods(lines, merchant)
+        }
 
         var confidence = 0f
         if (amountFen != null) confidence += 0.5f

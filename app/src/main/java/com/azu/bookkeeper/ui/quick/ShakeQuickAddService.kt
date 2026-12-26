@@ -288,7 +288,7 @@ class ShakeQuickAddService : Service() {
      */
     private fun handleRecognized(outcome: CaptureOutcome, capture: LightweightCapture, amount: Long) {
         scope.launch {
-            val duplicate = runCatching {
+            val duplicate = if (outcome.hasReceiptReference) null else runCatching {
                 entryPoint.autoRecord().findRecentDuplicate(amount, outcome.merchant)
             }.getOrNull()
             if (duplicate != null) {
@@ -350,7 +350,7 @@ class ShakeQuickAddService : Service() {
     private fun autoRecord(outcome: CaptureOutcome, capture: LightweightCapture, amount: Long, userConfirmed: Boolean = false) {
         scope.launch {
             val recorder = runCatching { entryPoint.autoRecord() }.getOrNull()
-            val billId = if (recorder == null) {
+            val result = if (recorder == null) {
                 null
             } else {
                 runCatching {
@@ -367,14 +367,19 @@ class ShakeQuickAddService : Service() {
                         sourcePackage = outcome.packageName,
                         userConfirmed = userConfirmed
                     )
-                }.getOrNull()?.getOrNull()
+                }.getOrNull()
             }
+            if (result is com.azu.bookkeeper.core.Result.Error &&
+                result.error.code == com.azu.bookkeeper.automation.dedup.ReceiptMatch.DUPLICATE) {
+                capture.toast("该订单已记账")
+                return@launch
+            }
+            val billId = result?.getOrNull()
             if (billId != null) {
-                capture.recordSuccessful(outcome)
                 // v1.3.1：成功反馈统一走屏幕底部轻卡片（3 秒自消），
                 // 不再 Toast + 常驻通知栏两段打扰。
                 // v1.4.3：和主识屏链路一样给「记错了」——删除这笔 + 回灌负反馈。
-                runCatching {
+                val shown = runCatching {
                     entryPoint.overlayVerify().showSuccess(
                         amount,
                         outcome.remark,
@@ -382,7 +387,9 @@ class ShakeQuickAddService : Service() {
                         // v1.5.2：成功卡新增「改一下」，复用逐行标注 → 编辑表单
                         onEdit = { openAnnotationThenEdit(outcome.rawText, outcome.packageName, billId) }
                     )
-                }
+                }.getOrDefault(false)
+                if (!shown) capture.toast("已记账 " + com.azu.bookkeeper.core.Money.format(amount))
+                capture.recordSuccessful(outcome)
                 com.azu.bookkeeper.core.CaptureLog.i(
                     applicationContext, "CAPTURE",
                     "自动记账成功 billId=$billId amount=$amount conf=${outcome.confidence}" +

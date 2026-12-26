@@ -386,7 +386,10 @@ check("T-FB-17 成功卡片带纠错按钮",
 controller = read("app/src/main/java/com/azu/bookkeeper/automation/verify/VerificationController.kt")
 check("T-FB-18 控制器接线反馈", "pageAction" in controller and "reportMisrecord" in controller)
 coord = read("app/src/main/java/com/azu/bookkeeper/automation/capture/CaptureCoordinator.kt")
-check("T-FB-19 自动入账前过闸门", "adaptive gate" in coord and "FeedbackAdaptionPolicy.Action.NONE" in coord)
+check("T-FB-19 自动入账前区分静默拒绝和人工校对",
+      0 < coord.find("verifier.pageAction(candidate)") < coord.find("FeedbackAdaptionPolicy.Action.SUPPRESS")
+      < coord.find("feedback_suppressed") < coord.find("FeedbackAdaptionPolicy.Action.REQUIRE_CONFIRM")
+      < coord.find("billRepository.addWithBalanceTx"))
 check("T-FB-20 不存页面原文保护隐私",
       "text_preview" not in read("app/src/main/java/com/azu/bookkeeper/data/local/db/entity/RecognitionFeedbackEntity.kt"))
 for name, path in [

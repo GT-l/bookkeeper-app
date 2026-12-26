@@ -85,6 +85,7 @@ class LearnedAutoCaptureUseCase @Inject constructor(
         if (!com.azu.bookkeeper.automation.capture.BillPagePolicy.canSubmit(
                 com.azu.bookkeeper.automation.capture.WechatReceipt.classify(pkg, "", rawText), rawText, pkg
             )) return@withContext false
+        if (com.azu.bookkeeper.automation.dedup.ScreenRepeatGuard.shared.skip(pkg, rawText, nowMs)) return@withContext false
         val currentHash = PageFingerprint.of(pkg, rawText)
         // v1.5.4：联判——上级页 + 当前页联合指纹命中才算学过；再校验大部分内容行一致。
         val jointHash = AdjacentPagePolicy.jointHash(parentHash, currentHash)

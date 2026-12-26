@@ -98,6 +98,12 @@ interface BillDao {
     )
     suspend fun findByTimeRange(bookId: Long, startMillis: Long, endMillis: Long): List<BillEntity>
 
+    // 动态详情的首帧可能没有交易时间。只比较最近写入的少量行，避免按 create_at 全表扫描。
+    @Query("SELECT * FROM (SELECT * FROM bills ORDER BY bill_id DESC LIMIT 64) " +
+        "WHERE book_id = :bookId AND amount_fen = :amount AND bill_type = :type " +
+        "AND source_package = :pkg AND create_at BETWEEN :start AND :end")
+    suspend fun recentScreenReceipts(bookId: Long, amount: Long, type: Int, pkg: String, start: Long, end: Long): List<BillEntity>
+
     @Query("SELECT * FROM bills WHERE book_id = :bookId AND amount_fen = :amount " +
         "AND bill_type = :type AND instr(ocr_raw_text, :reference) > 0 ORDER BY bill_time DESC LIMIT 5")
     suspend fun byReceiptReference(bookId: Long, amount: Long, type: Int, reference: String): List<BillEntity>

@@ -281,7 +281,7 @@ class VerificationController @Inject constructor(
      * v1.4.2：查询该页面在当前反馈下的处置动作。
      *
      * 只读反馈明细，不修改任何状态；判定算法收敛在纯函数 [FeedbackAdaptionPolicy] 中。
-     * SUPPRESS / REQUIRE_CONFIRM 都意味着「不再自动入账」，由调用方转人工校对。
+     * SUPPRESS 静默丢弃，REQUIRE_CONFIRM 才转人工校对。
      */
     suspend fun pageAction(candidate: CaptureCandidate): FeedbackAdaptionPolicy.Action =
         pageFeedback.actionFor(candidate.packageName, candidate.rawText)
@@ -487,7 +487,7 @@ class VerificationController @Inject constructor(
             captureType = candidate.captureType,
             captureImagePath = candidate.imagePath,
             ocrConfidence = candidate.ocrConfidence,
-            ocrRawText = candidate.rawText.take(MAX_RAW_TEXT_LENGTH),
+            ocrRawText = com.azu.bookkeeper.automation.dedup.ReceiptMatch.boundedText(candidate.rawText, MAX_RAW_TEXT_LENGTH),
             // v1.4.3：用户校对入账同样记录来源包名，之后首页纠错才能命中同一页面
             sourcePackage = candidate.packageName,
             verifyStatus = VerifyStatus.USER_CORRECTED,
@@ -500,6 +500,9 @@ class VerificationController @Inject constructor(
             // 主理人裁决：用户介入（含低置信度确认 / 改写）→ USER_CORRECTED 终态
             terminalStatus = CaptureEventStatus.USER_CORRECTED
         ).also { result ->
+            if (result is Result.Error && result.error.code == com.azu.bookkeeper.automation.dedup.ReceiptMatch.DUPLICATE) {
+                discardEvent(decision.eventId, "already_recorded")
+            }
             if (result.isSuccess) {
                 // USER_CORRECTED 终态：确认入账成功后清理截图缓存
                 deleteCaptureImage(pending.imagePath, "verify_bill_created")

@@ -89,7 +89,7 @@ object WechatNonPaymentPageGuard {
         val tabs = HOME_TABS.count { tab -> lines.any { isStandaloneTab(it, tab) } }
         if (tabs >= 3) return Decision(true, "homeTabs:$tabs")
 
-        val evidence = hasPaymentEvidence(text)
+        val evidence = hasPaymentEvidence(text) || WechatReceipt.isPaidFee(text)
 
         // 2) 「我 / 服务 / 联系人资料」页：只有用户信息 + 功能入口，没有单笔凭据
         val profileFields = PROFILE_FIELDS.count { compact.contains(it) }

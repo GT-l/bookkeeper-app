@@ -1,8 +1,19 @@
-# 少花点儿 · 版本变更记录 — v1.7.6
+# 少花点儿 · 版本变更记录 — v1.7.7
 
 一款**完全本地离线**的 Android 原生记账应用。支持手动记账与多路自动捕获，数据经 SQLCipher 加密存储在本地，不联网、不上传、不收集任何个人信息。
 
-> 当前 tag `v1.7.6`，versionCode 76，数据库版本 10。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+> 当前 tag `v1.7.7`，versionCode 77，数据库版本 10。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+
+## v1.7.7
+
+拦截支付宝首页误记与同单重复 + 修复微信四类账单的金额 / 备注 / 方向 + 主动识屏 16 秒总期限，**数据库版本仍为 10**，不改表结构。
+
+- **支付宝首页拦截**（新 `automation/capture/AlipayHomeGuard.kt`）：按导航、常用功能和消息摘要识别首页，卡片内的付款文案不再触发记账；`BillPagePolicy` / `CaptureCoordinator` 同链路接入。
+- **微信账单识别**（`WechatReceipt` / `ReceiptDetails` / `PaymentTextAnalyzer` / `PaidAmount`）：按四张用户截图脱敏样本回归——微信小店、速通卡（北京速通科技 · 高速通行费）、对方昵称已收款、你已收款存入零钱；状态栏网速不计入金额；恢复换行单号；「在此商户的交易」「发起群收款」等操作入口不当作商户名；转账与收款时间同时存在时按收款主体定方向；识别本人收款为收入并忽略「零钱余额」入口；真正退款成功仍拦截。
+- **同单重复治理**（新 `automation/dedup/ScreenRepeatGuard.kt`，改 `ReceiptMatch` / `ReceiptLookup` / `BillDao` / `BillRepositoryImpl`）：已开启去重时完整订单号在自动与确认写入两条路径都过事务复核，长页面保留尾部单号；快捷入口遇到单号跳过同商户同价预提示，交给写入事务核对；确定重复的自动事件不再单独弹卡；详情分步加载导致首帧时间错误时，额外核对最近 64 行同账本 / 同来源 / 同金额 / 同方向的近期记录；不同单号、方向或账本均保留；已有重复账单不自动清理。
+- **校对与反馈**（`ReportMisrecordUseCase` / `VerificationController` / `CaptureCoordinator` / `LearnedAutoCaptureUseCase`）：「记错了」立即在本进程内暂停该交易自动触发 10 分钟；持久化反馈达到抑制条件时静默丢弃，要求核对的反馈才显示校对卡；重复校对卡按账本 + 交易标识限频 90 秒。
+- **主动识屏超时**（新 `ui/quick/CaptureDeadline.kt`，改 `LightweightCapture` / `QuickScreenCaptureRunner` / `ShakeQuickAddService` / `CaptureProgressNotifier`）：读屏与 OCR 共用 16 秒总期限，迟到结果不入账；通知栏入口另有面板收起等待与写入前复核；失败保留可标注文字，成功卡无法展示时用系统短提示；页面只给「全部账单」等导航节点时仅在已有可用截图通道时尝试 OCR，不绕过系统禁截屏。
+- **验证**：Debug / Release 各 932 项 JVM 单测 0 失败 0 跳过（新增 14 项，重点 `PaymentPageReplayTest`）；静态门禁 289/289；`assembleRelease` 通过。详见 `docs/review/PAYMENT_PAGE_REPLAY.md`。
 
 ## v1.7.6
 

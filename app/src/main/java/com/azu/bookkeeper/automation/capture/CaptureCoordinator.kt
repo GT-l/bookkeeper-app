@@ -10,7 +10,6 @@ import com.azu.bookkeeper.automation.dedup.ReceiptMatch
 import com.azu.bookkeeper.data.local.db.dao.receiptDecision
 import com.azu.bookkeeper.automation.dedup.PruneCaptureEventsUseCase
 import com.azu.bookkeeper.automation.feedback.FeedbackAdaptionPolicy
-import com.azu.bookkeeper.automation.feedback.PageFingerprint
 import com.azu.bookkeeper.automation.learning.PageTextAnnotationUseCase
 import com.azu.bookkeeper.automation.ocr.ConfidenceCalculator
 import com.azu.bookkeeper.automation.ocr.ExtractedFields
@@ -406,7 +405,7 @@ class CaptureCoordinator @Inject constructor(
             finalScore = score
         )
 
-        // 先查近期同额候选和历史订单号。事务内再检查，处理多通道并发。
+        // 需要校对的候选先排查已记账的同一笔，避免重复弹窗。
         suspend fun prompt(duplicate: Boolean = false) {
             if (screen && !repeats.claimPrompt(bookId, event.packageName, event.rawText, System.currentTimeMillis())) {
                 captureDao.markStatus(event.eventId, CaptureEventStatus.DISCARDED.code)
@@ -423,20 +422,6 @@ class CaptureCoordinator @Inject constructor(
             return@withContext
         }
         val bill = buildBill(candidate, bookId)
-        val smsWindow = automationSettings.receiptSmsWindowMs()
-        val match = if (amountOk && smsWindow != null) billDao.receiptDecision(bill, smsWindow)
-            else ReceiptMatch.Decision.NEW
-        if (match == ReceiptMatch.Decision.SAME) {
-            captureDao.markStatus(event.eventId, CaptureEventStatus.DISCARDED.code)
-            deleteCaptureFile(event.imagePath, "dedup_discarded")
-            // 自动重读命中已入账交易时静默结束，避免成功卡之后立即弹出重复提示。
-            return@withContext
-        }
-        if (match == ReceiptMatch.Decision.REVIEW) {
-            prompt(duplicate = true)
-            return@withContext
-        }
-
         // 7) 强制校对：字段缺失 / 分数不足 / 分类或账户无效 → 低置信度队列；否则自动入账。
         // categoryId<=0 的候选即使分数达标也绝不能直接建单，否则会产生「无分类账单」（QA F-02）；
         // 交由校对弹窗让用户选择分类 / 账户，符合 PRD 22.10「未命中归其他支出并弹窗校对」。
@@ -445,23 +430,20 @@ class CaptureCoordinator @Inject constructor(
         // 与用户配置的阈值取较小值（用户若主动调低到 0.5 仍以用户为准）。
         val effectiveThreshold = if (isSms) minOf(threshold, Constants.SMS_AUTO_THRESHOLD_CAP) else threshold
         val invalidBillFields = (candidate.categoryId ?: 0L) <= 0L || (candidate.accountId ?: 0L) <= 0L
-        if (candidate.needsVerification || score < effectiveThreshold || invalidBillFields) {
-            prompt()
+        val requireConfirmation = pageAction == FeedbackAdaptionPolicy.Action.REQUIRE_CONFIRM
+        if (candidate.needsVerification || score < effectiveThreshold || invalidBillFields || requireConfirmation) {
+            val window = if (amountOk) automationSettings.receiptSmsWindowMs() else null
+            val match = if (window != null) billDao.receiptDecision(bill, window) else ReceiptMatch.Decision.NEW
+            if (match == ReceiptMatch.Decision.SAME) {
+                captureDao.markStatus(event.eventId, CaptureEventStatus.DISCARDED.code)
+                deleteCaptureFile(event.imagePath, "dedup_discarded")
+            } else {
+                prompt(duplicate = match == ReceiptMatch.Decision.REVIEW)
+            }
             return@withContext
         }
 
-        // v1.4.2：用户纠错回灌的自适应闸门。
-        // 该页面误报已达阈值时不再自动入账，转人工校对；宁可漏记不可错记。
-        // 判定只读反馈明细，不改数据库、不改冻结词表；NONE 时行为与旧版完全一致。
-        if (pageAction == FeedbackAdaptionPolicy.Action.REQUIRE_CONFIRM) {
-            prompt()
-            Timber.d(
-                "adaptive gate eventId=%d action=%s hash=%s",
-                event.eventId, pageAction, PageFingerprint.of(candidate.packageName, candidate.rawText)
-            )
-            return@withContext
-        }
-
+        // 高分候选只在入账事务内检查一次。重复时静默丢弃，同额存疑仍交给用户确认。
         when (val result = billRepository.addWithBalanceTx(
             bill = bill,
             sourceEventId = event.eventId,

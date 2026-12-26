@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -21,7 +20,16 @@ import com.azu.bookkeeper.core.BootTrace
 import com.azu.bookkeeper.core.CaptureLog
 import com.azu.bookkeeper.core.CrashLog
 import com.azu.bookkeeper.core.SelfCheckGuard
+import com.azu.bookkeeper.core.AppLockPolicy
+import com.azu.bookkeeper.data.local.datastore.SettingsDataStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -39,6 +47,8 @@ import java.util.Locale
 class CaptureLogActivity : Activity() {
 
     private lateinit var body: TextView
+    private val scope = MainScope()
+    private var request: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,7 +70,7 @@ class CaptureLogActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(10), 0, dp(10))
         }
-        toolbar.addView(button("复制全部") { copyAll() })
+        toolbar.addView(button("复制全部") { render(copy = true) })
         toolbar.addView(button("刷新") { render() })
         toolbar.addView(button("清空") { clearAll() })
         // E3：识屏日志开关，关闭时二次确认（关闭会删除已有日志）
@@ -93,12 +103,47 @@ class CaptureLogActivity : Activity() {
         )
 
         setContentView(root)
+    }
+
+    override fun onStart() {
+        super.onStart()
         render()
     }
 
-    private fun render() {
-        body.text = runCatching { buildAll() }.getOrElse {
-            "构建内容失败：${it.javaClass.simpleName}: ${it.message}"
+    override fun onStop() {
+        request?.cancel()
+        body.text = ""
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    /** 查看和复制均先核实应用锁，读取失败时不解密、不复制。 */
+    private fun render(copy: Boolean = false) {
+        request?.cancel()
+        body.text = "正在读取诊断信息…"
+        request = scope.launch {
+            try {
+                val text = withContext(Dispatchers.IO) {
+                    val store = SettingsDataStore(applicationContext)
+                    val enabled = store.appLockEnabled.first()
+                    val last = if (enabled) store.lastUnlockAt.first() else 0L
+                    if (AppLockPolicy.permits(enabled, last, System.currentTimeMillis())) buildAll() else null
+                }
+                if (text == null) {
+                    body.text = "应用已锁定，请先解锁后再查看日志"
+                    return@launch
+                }
+                body.text = text
+                if (copy) copyToClipboard(text)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                body.text = "无法读取诊断信息，请稍后重试"
+            }
         }
     }
 
@@ -234,27 +279,14 @@ class CaptureLogActivity : Activity() {
         return sb.toString()
     }
 
-    private fun copyAll() {
-        // F4：导出前复用既有应用锁状态（SettingsDataStore 的 appLockEnabled + lastUnlockAt），
-        // 不创建第二套锁；未解锁时拒绝复制，也不解密日志内容。
-        val locked = runCatching {
-            kotlinx.coroutines.runBlocking {
-                val store = com.azu.bookkeeper.data.local.datastore.SettingsDataStore(this@CaptureLogActivity)
-                val enabled = store.appLockEnabled.first()
-                val lastUnlock = store.lastUnlockAt.first()
-                val stillUnlocked = lastUnlock > 0L &&
-                    System.currentTimeMillis() - lastUnlock <= 5L * 60L * 1000L
-                enabled && !stillUnlocked
-            }
-        }.getOrDefault(false)
-        if (locked) {
-            Toast.makeText(this, "应用已锁定，请先解锁后再复制日志", Toast.LENGTH_LONG).show()
-            return
-        }
+    private fun copyToClipboard(text: String) {
         runCatching {
-            val text = buildAll()
-            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            clipboard?.setPrimaryClip(ClipData.newPlainText("识屏诊断", text))
+            val clipboard = getSystemService(ClipboardManager::class.java) ?: error("clipboard unavailable")
+            val clip = ClipData.newPlainText("识屏诊断", text)
+            clip.description.extras = android.os.PersistableBundle().apply {
+                putBoolean("android.content.extra.IS_SENSITIVE", true)
+            }
+            clipboard.setPrimaryClip(clip)
             Toast.makeText(this, "已复制全部（${text.length} 字），直接粘贴发送", Toast.LENGTH_LONG).show()
         }.onFailure {
             Toast.makeText(this, "复制失败：${it.javaClass.simpleName}", Toast.LENGTH_SHORT).show()

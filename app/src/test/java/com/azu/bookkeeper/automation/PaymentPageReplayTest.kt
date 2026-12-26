@@ -139,6 +139,38 @@ class PaymentPageReplayTest {
         return text
     }
 
+    @Test fun virtualWechatNodesRejoinOnlyTheCurrentReceipt() {
+        val shell = "全部账单\n当前状态\n支付时间\n交易单号"
+        assertTrue(WechatReceipt.needsVisualDetail(wx, shell))
+        assertFalse(WechatReceipt.needsVisualDetail(wx, "$shell\n按住说话"))
+        assertFalse(WechatReceipt.needsVisualDetail(ali, shell))
+        for ((title, price, fen) in listOf(Triple("微信小店", "7.80", 780L), Triple("高速通行费", "2.00", 200L))) {
+            val raw = sampleDetail(title, price, "", "零钱", "123456789012")
+            val full = WechatReceipt.prepare(wx, raw)
+            val recovered = ForegroundTarget.recoverWechat("$shell\n−$price", full)
+            replay(recovered, fen, BillDirection.EXPENSE, "com.tencent.mm.ui.LauncherUI")
+            val conflict = "$shell\n−99.00"
+            assertEquals(conflict, ForegroundTarget.recoverWechat(conflict, full))
+        }
+        val transferShell = "转账时间\n收款时间\n账单详情"
+        assertTrue(WechatReceipt.needsVisualDetail(wx, transferShell))
+        for ((status, direction) in listOf("小明已收款" to BillDirection.EXPENSE,
+            "你已收款，资金已存入零钱" to BillDirection.INCOME)) {
+            val full = WechatReceipt.prepare(wx, transfer(status))
+            replay(ForegroundTarget.recoverWechat(transferShell, full), 10000, direction)
+        }
+    }
+
+    @Test fun webViewSingleDescriptionStillHasReceiptStructure() {
+        val raw = "全部账单 微信小店 −7.80 当前状态 支付成功 支付时间 2026年08月06日 11:12:13 交易单号 $walletId"
+        replay(raw, 780, BillDirection.EXPENSE)
+        replay("小明已收款 ¥100.00 转账时间 2026年08月06日 11:12:13 收款时间 2026年08月06日 11:12:28",
+            10000, BillDirection.EXPENSE)
+        assertEquals(raw, WechatReceipt.prepare(ali, raw))
+        val chat = "小明已收款 ¥100.00 按住说话"
+        assertEquals(chat, WechatReceipt.prepare(wx, chat))
+    }
+
     @Test fun wechatShopDetailHasAllBillsLink() {
         val sample = sampleDetail("微信小店", "7.80", "", "某银行储蓄卡(1234)", "2026080611112222\n商家订单详情\n1款商品") +
             "\n对订单有疑惑\n发起群收款\n在此商户的交易\n申请电子凭证"

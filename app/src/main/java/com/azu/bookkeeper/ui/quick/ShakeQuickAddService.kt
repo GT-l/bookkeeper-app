@@ -294,7 +294,7 @@ class ShakeQuickAddService : Service() {
             if (duplicate != null) {
                 com.azu.bookkeeper.core.CaptureLog.i(
                     applicationContext, "CAPTURE",
-                    "疑似重复 amount=$amount merchant=${outcome.merchant} 命中 billId=${duplicate.billId}"
+                    "疑似重复 命中 billId=${duplicate.billId}"
                 )
                 showDuplicateConfirm(capture, outcome, amount, duplicate)
                 return@launch

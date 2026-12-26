@@ -1,6 +1,7 @@
 package com.azu.bookkeeper.ui.quick
 
 import android.accessibilityservice.AccessibilityService
+import com.azu.bookkeeper.automation.capture.ForegroundTarget
 import android.content.Context
 import android.widget.Toast
 import com.azu.bookkeeper.BuildConfig
@@ -26,26 +27,7 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/**
- * v1.4.5：通知栏「识屏记账」的真正执行器。
- *
- * 之前用透明 Activity 落地，点击后 Activity 立刻成为前台窗口，
- * 此时通知栏可能还没收起——识屏读到的就是通知栏本身，而不是用户想记的那个页面。
- * 现在改由常驻前台服务触发：
- * 1. 先等通知栏（com.android.systemui）不再处于活动窗口，最长 12 秒；
- * 2. 面板还在时提示「请上滑收起通知栏，收起后会自动识别」，收起后自动继续；
- * 3. 再给真实页面一点重绘时间，然后才开始读屏 / 截图与记账。
- *
- * v1.4.6：读不到活动窗口或无障碍未连接时不再放行，绝不把通知栏当成记账页面；
- * 这条路径只读目标应用活动窗口里的可见节点（visibleOnly）。
- *
- * v1.5.0：点动作后很多 ROM 不会自动收起面板。现在先尝试用无障碍返回键收起，
- * 收起失败则直接探测面板后方的目标应用窗口；只有两者都不可行才提示用户上滑。
- * 窗口选择也改为按交易证据排序，避免把桌面 / 无关浮层当成账单页。
- *
- * 关键点：全程没有新的 Activity 抢焦点，所以无障碍读到的 active window
- * 就是通知栏收起后回到前台的那个支付 / 账单页面。
- */
+/** 通知栏识屏由常驻服务执行，避免透明 Activity 抢走目标窗口焦点。 */
 @Singleton
 class QuickScreenCaptureRunner @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -85,7 +67,7 @@ class QuickScreenCaptureRunner @Inject constructor(
                 kotlinx.coroutines.withContext(Dispatchers.IO) { awaitTargetPageReady(service) }
             }
             if (ready != true) {
-                toast("通知栏还没收起，已取消本次识屏；请上滑收起后再点")
+                toast("未能确认前台窗口，请停留在账单页重试或检查无障碍连接")
                 return@launch
             }
             if (capture.needsAuthorization() && !capture.captureChannelReady()) {
@@ -116,42 +98,27 @@ class QuickScreenCaptureRunner @Inject constructor(
         }
     }
 
-    /**
-     * v1.5.0：等目标页面可读。
-     *
-     * 通知面板展开时用户必须点一下按钮才能识屏，但很多 ROM 点通知动作**不会自动收起面板**，
-     * 旧版只能提示用户手动上滑，最长干等 12 秒，交互很别扭。现在分三步：
-     * 1. 确认面板仍在时，用无障碍 GLOBAL_ACTION_BACK 主动收起（只在 SystemUI 确认展开时发，
-     *    最多两次；收起后不会再误触返回键）；
-     * 2. 如果 ROM 拒绝/忽略返回键，就直接探测面板后面的目标应用窗口：
-     *    只要读到带交易证据的页面就继续识别，不再强制用户上滑；
-     * 3. 以上都不成立才提示用户上滑，并在 [SHADE_TIMEOUT_MS] 内继续等。
-     *
-     * 读不到活动窗口 / 读不到窗口列表时**不放行**：绝不把通知栏当成记账页面。
-     */
+    /** 只对确认展开的系统面板调用专用收起动作。窗口未知时等待，避免退出用户当前页面。 */
     private suspend fun awaitTargetPageReady(
         service: PaymentAccessibilityService
     ): Boolean {
-        val deadline = System.currentTimeMillis() + SHADE_TIMEOUT_MS
+        val deadline = android.os.SystemClock.elapsedRealtime() + SHADE_TIMEOUT_MS
         var collapseAttempts = 0
         var prompted = false
-        // 先给系统一个「点击动作后自动收起」的机会，避免在收起动画里误发返回键
+        // 先给系统一个「点击动作后自动收起」的机会
         delay(INITIAL_SETTLE_MS)
-        while (System.currentTimeMillis() < deadline) {
-            when (shadeState(service)) {
-                false -> {
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            when (service.foregroundState()) {
+                ForegroundTarget.State.APP -> {
                     // 通知栏已收起：再等一小会儿让目标页面完成重绘
                     delay(REDRAW_SETTLE_MS)
                     return true
                 }
-                true -> {
-                    // v1.5.0：先尝试自动收起面板，失败再探测面板后的目标页。
-                    // 只有「活动窗口确实是 SystemUI」才发返回键——面板正在收起时
-                    // 活动窗口可能已切回应用，此时再发 BACK 会误退应用页面。
-                    if (collapseAttempts < MAX_COLLAPSE_ATTEMPTS && isShadeForeground(service)) {
+                ForegroundTarget.State.PANEL -> {
+                    if (android.os.Build.VERSION.SDK_INT >= 31 && collapseAttempts < MAX_COLLAPSE_ATTEMPTS) {
                         collapseAttempts++
                         runCatching {
-                            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
                         }
                         delay(COLLAPSE_SETTLE_MS)
                         continue
@@ -178,44 +145,6 @@ class QuickScreenCaptureRunner @Inject constructor(
             }
         }
         return false
-    }
-
-    /**
-     * true = 面板仍在；false = 已收起；null = 暂时读不到，继续等。
-     *
-     * 活动窗口包名不是 SystemUI 时也不立刻放行：部分 ROM 面板展开时仍把下层应用
-     * 报成活动窗口，所以还要扫一遍窗口列表，确认没有处于 active / focused 的 SystemUI 窗口。
-     */
-    private fun shadeState(service: PaymentAccessibilityService): Boolean? {
-        val activePkg = runCatching {
-            service.rootInActiveWindow?.packageName?.toString()
-        }.getOrNull()
-        if (!activePkg.isNullOrBlank() && ForegroundShadeGuard.isSystemUiPackage(activePkg)) {
-            return true
-        }
-        val windows = runCatching { service.getWindows() }.getOrNull() ?: return null
-        var appWindowActive = false
-        for (w in windows) {
-            val pkg = runCatching { w.root?.packageName?.toString().orEmpty() }.getOrDefault("")
-            if (pkg.isBlank()) continue
-            val active = runCatching { w.isActive || w.isFocused }.getOrDefault(false)
-            if (ForegroundShadeGuard.isSystemUiPackage(pkg)) {
-                if (active) return true
-            } else if (active) {
-                appWindowActive = true
-            }
-        }
-        if (appWindowActive) return false
-        if (!activePkg.isNullOrBlank()) return false
-        return null
-    }
-
-    /** 只有活动窗口确实是 SystemUI 时才允许主动发返回键收起面板。 */
-    private fun isShadeForeground(service: PaymentAccessibilityService): Boolean {
-        val activePkg = runCatching {
-            service.rootInActiveWindow?.packageName?.toString()
-        }.getOrNull().orEmpty()
-        return ForegroundShadeGuard.isSystemUiPackage(activePkg)
     }
 
     /** 识别到金额后：高把握直接入账，否则打开预填表单；疑似重复也交给用户确认。 */
@@ -366,11 +295,11 @@ class QuickScreenCaptureRunner @Inject constructor(
         const val POLL_INTERVAL_MS = 200L
         /** 通知栏收起后给页面重绘的缓冲。 */
         const val REDRAW_SETTLE_MS = 250L
-        /** 面板展开时主动按返回键最多两次，避免在异常 ROM 上连续误触。 */
+        /** 仅在确认面板展开时尝试专用收起动作，最多两次。 */
         const val MAX_COLLAPSE_ATTEMPTS = 2
-        /** 点动作后先给系统自动收起面板的时间，避免在收起动画里误发返回键。 */
+        /** 点动作后先给系统自动收起面板的时间。 */
         const val INITIAL_SETTLE_MS = 180L
-        /** 按下返回键后给系统收起动画的时间。 */
+        /** 等待系统完成收起动画。 */
         const val COLLAPSE_SETTLE_MS = 320L
         const val SHADE_PROMPT = "请上滑收起通知栏，收起后会自动识别"
     }

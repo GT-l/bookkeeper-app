@@ -3,6 +3,7 @@ package com.azu.bookkeeper.domain.repository
 import com.azu.bookkeeper.core.Result
 import com.azu.bookkeeper.domain.model.Bill
 import com.azu.bookkeeper.domain.model.BillQuery
+import com.azu.bookkeeper.domain.model.ReportEntry
 import com.azu.bookkeeper.domain.model.BillType
 import com.azu.bookkeeper.domain.model.BillSource
 import com.azu.bookkeeper.domain.model.CaptureEventStatus
@@ -16,6 +17,9 @@ import kotlinx.coroutines.flow.Flow
  * 所有余额变更必须经本接口的三个 *WithBalanceTx 方法（事务单一写入口，架构 N4）。
  */
 interface BillRepository {
+
+    /** 仅返回区间内真实收支，排除转账、校准、占位记录。 */
+    fun observeReportEntries(bookId: Long, startMillis: Long, endMillis: Long): Flow<List<ReportEntry>>
 
     fun observeBills(bookId: Long): Flow<List<Bill>>
 
@@ -83,6 +87,9 @@ interface BillRepository {
     suspend fun search(query: BillQuery): Result<List<Bill>>
 
     suspend fun findByTimeRange(bookId: Long, startMillis: Long, endMillis: Long): Result<List<Bill>>
+
+    /** 桌面组件显示全部记账笔数，口径与 findByTimeRange 的行数一致。 */
+    suspend fun countByTimeRange(bookId: Long, startMillis: Long, endMillis: Long): Result<Int>
 
     /**
      * v1.5.3：按用途标签回查最近用过的分类，供识屏自动归类。

@@ -33,9 +33,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import com.azu.bookkeeper.core.DateTimeUtils
 import com.azu.bookkeeper.core.Money
-import com.azu.bookkeeper.domain.model.Bill
 import com.azu.bookkeeper.domain.repository.BillRepository
 import com.azu.bookkeeper.domain.repository.SettingsRepository
 import com.azu.bookkeeper.domain.usecase.stats.CompareResult
@@ -50,8 +48,11 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withContext
+import java.time.ZoneId
 import kotlinx.coroutines.launch
 import java.time.YearMonth
 import javax.inject.Inject
@@ -65,7 +66,6 @@ class CalendarStatsViewModel @Inject constructor(
     data class UiState(
         val bookId: Long = 0L,
         val month: YearMonth = YearMonth.now(),
-        val bills: List<Bill> = emptyList(),
         val days: List<DaySummary> = emptyList(),
         val heatmap: List<Pair<YearMonth, Long>> = emptyList(),
         val mom: CompareResult? = null,
@@ -75,39 +75,34 @@ class CalendarStatsViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(UiState())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
 
+    private val selectedMonth = MutableStateFlow(_uiState.value.month)
+
     init {
         viewModelScope.launch {
-            val bookId = settings.defaultBookId.first()
-            _uiState.update { it.copy(bookId = bookId) }
-            billRepository.observeBills(bookId).collect { bills -> recompute(bills, _uiState.value.month) }
+            combine(settings.defaultBookId, selectedMonth) { bookId, month -> bookId to month }
+                .collectLatest { (bookId, month) ->
+                    _uiState.value = UiState(bookId = bookId, month = month)
+                    val zone = ZoneId.systemDefault()
+                    fun start(value: YearMonth) = value.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                    val from = start(month.minusYears(1))
+                    val until = start(month.plusMonths(1))
+                    billRepository.observeReportEntries(bookId, from, until - 1L).collect { rows ->
+                        val summary = withContext(Dispatchers.Default) { calculator.summarize(rows, month) }
+                        _uiState.value = UiState(bookId, month, summary.days, summary.heatmap, summary.mom, summary.yoy)
+                    }
+                }
         }
     }
 
     fun setMonth(month: YearMonth) {
-        _uiState.update { it.copy(month = month) }
-        recompute(_uiState.value.bills, month)
-    }
-
-    private fun recompute(bills: List<Bill>, month: YearMonth) {
-        val firstDay = month.atDay(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-        val lastDay = month.atEndOfMonth().atTime(23, 59, 59).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-        val inRange = bills.filter { it.billTime in firstDay..lastDay }
-        _uiState.update {
-            it.copy(
-                bills = bills,
-                days = calculator.monthCalendar(bills, month),
-                heatmap = calculator.monthlyHeatmap(bills, month, 12),
-                mom = calculator.monthOverMonth(bills, System.currentTimeMillis()),
-                yoy = calculator.yearOverYear(bills, System.currentTimeMillis())
-            )
-        }
+        selectedMonth.value = month
     }
 }
 
 @Composable
 fun CalendarStatsScreen(vm: CalendarStatsViewModel = hiltViewModel()) {
     val state by vm.uiState.collectAsStateWithLifecycle()
-    var selectedDay by remember { mutableStateOf<Int?>(null) }
+    var selectedDay by remember(state.bookId, state.month) { mutableStateOf<Int?>(null) }
 
     Scaffold(topBar = { AppTopBar("日历与趋势", subtitle = "按天看花销 · 年度热力 · 同比环比") }) { padding ->
         LazyColumn(

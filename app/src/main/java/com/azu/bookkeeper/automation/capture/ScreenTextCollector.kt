@@ -33,21 +33,16 @@ object ScreenTextCollector {
         merge(lines)
     }.getOrDefault("")
 
-    /**
-     * v1.4.6：只采集「用户当前能看到」的节点，供通知栏识屏使用。
-     *
-     * 与 [collect] 的区别：
-     * 1. `isVisibleToUser == false` 的节点连同子树直接跳过（滚动容器外、折叠区域）；
-     * 2. `getBoundsInScreen` 与 [windowBounds] 无交集的节点不采、也不再向下遍历；
-     *    没有坐标的叶子节点直接丢掉，容器则继续向下寻找有坐标的子节点。
-     *
-     * 摇一摇 / 自动识屏仍走 [collect]，行为完全不变。
-     */
-    fun collectVisible(root: AccessibilityNodeInfo?, windowBounds: Rect?): String = runCatching {
+    /** 微信虚拟节点可能有文字却没有坐标。仅在能验证单笔凭据时补入可见、无坐标的节点。 */
+    fun collectVisible(root: AccessibilityNodeInfo?, windowBounds: Rect?, wechat: Boolean = false): String = runCatching {
         if (root == null) return ""
         val lines = LinkedHashSet<String>()
-        walkVisible(root, lines, 0, windowBounds, NodeBudget())
-        merge(lines)
+        val extended = if (wechat) LinkedHashSet<String>() else null
+        walkVisible(root, lines, 0, windowBounds, NodeBudget(), extended)
+        if (extended == null) return merge(lines)
+        val visible = WechatReceipt.prepare(PaymentScreenRecognizer.WECHAT, merge(lines))
+        if (extended.size == lines.size) return visible
+        ForegroundTarget.recoverWechat(visible, WechatReceipt.prepare(PaymentScreenRecognizer.WECHAT, merge(extended)))
     }.getOrDefault("")
 
     // 不可见容器也可能有可见子节点，用节点数和时间双限额约束 Binder 遍历。
@@ -63,7 +58,7 @@ object ScreenTextCollector {
         out: LinkedHashSet<String>,
         depth: Int,
         windowBounds: Rect?,
-        budget: NodeBudget
+        budget: NodeBudget, extended: LinkedHashSet<String>?
     ) {
         if (depth > MAX_DEPTH || out.size >= MAX_LINES || budget.exhausted()) return
         budget.visit()
@@ -75,17 +70,20 @@ object ScreenTextCollector {
             !bounds.isEmpty
         }.getOrDefault(false)
         if (hasBounds && windowBounds != null && !Rect.intersects(bounds, windowBounds)) return
-        if (visible && hasBounds) {
+        if (visible && (hasBounds || extended != null) && !node.isPassword) {
             val primary = runCatching { node.text?.toString()?.trim().orEmpty() }.getOrDefault("")
             val secondary = runCatching { node.contentDescription?.toString()?.trim().orEmpty() }.getOrDefault("")
-            if (primary.isNotEmpty()) out.add(primary)
-            if (secondary.isNotEmpty() && secondary != primary) out.add(secondary)
+            for (value in listOf(primary, secondary)) {
+                if (value.isEmpty()) continue
+                if (hasBounds) out.add(value)
+                extended?.add(value)
+            }
         }
         val children = runCatching { node.childCount }.getOrDefault(0)
         for (i in 0 until children) {
             if (budget.exhausted() || out.size >= MAX_LINES) break
             val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
-            walkVisible(child, out, depth + 1, windowBounds, budget)
+            walkVisible(child, out, depth + 1, windowBounds, budget, extended)
         }
     }
 
@@ -111,20 +109,20 @@ object ScreenTextCollector {
 
     /** 多根节点 / 多段文本合并：按行 trim、去空、去重、保序、限长。 */
     fun merge(parts: Collection<String>): String {
-        val seen = LinkedHashSet<String>()
+        val seen = HashSet<String>()
+        val result = StringBuilder()
         for (part in parts) {
-            for (line in part.lines()) {
-                val t = line.trim()
-                if (t.isEmpty() || seen.size >= MAX_LINES) continue
-                seen.add(t)
+            for (line in part.lineSequence()) {
+                val value = line.trim()
+                if (value.isEmpty() || !seen.add(value)) continue
+                val room = MAX_TEXT_LENGTH - result.length
+                result.append(value, 0, minOf(room, value.length))
+                if (result.length == MAX_TEXT_LENGTH) return result.toString()
+                result.append('\n')
+                if (result.length == MAX_TEXT_LENGTH || seen.size == MAX_LINES) return result.toString()
             }
         }
-        val sb = StringBuilder()
-        for (line in seen) {
-            if (sb.length >= MAX_TEXT_LENGTH) break
-            sb.append(line).append('\n')
-        }
-        return sb.toString().take(MAX_TEXT_LENGTH)
+        return result.toString()
     }
 
     /** 单个根节点也要过一遍规范化（去掉空行与重复行），保证与多根路径输出一致。 */
@@ -196,8 +194,7 @@ object ScreenTextCollector {
 
     private val DOUYIN_ORDER_CONTEXT = listOf("订单", "交易", "已支付", "完成", "账单", "收货", "待评价")
 
-    /** 诊断预览：把前若干字压成单行，方便复制到 log 里看「到底读到了什么」。 */
-    fun preview(text: String, limit: Int = 60): String =
-        text.lines().map { it.trim() }.filter { it.isNotEmpty() }
-            .take(6).joinToString("|").take(limit)
+    /** 诊断信息只说明节点规模，不保留聊天、交易对象或金额原文。 */
+    fun preview(text: String): String =
+        "lines=" + text.lineSequence().count { it.isNotBlank() } + ",chars=" + text.length
 }

@@ -1,7 +1,6 @@
 package com.azu.bookkeeper.domain.usecase.stats
 
-import com.azu.bookkeeper.core.DateTimeUtils
-import com.azu.bookkeeper.domain.model.Bill
+import com.azu.bookkeeper.domain.model.ReportEntry
 import com.azu.bookkeeper.domain.model.BillType
 import java.time.Instant
 import java.time.LocalDate
@@ -34,17 +33,17 @@ data class CompareResult(
 /**
  * 统计增强的纯计算：日历聚合 / 月度热力 / 同比环比。
  *
- * 全部是纯函数（只吃 List<Bill>，不查库），便于 JVM 单测；
+ * 全部是纯函数（只吃 List<ReportEntry>，不查库），便于 JVM 单测；
  * 调用方负责把账本与时间范围里的账单查出来传进来。
  */
 class StatsEnhanceCalculator @Inject constructor() {
 
     /** 按自然日聚合；余额校准流水与转账不算进收支。 */
-    fun aggregateByDay(bills: List<Bill>): Map<LocalDate, DaySummary> {
+    fun aggregateByDay(bills: List<ReportEntry>): Map<LocalDate, DaySummary> {
         val zone = ZoneId.systemDefault()
         val mutable = mutableMapOf<LocalDate, DaySummary>()
         bills.forEach { bill ->
-            if (bill.isAdjustment || bill.billType == BillType.TRANSFER) return@forEach
+            if (bill.amountFen <= 0L || bill.isAdjustment || bill.billType == BillType.TRANSFER) return@forEach
             val date = Instant.ofEpochMilli(bill.billTime).atZone(zone).toLocalDate()
             val prev = mutable[date] ?: DaySummary(date)
             mutable[date] = when (bill.billType) {
@@ -63,63 +62,61 @@ class StatsEnhanceCalculator @Inject constructor() {
     }
 
     /** 生成日历网格数据：当月 1 号到月末，缺失日期补 0。 */
-    fun monthCalendar(bills: List<Bill>, yearMonth: YearMonth): List<DaySummary> {
-        val byDay = aggregateByDay(bills)
+    fun monthCalendar(bills: List<ReportEntry>, yearMonth: YearMonth): List<DaySummary> {
+        return calendar(aggregateByDay(bills), yearMonth)
+    }
+
+    private fun calendar(byDay: Map<LocalDate, DaySummary>, yearMonth: YearMonth): List<DaySummary> {
         return (1..yearMonth.lengthOfMonth()).map { day ->
             val date = yearMonth.atDay(day)
             byDay[date] ?: DaySummary(date)
         }
     }
 
-    /**
-     * 月度热力图：最近 N 个月的每月支出（不含余额校准 / 转账）。
-     * 返回 (YearMonth -> 支出分)，供 UI 映射成色阶。
-     */
-    fun monthlyHeatmap(bills: List<Bill>, endMonth: YearMonth, months: Int = 12): List<Pair<YearMonth, Long>> {
-        val zone = ZoneId.systemDefault()
-        val sums = mutableMapOf<YearMonth, Long>()
-        bills.forEach { bill ->
-            if (bill.isAdjustment || bill.billType != BillType.EXPENSE) return@forEach
-            val ym = YearMonth.from(Instant.ofEpochMilli(bill.billTime).atZone(zone).toLocalDate())
-            sums[ym] = (sums[ym] ?: 0L) + bill.amountFen
-        }
-        return (months - 1 downTo 0).map { offset ->
+    data class CalendarSummary(
+        val days: List<DaySummary>,
+        val heatmap: List<Pair<YearMonth, Long>>,
+        val mom: CompareResult,
+        val yoy: CompareResult
+    )
+
+    /** 只遍历账单一次。同比基期是第 13 个月，不在 12 格热力图中显示。 */
+    fun summarize(bills: List<ReportEntry>, month: YearMonth): CalendarSummary {
+        val days = aggregateByDay(bills)
+        val sums = monthlyExpenses(days)
+        val current = sums[month] ?: 0L
+        return CalendarSummary(
+            calendar(days, month),
+            heatmap(sums, month, 12),
+            compare(current, sums[month.minusMonths(1)] ?: 0L),
+            compare(current, sums[month.minusYears(1)] ?: 0L)
+        )
+    }
+
+    private fun heatmap(sums: Map<YearMonth, Long>, endMonth: YearMonth, months: Int) =
+        (months - 1 downTo 0).map { offset ->
             val ym = endMonth.minusMonths(offset.toLong())
             ym to (sums[ym] ?: 0L)
         }
+
+    fun monthlyHeatmap(bills: List<ReportEntry>, endMonth: YearMonth, months: Int = 12): List<Pair<YearMonth, Long>> {
+        return heatmap(monthlyExpenses(aggregateByDay(bills)), endMonth, months)
     }
 
-    /** 环比：当前支出与上个月同口径对比。 */
-    fun monthOverMonth(bills: List<Bill>, nowMillis: Long): CompareResult {
-        val zone = ZoneId.systemDefault()
-        val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
-        val thisMonth = YearMonth.from(today)
-        val lastMonth = thisMonth.minusMonths(1)
-        fun sumOf(ym: YearMonth): Long {
-            val start = ym.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
-            val end = ym.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1L
-            return bills.filter {
-                !it.isAdjustment && it.billType == BillType.EXPENSE && it.billTime in start..end
-            }.sumOf { it.amountFen }
+    private fun monthlyExpenses(days: Map<LocalDate, DaySummary>): Map<YearMonth, Long> {
+        val sums = mutableMapOf<YearMonth, Long>()
+        for ((date, day) in days) {
+            val key = YearMonth.from(date)
+            sums[key] = (sums[key] ?: 0L) + day.expenseFen
         }
-        return compare(sumOf(thisMonth), sumOf(lastMonth))
+        return sums
     }
 
-    /** 同比：当前支出与去年同月对比。 */
-    fun yearOverYear(bills: List<Bill>, nowMillis: Long): CompareResult {
-        val zone = ZoneId.systemDefault()
-        val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
-        val thisMonth = YearMonth.from(today)
-        val lastYear = thisMonth.minusYears(1)
-        fun sumOf(ym: YearMonth): Long {
-            val start = ym.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
-            val end = ym.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1L
-            return bills.filter {
-                !it.isAdjustment && it.billType == BillType.EXPENSE && it.billTime in start..end
-            }.sumOf { it.amountFen }
-        }
-        return compare(sumOf(thisMonth), sumOf(lastYear))
-    }
+    private fun monthOf(time: Long) = YearMonth.from(Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()))
+
+    fun monthOverMonth(bills: List<ReportEntry>, nowMillis: Long) = summarize(bills, monthOf(nowMillis)).mom
+
+    fun yearOverYear(bills: List<ReportEntry>, nowMillis: Long) = summarize(bills, monthOf(nowMillis)).yoy
 
     private fun compare(current: Long, base: Long): CompareResult = CompareResult(
         currentFen = current,
@@ -129,12 +126,12 @@ class StatsEnhanceCalculator @Inject constructor() {
     )
 
     /** 年度累计支出（用于年度预算进度）。 */
-    fun yearExpense(bills: List<Bill>, year: Int): Long {
+    fun yearExpense(bills: List<ReportEntry>, year: Int): Long {
         val zone = ZoneId.systemDefault()
         val start = LocalDate.of(year, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
-        val end = LocalDate.of(year, 12, 31).atTime(23, 59, 59).atZone(zone).toInstant().toEpochMilli()
-        return bills.filter {
-            !it.isAdjustment && it.billType == BillType.EXPENSE && it.billTime in start..end
+        val end = LocalDate.of(year + 1, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
+        return bills.asSequence().filter {
+            it.amountFen > 0L && !it.isAdjustment && it.billType == BillType.EXPENSE && it.billTime in start until end
         }.sumOf { it.amountFen }
     }
 }

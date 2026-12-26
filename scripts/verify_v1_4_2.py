@@ -484,8 +484,10 @@ runner = read(runner_path)
 check("T-NOTIF-04 先等通知栏收起（v1.5.0 自动收起 / 面板后读取）",
       "awaitTargetPageReady" in runner and "ForegroundShadeGuard" in runner
       and "peekVisibleTargetPage" in runner)
-check("T-NOTIF-05 收起后才识屏", "captureIntoForm" in runner
-      and "rootInActiveWindow" in runner)
+check("T-NOTIF-05 前台核实后才识屏", re.search(
+      r"awaitTargetPageReady\(service\).*?if \(ready != true\).*?return@launch.*?capture\.captureIntoForm", runner, re.S)
+      and "service.foregroundState()" in runner and "ForegroundTarget.State.APP" in runner
+      and "rootInActiveWindow" in read("app/src/main/java/com/azu/bookkeeper/automation/service/PaymentAccessibilityService.kt"))
 check("T-NOTIF-06 不再用 Activity 抢焦点",
       not os.path.isfile("app/src/main/java/com/azu/bookkeeper/ui/quick/QuickScreenCaptureActivity.kt")
       and "QuickScreenCaptureActivity" not in service)
@@ -559,7 +561,8 @@ check("T-150-WIN-04 空文本淘汰", "Int.MIN_VALUE" in picker)
 check("T-150-WIN-05 窗口选择接入无障碍服务",
       "VisibleWindowPicker.pick" in a11y_service)
 
-check("T-150-SHADE-01 主动收起面板", "GLOBAL_ACTION_BACK" in runner
+check("T-150-SHADE-01 主动收起面板", "GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE" in runner
+      and "GLOBAL_ACTION_BACK" not in runner and "ForegroundTarget.State.PANEL" in runner
       and "MAX_COLLAPSE_ATTEMPTS" in runner)
 check("T-150-SHADE-02 面板后读取兜底", "peekVisibleTargetPage" in runner
       and "hasPaymentEvidence" in runner and "hasTransactionSignal" in runner)

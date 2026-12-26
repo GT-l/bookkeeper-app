@@ -15,6 +15,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -55,16 +57,12 @@ class TagRepositoryImpl @Inject constructor(
     /** 删除标签只取消账单绑定，不删除账单本身。 */
     override suspend fun delete(tagId: Long): Result<Unit> = safeResult {
         withContext(ioDispatcher) {
-            val tag = tagDao.findById(tagId)
-                ?: throw IllegalArgumentException("tag $tagId not found")
             database.withTransaction {
-                billDao.findAllByBook(tag.bookId).forEach { entity ->
-                    val bill = entity.toDomain()
-                    if (tagId in bill.tagIds) {
-                        billDao.update(
-                            bill.copy(tagIds = bill.tagIds.filter { it != tagId }).toEntity()
-                        )
-                    }
+                val tag = tagDao.findById(tagId)
+                    ?: throw IllegalArgumentException("tag $tagId not found")
+                for (row in billDao.taggedBills(tag.bookId, tagId)) {
+                    val remaining = Json.decodeFromString<List<Long>>(row.tagIdsJson).filterNot { it == tagId }
+                    billDao.updateTags(row.billId, Json.encodeToString(remaining))
                 }
                 tagDao.deleteById(tagId)
             }

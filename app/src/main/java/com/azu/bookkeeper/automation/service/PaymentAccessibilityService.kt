@@ -21,6 +21,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.core.app.NotificationCompat
 import com.azu.bookkeeper.R
+import com.azu.bookkeeper.automation.capture.ForegroundTarget
 import com.azu.bookkeeper.automation.capture.AccessibilityCaptureParser
 import com.azu.bookkeeper.automation.capture.CaptureChannels
 import com.azu.bookkeeper.automation.capture.CaptureCoordinator
@@ -245,6 +246,18 @@ class PaymentAccessibilityService : AccessibilityService() {
                 )
             }
         }
+    }
+
+    /** 首帧可能尚未渲染；窗口事件密集时也不能反复把下一次轮询向后推。只在主线程调用。 */
+    private var earlyPollAt = 0L
+
+    private fun scheduleEarlyPoll() {
+        pollMisses = 0
+        val now = SystemClock.uptimeMillis()
+        if (earlyPollAt > now) return
+        earlyPollAt = now + 750L
+        mainHandler.removeCallbacks(screenPollRunnable)
+        mainHandler.postAtTime(screenPollRunnable, earlyPollAt)
     }
 
     /** 后台执行一轮读屏。返回值表示是否读到文本，供自适应降频使用。 */
@@ -721,7 +734,13 @@ class PaymentAccessibilityService : AccessibilityService() {
         scope.launch {
             runCatching {
                 gestureEntryPoint.automationSettings().enabled.collect { enabled ->
-                    if (isSessionAlive(sessionId)) AutomationRuntimeController.setUserEnabled(enabled)
+                    withContext(Dispatchers.Main.immediate) {
+                        if (!isSessionAlive(sessionId)) return@withContext
+                        val wasEnabled = AutomationRuntimeController.snapshot().userEnabled
+                        AutomationRuntimeController.setUserEnabled(enabled)
+                        // 手动重新开启时，旧的空闲轮询可能仍需等待 30 秒。
+                        if (enabled && !wasEnabled && automaticCaptureAllowed()) scheduleEarlyPoll()
+                    }
                 }
             }.onFailure { if (it !is CancellationException) Log.w(TAG, "读取自动记账开关失败", it) }
         }
@@ -824,11 +843,8 @@ class PaymentAccessibilityService : AccessibilityService() {
         }
         // 只跨线程传递窗口编号，避免保存过期的事件节点。
         val eventWindowId = event.windowId
-        if (isWindowChange && isPayment) {
-            // 刚离开长时间空闲，首帧可能还没渲染，不能等 30 秒后再扫。
-            pollMisses = 0
-            mainHandler.removeCallbacks(screenPollRunnable)
-            mainHandler.postDelayed(screenPollRunnable, 750L)
+        if (isPayment && (isWindowChange || (packageName == PaymentScreenRecognizer.WECHAT && pollMisses > 0))) {
+            scheduleEarlyPoll()
         }
         val dispatcher = runCatching { deps.ioDispatcher() }.getOrDefault(Dispatchers.IO)
         runCatching { recognitionScheduler.markCurrentPage(packageName) }
@@ -846,14 +862,12 @@ class PaymentAccessibilityService : AccessibilityService() {
                 withContext(dispatcher) {
                     if (!isSessionAlive(sid)) return@withContext
                     if (!automaticCaptureAllowed()) return@withContext
-                    val text = windowText(packageName, eventWindowId) ?: return@withContext
-                    if (text.isEmpty() && isPayment && eventWindowId >= 0) {
-                        scheduleScreenshotFallback(parser, packageName, className, eventWindowId)
-                        return@withContext
-                    }
+                    // 事件可能来自微信的子窗口。只重读同包前台，截图前后仍严格核对实际窗口 ID。
+                    val frame = windowFrame(packageName, eventWindowId, allowWechatHost = true) ?: return@withContext
+                    val text = frame.text
                     if (!isSessionAlive(sid)) return@withContext
-                    if (WechatReceipt.needsVisualDetail(packageName, text)) {
-                        scheduleScreenshotFallback(parser, packageName, className, eventWindowId)
+                    if (isPayment && (text.isEmpty() || WechatReceipt.needsVisualDetail(packageName, text))) {
+                        scheduleScreenshotFallback(parser, packageName, className, frame.id)
                         return@withContext
                     }
                     if (BillPagePolicy.rejectScreen(packageName, text)) {
@@ -1251,31 +1265,66 @@ class PaymentAccessibilityService : AccessibilityService() {
         }
     }
 
-    // 窗口切换时宁可等下一帧，也不把后台窗口、旧事件子树拼进前台账单。
-    private fun activeRoot(): AccessibilityNodeInfo? = runCatching {
-        rootInActiveWindow ?: windows.firstOrNull { it.isActive }?.root
-    }.getOrNull()
+    /** 系统状态栏可能一直持有焦点。只把占据大块屏幕的活动系统窗口视为面板。 */
+    private fun foreground(): Pair<ForegroundTarget.State, AccessibilityNodeInfo?> {
+        val root = runCatching { rootInActiveWindow }.getOrNull()
+        val pkg = root?.let { windowPackage(it) }.orEmpty()
+        val metrics = resources.displayMetrics
+        var app: AccessibilityNodeInfo? = null
+        var panel = false
+        for (window in runCatching { windows }.getOrNull().orEmpty()) {
+            if (!window.isActive && !window.isFocused) continue
+            if (window.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                if (app == null || window.isFocused) {
+                    val node = root?.takeIf { it.windowId == window.id }
+                        ?: runCatching { window.root }.getOrNull() ?: continue
+                    val name = windowPackage(node)
+                    if (name.isNotBlank() && !ForegroundShadeGuard.isSystemUiPackage(name)) app = node
+                }
+            } else if (window.type == AccessibilityWindowInfo.TYPE_SYSTEM) {
+                val bounds = Rect()
+                window.getBoundsInScreen(bounds)
+                if (!ForegroundTarget.expanded(bounds.width(), bounds.height(), metrics.widthPixels, metrics.heightPixels)) continue
+                val name = if (root?.windowId == window.id) pkg else
+                    runCatching { window.root?.packageName?.toString() }.getOrNull().orEmpty()
+                if (ForegroundShadeGuard.isSystemUiPackage(name)) panel = true
+            }
+        }
+        val state = ForegroundTarget.resolve(pkg, app != null, panel)
+        return state to if (state == ForegroundTarget.State.APP) app ?: root else null
+    }
+
+    fun foregroundState(): ForegroundTarget.State = runCatching { foreground().first }
+        .getOrDefault(ForegroundTarget.State.UNKNOWN)
+
+    private fun activeRoot(): AccessibilityNodeInfo? = runCatching { foreground().second }.getOrNull()
 
     private fun matchingRoot(pkg: String, windowId: Int): AccessibilityNodeInfo? =
         activeRoot()?.takeIf { BillPagePolicy.matchesWindow(pkg, windowId, windowPackage(it), it.windowId) }
 
     // 自绘页可能没有 root。仅当系统仍将这个事件的同一应用窗口标为活动时允许空帧兜底。
     // null 表示现场不符，空字符串表示已核实窗口但缺少节点。
-    private fun windowText(pkg: String, id: Int): String? {
-        val root = activeRoot()
+    private data class WindowFrame(val id: Int, val text: String)
+
+    private fun windowText(pkg: String, id: Int): String? = windowFrame(pkg, id)?.text
+
+    private fun windowFrame(pkg: String, id: Int, allowWechatHost: Boolean = false): WindowFrame? {
+        val (state, root) = foreground()
+        if (state == ForegroundTarget.State.PANEL) return null
         if (root != null) {
-            if (!BillPagePolicy.matchesWindow(pkg, id, windowPackage(root), root.windowId)) return null
-            return visibleText(root)
+            val expected = if (allowWechatHost && pkg == PaymentScreenRecognizer.WECHAT) -1 else id
+            if (!BillPagePolicy.matchesWindow(pkg, expected, windowPackage(root), root.windowId)) return null
+            return WindowFrame(root.windowId, visibleText(root))
         }
         if (id < 0) return null
         val active = runCatching { windows.firstOrNull { it.isActive } }.getOrNull() ?: return null
-        return if (active.id == id && active.type == AccessibilityWindowInfo.TYPE_APPLICATION) "" else null
+        return if (active.id == id && active.type == AccessibilityWindowInfo.TYPE_APPLICATION) WindowFrame(id, "") else null
     }
 
     private fun visibleText(root: AccessibilityNodeInfo): String {
         val bounds = runCatching { Rect().also { root.getBoundsInScreen(it) } }.getOrNull()
-        return WechatReceipt.prepare(windowPackage(root),
-            ScreenTextCollector.collectVisible(root, bounds?.takeUnless { it.isEmpty }))
+        return ScreenTextCollector.collectVisible(root, bounds?.takeUnless { it.isEmpty },
+            PaymentScreenRecognizer.normalizePackage(windowPackage(root)) == PaymentScreenRecognizer.WECHAT)
     }
 
     // 收银台不允许写账，但需要结束上一笔同额支付的静默期。
@@ -1421,7 +1470,7 @@ class PaymentAccessibilityService : AccessibilityService() {
         val merchant = extractMerchantHint(text)
         if (fen > 0L || merchant.isNotBlank()) {
             PendingPaymentCache.remember(packageName, fen, merchant)
-            logScreenThrottled("收银台缓存 pkg=$packageName fen=$fen merchant=$merchant")
+            logScreenThrottled("收银台缓存 pkg=$packageName")
         }
     }
 
@@ -2137,7 +2186,8 @@ class PaymentAccessibilityService : AccessibilityService() {
          */
         private fun readVisibleSnapshot(service: PaymentAccessibilityService): ScreenTextSnapshot? {
             // 只有通知栏遮挡时才需要寻找下层应用，普通前台应用无文字时不可退到后台账单。
-            val active = service.activeRoot()
+            val (state, active) = service.foreground()
+            if (state == ForegroundTarget.State.UNKNOWN) return null
             if (active != null && !ForegroundShadeGuard.isSystemUiPackage(windowPackage(active))) {
                 val pkg = windowPackage(active)
                 if (pkg.isBlank() || pkg == service.packageName || VisibleWindowPicker.isLauncherPackage(pkg)) return null
@@ -2146,15 +2196,17 @@ class PaymentAccessibilityService : AccessibilityService() {
                 return ScreenTextSnapshot(pkg, text, text.lines().count { it.isNotBlank() })
             }
             val windows = runCatching { service.getWindows() }.getOrNull().orEmpty()
+            // 仅检查最上层应用。前台无节点或为桌面时不能取到下层遗留的旧账单。
+            val apps = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            val topLayer = apps.maxOfOrNull { it.layer } ?: return null
             val candidates = mutableListOf<VisibleWindowPicker.Candidate>()
-            for (w in windows) {
-                val type = runCatching { w.type }.getOrDefault(-1)
-                if (type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            for (w in apps) {
+                if (w.layer != topLayer) continue
                 val node = runCatching { w.root }.getOrNull() ?: continue
                 val pkg = windowPackage(node)
                 if (pkg.isBlank()) continue
                 if (ForegroundShadeGuard.isSystemUiPackage(pkg)) continue
-                if (pkg == service.packageName) continue
+                if (pkg == service.packageName || VisibleWindowPicker.isLauncherPackage(pkg)) continue
                 val bounds = Rect()
                 val hasBounds = runCatching {
                     w.getBoundsInScreen(bounds)
@@ -2162,7 +2214,8 @@ class PaymentAccessibilityService : AccessibilityService() {
                 }.getOrDefault(false)
                 val text = ScreenTextCollector.refine(
                     pkg,
-                    ScreenTextCollector.collectVisible(node, bounds.takeIf { hasBounds })
+                    ScreenTextCollector.collectVisible(node, bounds.takeIf { hasBounds },
+                        PaymentScreenRecognizer.normalizePackage(pkg) == PaymentScreenRecognizer.WECHAT)
                 )
                 if (text.isBlank()) continue
                 candidates.add(
@@ -2195,7 +2248,8 @@ class PaymentAccessibilityService : AccessibilityService() {
         }.getOrNull()
 
         private fun windowPackage(node: AccessibilityNodeInfo): String =
-            runCatching { node.packageName?.toString().orEmpty() }.getOrDefault("")
+            runCatching { PaymentScreenRecognizer.normalizePackage(node.packageName?.toString().orEmpty()) }
+                .getOrDefault("")
 
         /** 是否具备无障碍截屏能力（API 30+ 且 CAPABILITY_CAN_TAKE_SCREENSHOT）。 */
         fun canCaptureScreen(): Boolean {

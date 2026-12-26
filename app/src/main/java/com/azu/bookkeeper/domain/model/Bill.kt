@@ -11,18 +11,18 @@ import com.azu.bookkeeper.core.normalizeRemark
 data class Bill(
     val billId: Long = 0L,
     val bookId: Long,
-    val billType: BillType = BillType.EXPENSE,
-    val amountFen: Long,
-    val categoryId: Long = 0L,
+    override val billType: BillType = BillType.EXPENSE,
+    override val amountFen: Long,
+    override val categoryId: Long = 0L,
     val tagIds: List<Long> = emptyList(),
     val accountFrom: Long = 0L,
     val accountTo: Long = 0L,
-    val billTime: Long,
+    override val billTime: Long,
     val remark: String = "",
     val imagePaths: List<String> = emptyList(),
     val cycleType: CycleType = CycleType.NONE,
     val cycleEndTime: Long = 0L,
-    val source: BillSource = BillSource.MANUAL,
+    override val source: BillSource = BillSource.MANUAL,
     val captureType: CaptureType = CaptureType.NONE,
     val captureImagePath: String = "",
     val ocrConfidence: Float = 0f,
@@ -37,10 +37,8 @@ data class Bill(
     val verifyStatus: VerifyStatus = VerifyStatus.AUTO_PASSED,
     val createAt: Long = System.currentTimeMillis(),
     val updateAt: Long = System.currentTimeMillis()
-) {
+) : ReportEntry {
     val isTransfer: Boolean get() = billType == BillType.TRANSFER
-
-    val isAdjustment: Boolean get() = source == BillSource.ADJUSTMENT
 
     /** 统一去重键：账本 + 秒级时间 + 金额 + 方向 + 转出账户 + 转入账户 + 归一化备注（R05）。 */
     fun dedupKey(): DedupKey = DedupKey(

@@ -24,7 +24,15 @@ class ScreenTextCollectorTest {
     }
 
     @Test
-    fun `日志预览把多行压成单行`() {
-        assertEquals("支付成功|¥23.00", ScreenTextCollector.preview(" 支付成功 \n ¥23.00 "))
+    fun `日志只保留行数和字符数`() {
+        assertEquals("lines=2,chars=11", ScreenTextCollector.preview("支付成功\n¥23.00"))
+    }
+
+    @Test fun largeDescriptionsRespectLengthAndLineBounds() {
+        val prefix = "x".repeat(ScreenTextCollector.MAX_TEXT_LENGTH)
+        assertEquals(prefix, ScreenTextCollector.normalize(prefix + "tail\nnext"))
+        val lines = ScreenTextCollector.merge((1..450).map { it.toString() })
+        assertEquals(400, lines.lineSequence().count { it.isNotEmpty() })
+        assertEquals("400", lines.trim().substringAfterLast('\n'))
     }
 }

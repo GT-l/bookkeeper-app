@@ -29,19 +29,42 @@ object WechatReceipt {
         "当前状态" in text && "支付时间" in text && ("交易单号" in text || "商户单号" in text) &&
             ("支付成功" in text || "付款成功" in text) && signed.findAll(text).singleOrNull() != null
 
+    // 部分 WebView 将商户、金额和状态合成一个 contentDescription。仅拆已完成单笔的字段边界。
+    private val inlinePrice = Regex("""[ \t，,]+([+−－-][ \t]*[¥￥]?[0-9,]+\.[0-9]{2})[ \t，,]+(?=当前状态)""")
+    private val inlineTransfer = Regex("""[ \t，,]+([¥￥][ \t]*[0-9,]+\.[0-9]{2})[ \t，,]+(?=转账时间|零钱余额)""")
+    private val inlineLabel = Regex("""[ \t，,]+(?=支付时间|交易单号|商户单号|收款时间|支付方式|商户全称|收单机构|商品[ \t：:])""")
+    private val inlineNav = Regex("""全部账单[ \t，,]+""")
+
+    private fun splitReceipt(text: String): String {
+        if ("当前状态" in text && "支付时间" in text && ("交易单号" in text || "商户单号" in text) &&
+            ("支付成功" in text || "付款成功" in text) && inlinePrice.containsMatchIn(text)) {
+            return inlineLabel.replace(inlineNav.replace(inlinePrice.replace(text, "\n$1\n"), "全部账单\n"), "\n")
+        }
+        if ("已收款" in text && "转账时间" in text && "收款时间" in text && inlineTransfer.containsMatchIn(text)) {
+            return inlineLabel.replace(inlineTransfer.replace(text, "\n$1\n"), "\n")
+        }
+        return text
+    }
+
     fun prepare(pkg: String, text: String): String {
         if (PaymentScreenRecognizer.normalizePackage(pkg) != PaymentScreenRecognizer.WECHAT) return text
-        val joined = splitSymbol.replace(text, "$1").let { splitSymbol.replace(it, "$1") }
+        val joined = splitSymbol.replace(splitReceipt(text), "$1").let { splitSymbol.replace(it, "$1") }
         val amounts = splitDecimal.replace(joined, "$1$2")
         return wrappedId.replace(speed.replace(amounts, ""), "$1$2")
     }
 
-    /** 微信自绘页有时只暴露右上角链接。这种空壳仅允许再取一帧，不能直接入账。 */
+    private val shellLinks = setOf("全部账单", "返回", "关闭", "微信支付", "账单服务", "更多", "账单详情")
+    private val receiptLabels = setOf("当前状态", "支付成功", "支付时间", "收单机构", "支付方式", "交易单号", "商户单号")
+    private val transferLabels = setOf("转账时间", "收款时间", "零钱余额")
+
+    /** 自绘页可能只暴露导航和字段名。这种空壳只能再取一帧，不能直接入账。 */
     fun needsVisualDetail(pkg: String, text: String): Boolean {
         if (PaymentScreenRecognizer.normalizePackage(pkg) != PaymentScreenRecognizer.WECHAT) return false
         val tokens = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        return tokens.size in 1..6 && "全部账单" in tokens &&
-            tokens.all { it in setOf("全部账单", "返回", "关闭", "微信支付", "账单服务", "更多", "账单详情") }
+        if (tokens.size !in 1..14) return false
+        if ("全部账单" in tokens) return tokens.all { it in shellLinks || it in receiptLabels }
+        return "账单详情" in tokens && "转账时间" in tokens && "收款时间" in tokens &&
+            tokens.all { it in shellLinks || it in transferLabels }
     }
 
     fun isPaidFee(text: String): Boolean {

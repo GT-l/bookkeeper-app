@@ -25,6 +25,7 @@ import com.azu.bookkeeper.R
 import com.azu.bookkeeper.automation.verify.VerificationNotifier
 import com.azu.bookkeeper.core.Constants
 import com.azu.bookkeeper.core.DateTimeUtils
+import com.azu.bookkeeper.domain.model.BillSource
 import com.azu.bookkeeper.core.Money
 import com.azu.bookkeeper.core.NotifyGuard
 import com.azu.bookkeeper.core.ProcessLivenessGuard
@@ -57,7 +58,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import javax.inject.Inject
@@ -526,25 +526,23 @@ class AutoCaptureForegroundService : Service() {
             val monthStart = DateTimeUtils.startOfMonth(now)
             val monthEnd = DateTimeUtils.endOfMonth(now)
 
-            val monthFen = if (bookId > 0L) {
-                ep.billDao().sumExpenseBetween(bookId, monthStart, monthEnd)
-            } else 0L
-            val todayFen = if (bookId > 0L) {
-                ep.billDao().sumExpenseBetween(bookId, dayStart, dayEnd)
-            } else 0L
+            val excluded = BillSource.ADJUSTMENT.code
+            val totals = if (bookId > 0L) {
+                ep.billDao().expenseSummary(bookId, monthStart, monthEnd, dayStart, dayEnd, excluded)
+            } else null
+            val monthFen = totals?.monthFen ?: 0L
+            val todayFen = totals?.todayFen ?: 0L
             val budgetLeft = if (bookId > 0L && prefs.showBudget) {
                 val limit = ep.budgetRepository()
                     .effectiveTotalLimit(bookId, DateTimeUtils.monthKey(now))
                 max(0L, limit - monthFen)
             } else 0L
             val lastBill = if (bookId > 0L && prefs.showLastBill) {
-                ep.billDao().lastExpenseBetween(bookId, monthStart, monthEnd)
+                ep.billDao().lastExpenseBetween(bookId, monthStart, monthEnd, excluded)
                     ?.let { "${it.remark.ifBlank { "未备注" }} ${Money.format(it.amountFen)}" }
                     .orEmpty()
             } else ""
-            val count = if (bookId > 0L && prefs.showCount) {
-                ep.billDao().countExpenseBetween(bookId, dayStart, dayEnd)
-            } else 0
+            val count = if (prefs.showCount) totals?.todayCount ?: 0 else 0
 
             NotificationPayload(
                 prefs = prefs,

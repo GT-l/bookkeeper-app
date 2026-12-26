@@ -3,6 +3,7 @@ package com.azu.bookkeeper.ui.unlock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.azu.bookkeeper.core.DateTimeUtils
+import com.azu.bookkeeper.core.AppLockPolicy
 import com.azu.bookkeeper.domain.repository.SettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,12 +35,11 @@ class AppLockViewModel @Inject constructor(
             val enabled = settings.appLockEnabled.first()
             val lastUnlock = settings.lastUnlockAt.first()
             val pin = settings.appLockPin.first()
-            val stillUnlocked = lastUnlock > 0L &&
-                DateTimeUtils.nowMillis() - lastUnlock <= LOCK_TIMEOUT_MS
+            val stillUnlocked = AppLockPolicy.permits(enabled, lastUnlock, DateTimeUtils.nowMillis())
             _uiState.update {
                 it.copy(
-                    locked = enabled && !stillUnlocked,
-                    unlocked = !enabled || stillUnlocked,
+                    locked = !stillUnlocked,
+                    unlocked = stillUnlocked,
                     configuredPin = pin
                 )
             }
@@ -68,9 +68,5 @@ class AppLockViewModel @Inject constructor(
             settings.setLastUnlockAt(DateTimeUtils.nowMillis())
             _uiState.update { it.copy(locked = false, unlocked = true, message = null) }
         }
-    }
-
-    private companion object {
-        const val LOCK_TIMEOUT_MS = 5L * 60L * 1000L
     }
 }

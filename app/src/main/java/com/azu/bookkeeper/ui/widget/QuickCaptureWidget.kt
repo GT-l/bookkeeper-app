@@ -81,11 +81,11 @@ class QuickCaptureWidget : GlanceAppWidget() {
         if (bookId <= 0L) return QuickWidgetSnapshot()
 
         val now = DateTimeUtils.nowMillis()
-        val todayBills = deps.bills().findByTimeRange(
+        val todayCount = deps.bills().countByTimeRange(
             bookId = bookId,
             startMillis = DateTimeUtils.startOfDay(now),
             endMillis = DateTimeUtils.endOfDay(now)
-        ).getOrNull().orEmpty()
+        ).getOrNull() ?: 0
         val budget = deps.budgets()
             .findByBookAndMonth(bookId, DateTimeUtils.monthKey(now))
             .getOrNull()
@@ -99,7 +99,7 @@ class QuickCaptureWidget : GlanceAppWidget() {
         val totalLimitFen = budget?.effectiveTotalLimitFen ?: 0L
 
         return QuickWidgetSnapshot(
-            todayCount = todayBills.size,
+            todayCount = todayCount,
             budgetRemainingFen = totalLimitFen - monthExpense,
             hasBudget = totalLimitFen > 0L
         )

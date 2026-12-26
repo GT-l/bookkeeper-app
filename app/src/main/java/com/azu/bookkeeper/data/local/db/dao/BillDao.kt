@@ -6,6 +6,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import com.azu.bookkeeper.domain.model.ReportRow
 import com.azu.bookkeeper.data.local.db.entity.BillEntity
 import com.azu.bookkeeper.data.local.db.entity.BillImageEntity
 import kotlinx.coroutines.flow.Flow
@@ -29,10 +30,29 @@ data class MonthSumRow(
     @ColumnInfo(name = "expenseFen") val expenseFen: Long
 )
 
+data class ExpenseSummary(val monthFen: Long, val todayFen: Long, val todayCount: Int)
+data class LastExpense(val amountFen: Long, val remark: String)
+data class TaggedBill(val billId: Long, val tagIdsJson: String)
+
+// 数字数组精确匹配，含单元素、首尾元素以及带空格的导入值。避免标签 1 误命中 11。
+private const val HAS_TAG =
+    "instr(',' || trim(replace(tag_ids_json, ' ', ''), '[]') || ',', ',' || :tagId || ',') > 0"
+
 @Dao
 interface BillDao {
 
-    @Query("SELECT * FROM bills WHERE book_id = :bookId ORDER BY bill_time DESC")
+    @Query(
+        "SELECT bill_time AS billTime, amount_fen AS amountFen, bill_type AS typeCode, " +
+            "category_id AS categoryId, source AS sourceCode FROM bills WHERE book_id = :bookId " +
+            "AND bill_time BETWEEN :startMillis AND :endMillis AND amount_fen > 0 " +
+            "AND bill_type IN (0, 1) AND source != :excludedSource"
+    )
+    fun observeReportRows(
+        bookId: Long, startMillis: Long, endMillis: Long, excludedSource: Int
+    ): Flow<List<ReportRow>>
+
+
+    @Query("SELECT * FROM bills WHERE book_id = :bookId ORDER BY bill_time DESC, bill_id DESC")
     fun observeByBook(bookId: Long): Flow<List<BillEntity>>
 
     /**
@@ -47,7 +67,7 @@ interface BillDao {
      */
     @Query(
         "SELECT * FROM bills WHERE book_id = :bookId AND amount_fen > 0 " +
-            "ORDER BY bill_time DESC LIMIT :limit"
+            "ORDER BY bill_time DESC, bill_id DESC LIMIT :limit"
     )
     fun observeRecent(bookId: Long, limit: Int): Flow<List<BillEntity>>
 
@@ -82,7 +102,7 @@ interface BillDao {
 
     @Query(
         "SELECT * FROM bills WHERE book_id = :bookId AND bill_time BETWEEN :startMillis AND :endMillis " +
-            "ORDER BY bill_time DESC LIMIT :limit OFFSET :offset"
+            "ORDER BY bill_time DESC, bill_id DESC LIMIT :limit OFFSET :offset"
     )
     suspend fun queryPaged(
         bookId: Long,
@@ -94,9 +114,20 @@ interface BillDao {
 
     @Query(
         "SELECT * FROM bills WHERE book_id = :bookId AND bill_time BETWEEN :startMillis AND :endMillis " +
-            "ORDER BY bill_time DESC"
+            "ORDER BY bill_time DESC, bill_id DESC"
     )
     suspend fun findByTimeRange(bookId: Long, startMillis: Long, endMillis: Long): List<BillEntity>
+
+    @Query(
+        "SELECT * FROM bills WHERE book_id = :bookId AND amount_fen = :amount AND bill_type = :type " +
+            "AND bill_time BETWEEN :start AND :end"
+    )
+    suspend fun receiptCandidates(
+        bookId: Long, amount: Long, type: Int, start: Long, end: Long
+    ): List<BillEntity>
+
+    @Query("SELECT COUNT(*) FROM bills WHERE book_id = :bookId AND bill_time BETWEEN :startMillis AND :endMillis")
+    suspend fun countByTimeRange(bookId: Long, startMillis: Long, endMillis: Long): Int
 
     // 动态详情的首帧可能没有交易时间。只比较最近写入的少量行，避免按 create_at 全表扫描。
     @Query("SELECT * FROM (SELECT * FROM bills ORDER BY bill_id DESC LIMIT 64) " +
@@ -105,49 +136,44 @@ interface BillDao {
     suspend fun recentScreenReceipts(bookId: Long, amount: Long, type: Int, pkg: String, start: Long, end: Long): List<BillEntity>
 
     @Query("SELECT * FROM bills WHERE book_id = :bookId AND amount_fen = :amount " +
-        "AND bill_type = :type AND instr(ocr_raw_text, :reference) > 0 ORDER BY bill_time DESC LIMIT 5")
+        "AND bill_type = :type AND instr(ocr_raw_text, :reference) > 0 ORDER BY bill_time DESC, bill_id DESC LIMIT 5")
     suspend fun byReceiptReference(bookId: Long, amount: Long, type: Int, reference: String): List<BillEntity>
 
     @Query("SELECT * FROM bills WHERE bill_id = :billId")
     suspend fun findById(billId: Long): BillEntity?
 
-    /**
-     * v1.5.3：按用户用途标签回查最近一次用过的分类。
-     * tag_ids_json 形如 [1,2]，用三组精确前缀 / 中缀 / 后缀模式匹配，避免 1 命中 11。
-     */
     @Query(
-        "SELECT category_id FROM bills WHERE book_id = :bookId AND category_id > 0 " +
-            "AND (tag_ids_json LIKE '%[' || :tagId || ',%' " +
-            "OR tag_ids_json LIKE '%,' || :tagId || ',%' " +
-            "OR tag_ids_json LIKE '%,' || :tagId || ']') " +
-            "ORDER BY bill_time DESC LIMIT 1"
+        "SELECT category_id FROM bills WHERE book_id = :bookId AND category_id > 0 AND " + HAS_TAG +
+            " ORDER BY bill_time DESC, bill_id DESC LIMIT 1"
     )
     suspend fun findRecentCategoryIdByTag(bookId: Long, tagId: Long): Long?
 
-    /** 常驻通知简略信息：某账本区间内支出合计（分）。 */
-    @Query(
-        "SELECT COALESCE(SUM(amount_fen), 0) FROM bills " +
-            "WHERE book_id = :bookId AND bill_type = 0 AND bill_time BETWEEN :startMillis AND :endMillis"
-    )
-    suspend fun sumExpenseBetween(bookId: Long, startMillis: Long, endMillis: Long): Long
+    @Query("SELECT bill_id AS billId, tag_ids_json AS tagIdsJson FROM bills WHERE book_id = :bookId AND " + HAS_TAG)
+    suspend fun taggedBills(bookId: Long, tagId: Long): List<TaggedBill>
 
-    /** 常驻通知「最近一笔」：区间内最新的一条支出。 */
+    @Query("UPDATE bills SET tag_ids_json = :tags WHERE bill_id = :billId")
+    suspend fun updateTags(billId: Long, tags: String)
+
+    /** 常驻通知只扫一次本月支出，日合计与笔数共用同一快照。 */
     @Query(
-        "SELECT * FROM bills WHERE book_id = :bookId AND bill_type = 0 " +
-            "AND bill_time BETWEEN :startMillis AND :endMillis ORDER BY bill_time DESC LIMIT 1"
+        "SELECT COALESCE(SUM(amount_fen), 0) AS monthFen, " +
+            "COALESCE(SUM(CASE WHEN bill_time BETWEEN :dayStart AND :dayEnd THEN amount_fen END), 0) AS todayFen, " +
+            "COUNT(CASE WHEN bill_time BETWEEN :dayStart AND :dayEnd THEN 1 END) AS todayCount " +
+            "FROM bills WHERE book_id = :bookId AND bill_type = 0 AND amount_fen > 0 " +
+            "AND source != :excludedSource AND bill_time BETWEEN :monthStart AND :monthEnd"
+    )
+    suspend fun expenseSummary(
+        bookId: Long, monthStart: Long, monthEnd: Long, dayStart: Long, dayEnd: Long, excludedSource: Int
+    ): ExpenseSummary
+
+    @Query(
+        "SELECT amount_fen AS amountFen, remark FROM bills WHERE book_id = :bookId AND bill_type = 0 " +
+            "AND amount_fen > 0 AND source != :excludedSource AND bill_time BETWEEN :startMillis AND :endMillis " +
+            "ORDER BY bill_time DESC, bill_id DESC LIMIT 1"
     )
     suspend fun lastExpenseBetween(
-        bookId: Long,
-        startMillis: Long,
-        endMillis: Long
-    ): BillEntity?
-
-    /** 常驻通知「今日笔数」。 */
-    @Query(
-        "SELECT COUNT(*) FROM bills WHERE book_id = :bookId AND bill_type = 0 " +
-            "AND bill_time BETWEEN :startMillis AND :endMillis"
-    )
-    suspend fun countExpenseBetween(bookId: Long, startMillis: Long, endMillis: Long): Int
+        bookId: Long, startMillis: Long, endMillis: Long, excludedSource: Int
+    ): LastExpense?
 
     /**
      * 全局去重键查询（架构 §4 关键契约，R05 起补齐方向与转入账户）：
@@ -176,7 +202,7 @@ interface BillDao {
     @Query(
         "SELECT * FROM bills WHERE book_id = :bookId AND amount_fen = :amountFen " +
             "AND account_from = :accountFrom AND bill_time BETWEEN :start AND :end " +
-            "ORDER BY bill_time DESC LIMIT 1"
+            "ORDER BY bill_time DESC, bill_id DESC LIMIT 1"
     )
     suspend fun findDuplicateInTimeRange(
         bookId: Long,
@@ -229,10 +255,10 @@ interface BillDao {
         excludedSource: Int
     ): List<TypeSum>
 
-    @Query("SELECT * FROM bills WHERE book_id = :bookId AND `source` = :source ORDER BY bill_time DESC")
+    @Query("SELECT * FROM bills WHERE book_id = :bookId AND `source` = :source ORDER BY bill_time DESC, bill_id DESC")
     suspend fun findBySource(bookId: Long, source: Int): List<BillEntity>
 
-    @Query("SELECT * FROM bills WHERE book_id = :bookId ORDER BY bill_time DESC")
+    @Query("SELECT * FROM bills WHERE book_id = :bookId ORDER BY bill_time DESC, bill_id DESC")
     suspend fun findAllByBook(bookId: Long): List<BillEntity>
 
     @Query("SELECT * FROM bills")

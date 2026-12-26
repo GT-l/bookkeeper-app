@@ -22,6 +22,7 @@ import com.azu.bookkeeper.data.mapper.toDomainBills
 import com.azu.bookkeeper.data.mapper.toEntity
 import com.azu.bookkeeper.domain.model.Bill
 import com.azu.bookkeeper.domain.model.BillQuery
+import com.azu.bookkeeper.domain.model.ReportEntry
 import com.azu.bookkeeper.domain.model.BillSource
 import com.azu.bookkeeper.domain.model.BillType
 import com.azu.bookkeeper.domain.model.CaptureEventStatus
@@ -32,6 +33,7 @@ import com.azu.bookkeeper.domain.repository.BillRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -53,11 +55,14 @@ class BillRepositoryImpl @Inject constructor(
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : BillRepository {
 
+    override fun observeReportEntries(bookId: Long, startMillis: Long, endMillis: Long): Flow<List<ReportEntry>> =
+        billDao.observeReportRows(bookId, startMillis, endMillis, BillSource.ADJUSTMENT.code)
+
     override fun observeBills(bookId: Long): Flow<List<Bill>> =
-        billDao.observeByBook(bookId).map { entities -> entities.toDomainBills() }
+        billDao.observeByBook(bookId).map { entities -> entities.toDomainBills() }.flowOn(ioDispatcher)
 
     override fun observeRecentBills(bookId: Long, limit: Int): Flow<List<Bill>> =
-        billDao.observeRecent(bookId, limit).map { entities -> entities.toDomainBills() }
+        billDao.observeRecent(bookId, limit).map { entities -> entities.toDomainBills() }.flowOn(ioDispatcher)
 
     override fun observeMonthTotals(
         bookId: Long,
@@ -221,27 +226,37 @@ class BillRepositoryImpl @Inject constructor(
     override suspend fun search(query: BillQuery): Result<List<Bill>> = safeResult {
         withContext(ioDispatcher) {
             val keyword = query.keyword.trim()
-            val result = billDao.findByTimeRange(query.bookId, query.startMillis, query.endMillis)
-                .toDomainBills()
-                .asSequence()
+            require(query.limit >= 0 && query.offset >= 0)
+            if (query.limit == 0) return@withContext emptyList()
+            if (query.sortDescending && keyword.isEmpty() && query.billType == null &&
+                query.categoryIds.isEmpty() && query.accountIds.isEmpty() && query.tagIds.isEmpty() &&
+                query.sources.isEmpty() && query.minAmountFen == null && query.maxAmountFen == null
+            ) {
+                return@withContext billDao.queryPaged(query.bookId, query.startMillis, query.endMillis,
+                    query.limit, query.offset).toDomainBills()
+            }
+            // 复杂筛选保留 Kotlin 的 Unicode 忽略大小写语义，复用数据库顺序，延迟 JSON 解析。
+            val rows = billDao.findByTimeRange(query.bookId, query.startMillis, query.endMillis)
+            (if (query.sortDescending) rows else rows.asReversed()).asSequence()
                 .filter { bill ->
                     keyword.isEmpty() ||
                         bill.remark.contains(keyword, ignoreCase = true) ||
                         bill.ocrRawText.contains(keyword, ignoreCase = true)
                 }
-                .filter { query.billType == null || it.billType == query.billType }
+                .filter { query.billType == null || it.billType == query.billType.code }
                 .filter { query.categoryIds.isEmpty() || it.categoryId in query.categoryIds }
                 .filter { query.accountIds.isEmpty() || it.accountFrom in query.accountIds || it.accountTo in query.accountIds }
-                .filter { query.tagIds.isEmpty() || it.tagIds.any { id -> id in query.tagIds } }
-                .filter { query.sources.isEmpty() || it.source in query.sources }
+                .filter { query.sources.isEmpty() || BillSource.fromCode(it.source) in query.sources }
                 .filter { query.minAmountFen == null || it.amountFen >= query.minAmountFen }
                 .filter { query.maxAmountFen == null || it.amountFen <= query.maxAmountFen }
-                .sortedBy { it.billTime }
-                .toList()
-            val sorted = if (query.sortDescending) result.asReversed() else result
-            sorted.drop(query.offset).take(query.limit)
+                .map { it.toDomain() }
+                .filter { query.tagIds.isEmpty() || it.tagIds.any { id -> id in query.tagIds } }
+                .drop(query.offset).take(query.limit).toList()
         }
     }
+
+    override suspend fun countByTimeRange(bookId: Long, startMillis: Long, endMillis: Long): Result<Int> =
+        safeResult { billDao.countByTimeRange(bookId, startMillis, endMillis) }
 
     override suspend fun findByTimeRange(
         bookId: Long,

@@ -369,16 +369,14 @@ class LightweightCapture @Inject constructor(
                 )
                 com.azu.bookkeeper.core.CaptureLog.i(
                     context, "CAPTURE",
-                    "识别成功 amount=$amountFen merchant=${merchant.ifBlank { "-" }}" +
-                        " goods=${goods.ifBlank { "-" }} conf=$confidence type=${billType.label}" +
-                        " 原文=${ScreenTextCollector.preview(rawText)}"
+                    "识别成功 merchantFound=${merchant.isNotBlank()} goodsFound=${goods.isNotBlank()} " +
+                        "conf=$confidence type=${billType.label} ${ScreenTextCollector.preview(rawText)}"
                 )
-                // 受 [规则二] 约束：商品名疑似误识别 → 固定提醒 + 原始 OCR 各行写日志。
-                // 只提醒，不 return、不 fail，记账流程照常往下走（不阻断）。
+                // 误识别仍提示用户，诊断日志不保存原文。
                 if (goodsWarning) {
                     com.azu.bookkeeper.core.CaptureLog.w(
                         context, "OCR",
-                        "商品名可能被误识别｜原文各行=${rawText.lines().joinToString(" / ")}"
+                        "商品名可能被误识别｜结构=${ScreenTextCollector.preview(rawText)}"
                     )
                     withContext(mainDispatcher) {
                         toast(com.azu.bookkeeper.automation.ocr.GoodsOcrAnomaly.WARNING)
@@ -484,7 +482,7 @@ class LightweightCapture @Inject constructor(
                         steps += DiagnosticStep(
                             "读屏提取", false,
                             if (amountFen == null) {
-                                "节点文本里没有金额候选，前 40 字：${rawText.take(40)}"
+                                "节点文本里没有金额候选，${ScreenTextCollector.preview(rawText)}"
                             } else {
                                 "节点文本里金额异常（$amountFen 分），先截屏重识别"
                             }
@@ -504,6 +502,10 @@ class LightweightCapture @Inject constructor(
                     runCatching { progress.showStage(CaptureProgressNotifier.Stage.CAPTURE) }
                     com.azu.bookkeeper.core.CaptureLog.i(context, "CAPTURE", "阶段=截屏兜底")
                     val before = withContext(ioDispatcher) { PaymentAccessibilityService.activeWindowKey() }
+                    if (visibleOnly && before == null) {
+                        fail(CaptureFailReason.NOT_SINGLE_BILL, "未能确认前台窗口，请停留在账单页重试", "")
+                        return@read
+                    }
                     if (before != null && pagePackage.isNotBlank() && before.first != pagePackage) {
                         fail(CaptureFailReason.NOT_SINGLE_BILL, "页面已切换，请停留在单笔账单页重试", "")
                         return@read
@@ -611,7 +613,7 @@ class LightweightCapture @Inject constructor(
                             "截图 OCR 完成但没找到金额（当前页可能不是支付结果页）"
                         } else {
                             "截图重识别后金额仍异常（$amountFen 分），请确认这一页"
-                        }) + "｜原文=${ScreenTextCollector.preview(rawText)}",
+                        }) + "｜结构=${ScreenTextCollector.preview(rawText)}",
                         rawText,
                         needAnnotation = true
                     )

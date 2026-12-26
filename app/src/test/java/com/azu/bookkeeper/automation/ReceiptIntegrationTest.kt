@@ -41,7 +41,7 @@ class ReceiptIntegrationTest {
             ocrRawText = "微信支付\n商户单号 100012345678")
         val sms = bill.copy(sourcePackage = "sms:建设银行", captureType = CaptureType.SMS,
             remark = "银行扣款-建设银行", ocrRawText = "", billTime = t - 2000L)
-        coEvery { dao.findByTimeRange(1L, t - 90000L, t + 90000L) } returns listOf(sms.toEntity())
+        coEvery { dao.receiptCandidates(1L, 2160L, bill.billType.code, t - 90000L, t + 90000L) } returns listOf(sms.toEntity())
         coEvery { dao.byReceiptReference(1L, 2160L, bill.billType.code, "100012345678") } returns
             listOf(wallet.toEntity())
         assertEquals(SAME, dao.receiptDecision(bill))

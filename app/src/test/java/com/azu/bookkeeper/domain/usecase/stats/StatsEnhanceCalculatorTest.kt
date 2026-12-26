@@ -2,6 +2,7 @@ package com.azu.bookkeeper.domain.usecase.stats
 
 import com.azu.bookkeeper.domain.model.Bill
 import com.azu.bookkeeper.domain.model.BillSource
+import com.azu.bookkeeper.domain.model.ReportRow
 import com.azu.bookkeeper.domain.model.BillType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -110,5 +111,31 @@ class StatsEnhanceCalculatorTest {
             bill(88.0, LocalDate.of(2025, 12, 31))
         )
         assertEquals(150_00L, calculator.yearExpense(bills, 2026))
+    }
+
+    @Test fun selectedLeapMonthUsesItsOwnComparisonPeriods() {
+        val selected = YearMonth.of(2024, 2)
+        val rows = listOf(
+            bill(2.0, selected.atEndOfMonth()), bill(5.0, selected.atDay(1), BillType.INCOME),
+            bill(0.0, selected.atDay(1)), bill(99.0, selected.atDay(1), source = BillSource.ADJUSTMENT),
+            bill(3.0, selected.minusMonths(1).atDay(1)), bill(4.0, selected.minusYears(1).atDay(1)),
+            bill(6.0, selected.plusMonths(1).atDay(1))
+        ).map { ReportRow(it.billTime, it.amountFen, it.billType.code, it.categoryId, it.source.code) }
+        val report = calculator.summarize(rows, selected)
+        assertEquals(29, report.days.size)
+        assertEquals(200L, report.days.last().expenseFen)
+        assertEquals(500L, report.days.first().incomeFen)
+        assertEquals(1, report.days.first().count)
+        assertEquals(12, report.heatmap.size)
+        assertEquals(selected to 200L, report.heatmap.last())
+        assertEquals(300L, report.mom.baseFen)
+        assertEquals(400L, report.yoy.baseFen)
+        assertEquals(200L, report.yoy.currentFen)
+    }
+
+    @Test fun yearIncludesItsLastMillisecond() {
+        val start = LocalDate.of(2025, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val next = bill(1.0, LocalDate.of(2025, 1, 1)).copy(billTime = start)
+        assertEquals(100L, calculator.yearExpense(listOf(next, next.copy(billTime = start - 1)), 2024))
     }
 }

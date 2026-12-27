@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -149,7 +151,17 @@ private fun SwipeDismissableBillRow(
         modifier = modifier,
         enableDismissFromStartToEnd = false,
         enableDismissFromEndToStart = true,
-        backgroundContent = { SwipeDeleteBackground() }
+        backgroundContent = {
+            // v1.7.9：前景 SoftCard 为半透明极光玻璃，背景常显会透过卡片漏出粉色顶条与「删除」字；
+            // 仅在确有水平滑动位移（>1px）时绘制背景，静止/回弹归零时完全透明。
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = if (kotlin.math.abs(runCatching { dismissState.requireOffset() }.getOrDefault(0f)) > 1f) 1f else 0f
+                    }
+            ) { SwipeDeleteBackground() }
+        }
     ) {
         BillRow(bill = bill, onClick = onClick, onLongClick = onLongClick)
     }

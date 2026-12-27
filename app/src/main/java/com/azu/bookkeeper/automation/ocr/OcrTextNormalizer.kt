@@ -1,5 +1,7 @@
 package com.azu.bookkeeper.automation.ocr
 
+import com.azu.bookkeeper.core.SafeRegex
+
 /**
  * v1.3.25 · OCR 文本通用归一化层。
  *
@@ -49,7 +51,9 @@ object OcrTextNormalizer {
         '運' to '运',
         '償' to '偿',
         '轉' to '转',
-        '帳' to '账'
+        '帳' to '账',
+        '編' to '编',
+        '達' to '达'
     )
 
     /**
@@ -59,8 +63,17 @@ object OcrTextNormalizer {
      */
     private val PHRASE_MAP = listOf(
         "时闻" to "时间",
-        "眼务" to "服务"
+        "眼务" to "服务",
+        "共滅" to "共减",
+        "已滅" to "已减",
+        "最高滅" to "最高减",
+        "送迭达" to "送达",
+        "送達" to "送达",
+        "已堤前" to "已提前"
     )
+
+    /** ML Kit 常把 ¥16.00 读成 y16.00：仅当 y/Y 独立处于行首/空白/竖线/冒号后且紧接小数金额时归一为 ¥。 */
+    private val ocrYenSymbol = SafeRegex.of("""(?m)(^|[ \t|:：])[yY]([0-9]+(?:\.[0-9]{1,2})?)(?![0-9.])""")
 
     private val SYMBOL_MAP = mapOf(
         '：' to ':',
@@ -75,6 +88,7 @@ object OcrTextNormalizer {
         for ((wrong, right) in PHRASE_MAP) {
             if (wrong in current) current = current.replace(wrong, right)
         }
+        current = ocrYenSymbol.replace(current) { m -> m.groupValues[1] + "¥" + m.groupValues[2] }
         val sb = StringBuilder(current.length)
         current.forEach { ch ->
             val mapped = CHAR_MAP[ch] ?: SYMBOL_MAP[ch] ?: ch

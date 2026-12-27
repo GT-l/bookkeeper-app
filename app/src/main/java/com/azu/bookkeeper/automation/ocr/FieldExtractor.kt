@@ -76,13 +76,20 @@ class FieldExtractor @Inject constructor() {
      * 通知 / 读屏常见「交易时间：2026-11-22 12:30:45」带标签前缀，
      * 整行直接 parseFlexible 必然失败 → 先抽出日期时间子串再解析，保留秒。
      */
-    private fun extractTime(text: String): Long? = text.lines()
-        .map { it.trim() }
-        .firstNotNullOfOrNull { line ->
-            val token = DATE_TIME_TOKEN.find(line)?.value?.trim()
-                ?: line.takeIf { it.length >= 8 && it.any { c -> c == '-' || c == '/' || c == '年' } }
-            token?.let { DateTimeUtils.parseFlexible(it) }
-        }
+    private fun extractTime(text: String): Long? {
+        // v1.7.9：优先统一走交易时间解析（排除门票有效期/使用日期/入住离店日期等非交易时间）。
+        com.azu.bookkeeper.automation.capture.ReceiptTimeResolver.transactionTimeMillis(text)
+            ?.let { return it }
+        val skipWords = listOf("有效期", "使用日期", "入园", "入住", "离店", "出行日期", "预约", "星期")
+        return text.lines()
+            .map { it.trim() }
+            .filterNot { line -> skipWords.any { it in line } }
+            .firstNotNullOfOrNull { line ->
+                val token = DATE_TIME_TOKEN.find(line)?.value?.trim()
+                    ?: line.takeIf { it.length >= 8 && it.any { c -> c == '-' || c == '/' || c == '年' } }
+                token?.let { DateTimeUtils.parseFlexible(it) }
+            }
+    }
 
     private companion object {
         /** 单笔上限（分）：¥100,000。超过这个数只可能是累计/额度，不是一笔账。 */

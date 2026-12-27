@@ -453,7 +453,9 @@ class LightweightCapture @Inject constructor(
                     if (snapshot != null && com.azu.bookkeeper.automation.capture.WechatReceipt.needsVisualDetail(
                             snapshot.packageName, snapshot.text)) {
                         pagePackage = snapshot.packageName
-                        steps += DiagnosticStep("读屏节点", false, "微信只返回账单导航，尝试识别可见画面")
+                        // 保留已读到的节点文字：截图通道不可用或失败时仍可走标注兜底，不再丢成空白失败。
+                        rawText = snapshot.text
+                        steps += DiagnosticStep("读屏节点", false, "微信只返回账单导航，保留文本并尝试截图兜底")
                     } else if (snapshot != null && snapshot.text.isNotBlank()) {
                         rawText = snapshot.text
                         pagePackage = snapshot.packageName

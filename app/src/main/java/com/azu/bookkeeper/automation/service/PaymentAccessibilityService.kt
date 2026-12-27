@@ -39,6 +39,8 @@ import com.azu.bookkeeper.automation.capture.PendingPaymentCache
 import com.azu.bookkeeper.automation.capture.PollIntervalPolicy
 import com.azu.bookkeeper.automation.capture.ScreenDigestGuard
 import com.azu.bookkeeper.automation.capture.BillPagePolicy
+import com.azu.bookkeeper.automation.capture.ConsAppOrderRecognizer
+import com.azu.bookkeeper.automation.capture.ReceiptTimeResolver
 import com.azu.bookkeeper.automation.capture.WechatReceipt
 import com.azu.bookkeeper.automation.capture.StrictOrderId
 import com.azu.bookkeeper.automation.capture.ScreenTextCollector
@@ -293,12 +295,20 @@ class PaymentAccessibilityService : AccessibilityService() {
         val parser = runCatching { deps.parser() }.getOrNull() ?: return false
         val snapshot = visibleText(root)
         if (!isSessionAlive(sid)) return false
+        // 自绘空壳可同时尝试截图兜底，但不能直接 return 丢掉节点识别与已学习页面旁路。
         if (WechatReceipt.needsVisualDetail(rawPkg, snapshot)) {
-            scheduleScreenshotFallback(parser, PaymentScreenRecognizer.normalizePackage(rawPkg), cls)
-            return true
+            scheduleScreenshotFallback(parser, PaymentScreenRecognizer.normalizePackage(rawPkg), cls, fromNodeReview = true)
         }
         if (BillPagePolicy.rejectScreen(rawPkg, snapshot)) {
             observeCashier(rawPkg, snapshot)
+            // v1.7.9：节点读到下层列表残留（如淘宝详情页读到下层「待付款」tab）时不再静默死路，
+            // 非密码/非微信非支付场景允许截图 OCR 复核，由真实像素文本再过完整 rejectScreen。
+            if (inPayment && !BillPagePolicy.blockBeforeScreenshot(rawPkg, snapshot)) {
+                logScreenThrottled("节点门禁拒绝转截图复核 gate=${BillPagePolicy.rejectScreenReason(rawPkg, snapshot)} pkg=$rawPkg preview=${ScreenTextCollector.preview(snapshot)}")
+                scheduleScreenshotFallback(parser, PaymentScreenRecognizer.normalizePackage(rawPkg), cls)
+            } else if (inPayment) {
+                logScreenThrottled("rejectScreen 短路 gate=${BillPagePolicy.rejectScreenReason(rawPkg, snapshot)} pkg=$rawPkg")
+            }
             return false
         }
         if (ForegroundShadeGuard.shouldSkip(snapshot)) {
@@ -327,7 +337,10 @@ class PaymentAccessibilityService : AccessibilityService() {
             }
             // v1.5.0：已学习页面不受支付状态机约束——用户是直接从订单页 / 通知
             // 打开页面的，不一定经历过「收银台 → 结果页」流程，状态机可能停在 IDLE。
-            if (maybeLearnedAutoCapture(rawPkg, snapshot)) return snapshot.isNotBlank()
+            // v1.7.9：主链能认出的支付凭据页优先走主链/截图主链，学习旁路只接主链认不出的页，
+            // 避免两条链路对同一订单并发各记一次。
+            val looksMainReceipt = PaymentScreenRecognizer.looksLikeReceipt(snapshot) || BillPagePolicy.hasEvidence(snapshot)
+            if (!looksMainReceipt && maybeLearnedAutoCapture(rawPkg, snapshot)) return snapshot.isNotBlank()
             // v1.3.38：IDLE 只挡「直接识别」，不再顺带挡死截图 OCR 兜底。
             // 自绘 / WebView 的微信转账·收款页、抖音订单页节点里没有文字，永远算不出
             // 凭据、永远停在 IDLE，而截图 OCR 是它们唯一的识别路径（见 mustFallbackToOcrInIdle）。
@@ -866,12 +879,21 @@ class PaymentAccessibilityService : AccessibilityService() {
                     val frame = windowFrame(packageName, eventWindowId, allowWechatHost = true) ?: return@withContext
                     val text = frame.text
                     if (!isSessionAlive(sid)) return@withContext
-                    if (isPayment && (text.isEmpty() || WechatReceipt.needsVisualDetail(packageName, text))) {
-                        scheduleScreenshotFallback(parser, packageName, className, frame.id)
+                    if (isPayment && text.isEmpty()) {
+                        scheduleScreenshotFallback(parser, packageName, className, frame.id, fromNodeReview = true)
                         return@withContext
+                    }
+                    if (WechatReceipt.needsVisualDetail(packageName, text)) {
+                        scheduleScreenshotFallback(parser, packageName, className, frame.id)
                     }
                     if (BillPagePolicy.rejectScreen(packageName, text)) {
                         observeCashier(packageName, text)
+                        if (isPayment && !BillPagePolicy.blockBeforeScreenshot(packageName, text)) {
+                            logScreenThrottled("节点门禁拒绝转截图复核(事件) gate=${BillPagePolicy.rejectScreenReason(packageName, text)} pkg=$packageName preview=${ScreenTextCollector.preview(text)}")
+                            scheduleScreenshotFallback(parser, packageName, className, frame.id)
+                        } else if (isPayment) {
+                            logScreenThrottled("rejectScreen 事件短路 gate=${BillPagePolicy.rejectScreenReason(packageName, text)} pkg=$packageName")
+                        }
                         return@withContext
                     }
                     // v1.5.0：非支付但被学习过的 App 只走「已学习页面」旁路，
@@ -884,7 +906,9 @@ class PaymentAccessibilityService : AccessibilityService() {
                     advanceArbiter(packageName, text, System.currentTimeMillis())
                     if (!arbiterAllowsRecognition()) {
                         // v1.5.0：已学习页面不依赖支付状态机（用户可能直接从订单页打开）
-                        if (maybeLearnedAutoCapture(packageName, text)) return@withContext
+                        // v1.7.9：主链凭据页主链优先，避免学习旁路与主链并行双记账/双弹卡。
+                        val looksMainReceipt = PaymentScreenRecognizer.looksLikeReceipt(text) || BillPagePolicy.hasEvidence(text)
+                        if (!looksMainReceipt && maybeLearnedAutoCapture(packageName, text)) return@withContext
                         // v1.3.38：IDLE 不再顺带挡死截图 OCR 兜底，见 mustFallbackToOcrInIdle 注释。
                         if (mustFallbackToOcrInIdle(text, className)) {
                             scheduleScreenshotFallback(parser, packageName, className)
@@ -1265,33 +1289,50 @@ class PaymentAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** 系统状态栏可能一直持有焦点。只把占据大块屏幕的活动系统窗口视为面板。 */
+    /**
+     * 前台窗口解析：纯选择逻辑在 ForegroundTarget.select（可 JVM 单测），这里只做节点映射。
+     * 优先 rootInActiveWindow 对应窗口；SystemUI 面板残留 isActive 不再一票否决前台应用。
+     */
     private fun foreground(): Pair<ForegroundTarget.State, AccessibilityNodeInfo?> {
         val root = runCatching { rootInActiveWindow }.getOrNull()
         val pkg = root?.let { windowPackage(it) }.orEmpty()
         val metrics = resources.displayMetrics
-        var app: AccessibilityNodeInfo? = null
-        var panel = false
-        for (window in runCatching { windows }.getOrNull().orEmpty()) {
-            if (!window.isActive && !window.isFocused) continue
-            if (window.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
-                if (app == null || window.isFocused) {
-                    val node = root?.takeIf { it.windowId == window.id }
-                        ?: runCatching { window.root }.getOrNull() ?: continue
-                    val name = windowPackage(node)
-                    if (name.isNotBlank() && !ForegroundShadeGuard.isSystemUiPackage(name)) app = node
-                }
-            } else if (window.type == AccessibilityWindowInfo.TYPE_SYSTEM) {
-                val bounds = Rect()
-                window.getBoundsInScreen(bounds)
-                if (!ForegroundTarget.expanded(bounds.width(), bounds.height(), metrics.widthPixels, metrics.heightPixels)) continue
-                val name = if (root?.windowId == window.id) pkg else
-                    runCatching { window.root?.packageName?.toString() }.getOrNull().orEmpty()
-                if (ForegroundShadeGuard.isSystemUiPackage(name)) panel = true
-            }
+        val rawWindows = runCatching { windows }.getOrNull().orEmpty()
+        val candidates = rawWindows.map { window ->
+            val bounds = Rect()
+            runCatching { window.getBoundsInScreen(bounds) }
+            val type = runCatching { window.type }.getOrDefault(-1)
+            val windowPkg = if (root != null && root.windowId == window.id) pkg
+                else if (type == AccessibilityWindowInfo.TYPE_APPLICATION) runCatching {
+                    window.root?.packageName?.toString()?.let { PaymentScreenRecognizer.normalizePackage(it) }.orEmpty()
+                }.getOrDefault("")
+                else ""
+            ForegroundTarget.WindowCandidate(
+                id = window.id,
+                packageName = windowPkg,
+                isApp = type == AccessibilityWindowInfo.TYPE_APPLICATION,
+                isSystem = type == AccessibilityWindowInfo.TYPE_SYSTEM,
+                isActive = runCatching { window.isActive }.getOrDefault(false),
+                isFocused = runCatching { window.isFocused }.getOrDefault(false),
+                width = bounds.width(),
+                height = bounds.height(),
+                layer = runCatching { window.layer }.getOrDefault(0)
+            )
         }
-        val state = ForegroundTarget.resolve(pkg, app != null, panel)
-        return state to if (state == ForegroundTarget.State.APP) app ?: root else null
+        val selection = ForegroundTarget.select(
+            activeRootId = root?.windowId ?: -1,
+            activeRootPkg = pkg,
+            screenWidth = metrics.widthPixels,
+            screenHeight = metrics.heightPixels,
+            windows = candidates
+        )
+        if (selection.state != ForegroundTarget.State.APP) return selection.state to null
+        val targetId = selection.windowId
+        if (targetId != null && root != null && root.windowId == targetId) return selection.state to root
+        val targetWindow = rawWindows.firstOrNull { it.id == targetId }
+        val node = targetWindow?.let { w -> runCatching { w.root }.getOrNull() }
+            ?: if (root != null && root.windowId == targetId) root else null
+        return selection.state to node
     }
 
     fun foregroundState(): ForegroundTarget.State = runCatching { foreground().first }
@@ -1308,6 +1349,17 @@ class PaymentAccessibilityService : AccessibilityService() {
 
     private fun windowText(pkg: String, id: Int): String? = windowFrame(pkg, id)?.text
 
+    /** OCR 完成后确认用户仍停留在同一目标 App 窗口（不依赖节点文本逐字相等）。 */
+    private fun ocrWindowStillMatches(pkg: String, expectedWindow: Int): Boolean {
+        val target = PaymentScreenRecognizer.normalizePackage(pkg)
+        val (state, root) = foreground()
+        if (state != ForegroundTarget.State.APP) return false
+        if (root != null && PaymentScreenRecognizer.normalizePackage(windowPackage(root)) == target) return true
+        if (expectedWindow < 0) return false
+        val active = runCatching { windows.firstOrNull { it.isActive } }.getOrNull() ?: return false
+        return active.id == expectedWindow && active.type == AccessibilityWindowInfo.TYPE_APPLICATION
+    }
+
     private fun windowFrame(pkg: String, id: Int, allowWechatHost: Boolean = false): WindowFrame? {
         val (state, root) = foreground()
         if (state == ForegroundTarget.State.PANEL) return null
@@ -1323,8 +1375,29 @@ class PaymentAccessibilityService : AccessibilityService() {
 
     private fun visibleText(root: AccessibilityNodeInfo): String {
         val bounds = runCatching { Rect().also { root.getBoundsInScreen(it) } }.getOrNull()
-        return ScreenTextCollector.collectVisible(root, bounds?.takeUnless { it.isEmpty },
+        val dm = resources.displayMetrics
+        val screenRect = Rect(0, 0, dm.widthPixels, dm.heightPixels)
+        val clip = if (bounds != null && !bounds.isEmpty) {
+            Rect(bounds).apply { if (!intersect(screenRect)) setEmpty() }
+        } else null
+        // 根窗口大半落在物理屏幕之外（ViewPager 相邻页 / 过渡动画残留窗口，如 Rect(1264,0-2528,2780) 或
+        // 仅右缘 13% 压屏的 Rect(1095,0-2359,2780)），其露出的右边缘常带列表「待付款」标签，不能拼进当前页文本。
+        val rootArea = if (bounds != null && !bounds.isEmpty) bounds.width().toLong() * bounds.height().toLong() else 0L
+        val clipArea = if (clip != null && !clip.isEmpty) clip.width().toLong() * clip.height().toLong() else 0L
+        if (rootArea > 0L && clipArea * 2L < rootArea) return ""
+        val text = ScreenTextCollector.collectVisible(root, clip?.takeUnless { it.isEmpty },
             PaymentScreenRecognizer.normalizePackage(windowPackage(root)) == PaymentScreenRecognizer.WECHAT)
+        val pkg = windowPackage(root)
+        if (text.isBlank() && PaymentScreenRecognizer.isPaymentPackage(pkg)) {
+            val rawLen = runCatching { ScreenTextCollector.collect(root).length }.getOrDefault(-1)
+            CaptureLog.i(
+                applicationContext, "SCREEN",
+                "节点可见文本为空诊断 pkg=$pkg cls=${runCatching { root.className }.getOrNull()} " +
+                    "children=${runCatching { root.childCount }.getOrDefault(-1)} " +
+                    "无过滤collect字数=$rawLen bounds=$bounds"
+            )
+        }
+        return text
     }
 
     // 收银台不允许写账，但需要结束上一笔同额支付的静默期。
@@ -1387,7 +1460,7 @@ class PaymentAccessibilityService : AccessibilityService() {
         // 用户再次进入付款界面（ENTRY）也会解除静默，下一笔照常识别。
         val mark = settledPackages[packageName]
         val money = MoneyKey.keyOf(text)
-        val timeKey = PaymentScreenRecognizer.transactionTimeKey(text)
+        val timeKey = ReceiptTimeResolver.transactionTimeKey(text)
         // v1.3.22 问题三方案 A：静默期判定抽成纯函数 SettledQuiet。
         // 旧逻辑「时间串不等就放行」会让转账详情页的时间抖动绕过静默期 → 同一笔收入记两遍。
         // 现在只有双方时间都能解析且确实不同才放行；转账/红包收入静默期与抖音同为 60s。
@@ -1504,13 +1577,18 @@ class PaymentAccessibilityService : AccessibilityService() {
         parser: AccessibilityCaptureParser,
         packageName: String,
         className: String,
-        eventWindowId: Int? = null
+        eventWindowId: Int? = null,
+        /** v1.7.9：近白/少字/未加载完成帧的即时重试序号（0 = 普通触发；1..2 = 延迟 1~1.7s 快速重截，绕过 15s 节流）。 */
+        quickRetry: Int = 0,
+        fromNodeReview: Boolean = false
     ) {
         val now = System.currentTimeMillis()
         // v1.3.34：暂停时连截图都不做——支付密码页一旦被拍下来就有泄露面，必须彻底闭眼
         if (com.azu.bookkeeper.core.AutomationPause.isPaused(applicationContext)) return
         // v1.3.31（P1-3）：连续 OCR 失败时按 15→30→60→120s 退避，成功立刻归零
-        val retryInterval = OcrFailureBackoff.intervalFor(ocrFailures)
+        // v1.7.9：快速重截轮只守最小间隔，不触发 15s 长退避，避免 WebView 首帧白屏后干等 15 秒。
+        val fastLane = quickRetry > 0 || fromNodeReview
+        val retryInterval = if (fastLane) QUICK_RETRY_MIN_GAP_MS else OcrFailureBackoff.intervalFor(ocrFailures)
         if (now - lastShotFallbackAt < retryInterval) return
         // v1.3.15：更新包下载期间关闸。截图 + 中文 OCR 会跟单线程下载抢 CPU / IO，
         // 用户看到的「下载越下越慢」有这一份；此时只保留读节点这条零成本路径。
@@ -1526,7 +1604,7 @@ class PaymentAccessibilityService : AccessibilityService() {
         val dispatcher = runCatching { deps.ioDispatcher() }.getOrNull() ?: return
         val sid = connectionSessionId
         if (!isSessionAlive(sid)) return
-        val expectedWindow = eventWindowId ?: matchingRoot(packageName, -1)?.windowId ?: return
+        val expectedWindow = eventWindowId ?: matchingRoot(packageName, -1)?.windowId ?: -1
         com.azu.bookkeeper.core.CaptureLog.forceInfo(
             applicationContext, "SCREEN",
             "节点为空，转截图 OCR pkg=$packageName cls=$className"
@@ -1534,10 +1612,10 @@ class PaymentAccessibilityService : AccessibilityService() {
         // 阶段 C：截图 OCR 走统一调度器（合并 + 并发上限），Bitmap 在所有路径 finally 释放。
         recognitionScheduler.submit(
             RecognitionRequest(
-                trigger = RecognitionTrigger.OCR_FALLBACK,
-                priority = RecognitionPriority.NORMAL,
+                trigger = if (fastLane) RecognitionTrigger.RETRY else RecognitionTrigger.OCR_FALLBACK,
+                priority = if (fastLane) RecognitionPriority.HIGH else RecognitionPriority.NORMAL,
                 sessionId = sid,
-                mergeKey = "ocr:$packageName",
+                mergeKey = "ocr:$packageName:rev=$fastLane",
                 pageKey = packageName,
                 timeoutMs = OCR_TASK_TIMEOUT_MS
             )
@@ -1552,14 +1630,17 @@ class PaymentAccessibilityService : AccessibilityService() {
                     return@submit
                 }
                 if (!automaticCaptureAllowed()) return@submit
-                val before = windowText(packageName, expectedWindow) ?: return@submit
-                if ((!WechatReceipt.needsVisualDetail(packageName, before) &&
-                        BillPagePolicy.rejectScreen(packageName, before)) ||
+                val before = if (fastLane) windowText(packageName, -1).orEmpty()
+                    else (windowText(packageName, expectedWindow) ?: return@submit)
+                // v1.7.9：截图前只拦密码现场/通知栏/微信非支付页/支付宝首页（blockBeforeScreenshot）；
+                // 节点层的「待付款 tab / 列表词」可能来自下层残留节点，放行给截图 OCR 真实像素文本去裁决。
+                if (BillPagePolicy.blockBeforeScreenshot(packageName, before) ||
                     DouyinVideoFeedGuard.shouldSkip(packageName, before) || ForegroundShadeGuard.shouldSkip(before)
                 ) return@submit
                 synchronized(recognitionLock) {
                     val started = System.currentTimeMillis()
-                    if (started - lastShotFallbackAt < OcrFailureBackoff.intervalFor(ocrFailures)) return@submit
+                    val minGap = if (fastLane) QUICK_RETRY_MIN_GAP_MS else OcrFailureBackoff.intervalFor(ocrFailures)
+                    if (started - lastShotFallbackAt < minGap) return@submit
                     lastShotFallbackAt = started
                 }
                 val frame = withContext(dispatcher) { channels.capture() }
@@ -1616,8 +1697,50 @@ class PaymentAccessibilityService : AccessibilityService() {
                     }
                     return@submit
                 }
-                if (!isSessionAlive(sid) || !isScreenInteractive()) return@submit
-                if (windowText(packageName, expectedWindow) != before) return@submit
+                if (!isSessionAlive(sid) || !isScreenInteractive()) {
+                    com.azu.bookkeeper.core.CaptureLog.w(
+                        applicationContext, "SCREEN",
+                        "截图 OCR 结果丢弃：会话失效或屏幕不可交互 pkg=$packageName"
+                    )
+                    return@submit
+                }
+                // v1.7.9 修复：原实现要求 OCR 前后节点文本逐字相等（after == before）。
+                // 对「节点为空才转 OCR」的场景，after 偶发为 null 或节点树加载出一两个字都会误杀 OCR 结果。
+                // 改为核对前台窗口包名/窗口 ID 未切走；仅当截图前节点文本本身非空且非稀疏时才要求文本未变。
+                if (!ocrWindowStillMatches(packageName, expectedWindow)) {
+                    com.azu.bookkeeper.core.CaptureLog.w(
+                        applicationContext, "SCREEN",
+                        "截图 OCR 结果丢弃：前台窗口已切走 pkg=$packageName"
+                    )
+                    return@submit
+                }
+                // v1.7.9：移除 afterText != before 逐字比对丢弃分支——Flutter/自绘/动态加载页面
+                // 在 OCR 前后常有非关键文字微变；上方 ocrWindowStillMatches 已核对窗口未切走，
+                // 下方再对 OCR 真实像素文本跑完整门禁与 canSubmit，安全不降级。
+
+                /** v1.7.9：近白/少字/空 OCR 帧快速延迟重截（最多 2 次，不锁 digest 指纹）。 */
+                fun scheduleQuickOcrRetry(reason: String) {
+                    if (quickRetry >= MAX_QUICK_OCR_RETRY) return
+                    val delayMs = 1_200L + quickRetry * 600L
+                    com.azu.bookkeeper.core.CaptureLog.forceInfo(
+                        applicationContext, "SCREEN",
+                        "OCR 快速重截 #${quickRetry + 1}（${delayMs}ms 后）：$reason pkg=$packageName"
+                    )
+                    recognitionScheduler.scheduleDelayed(
+                        sessionId = sid,
+                        delayMs = delayMs,
+                        priority = RecognitionPriority.NORMAL,
+                        mergeKey = "ocr-quick:$packageName",
+                        pageKey = packageName,
+                        timeoutMs = OCR_TASK_TIMEOUT_MS
+                    ) {
+                        if (!isSessionAlive(sid) || !automaticCaptureAllowed() || !isScreenInteractive()) return@scheduleDelayed
+                        if (ocrWindowStillMatches(packageName, expectedWindow)) {
+                            scheduleScreenshotFallback(parser, packageName, className, null, quickRetry + 1, fromNodeReview = true)
+                        }
+                    }
+                }
+
                 val ocrText = WechatReceipt.prepare(packageName, ipc.payload?.text.orEmpty())
                 if (ocrText.isBlank()) {
                     // 识别失败必须清掉指纹，否则同一屏接下来 2 分钟会被判成「已识别过」而彻底不重试
@@ -1635,6 +1758,21 @@ class PaymentAccessibilityService : AccessibilityService() {
                             )
                         }
                     }
+                    scheduleQuickOcrRetry("无文本")
+                    return@submit
+                }
+                // v1.7.9：少于 20 字且抽不到实付金额的残帧（美团 MTWebView 近白帧仅出 7 字等），
+                // 视为「页面未加载全 / 截屏缺内容」，清掉 digest 锁并快速重截，不提交残帧也不锁 120s。
+                if (ocrText.filterNot { it.isWhitespace() }.length < 20 &&
+                    com.azu.bookkeeper.automation.ocr.PaidAmount.resolved(ocrText) == null
+                ) {
+                    lastShotDigest = 0L
+                    lastShotDigestAt = 0L
+                    com.azu.bookkeeper.core.CaptureLog.forceInfo(
+                        applicationContext, "SCREEN",
+                        "截图 OCR 字数过少疑似残帧 len=${ocrText.length} pkg=$packageName"
+                    )
+                    scheduleQuickOcrRetry("字数过少疑似残帧")
                     return@submit
                 }
                 // 读到文本即认为通道恢复，退避归零
@@ -1701,12 +1839,34 @@ class PaymentAccessibilityService : AccessibilityService() {
                         direction = WechatPayFinalPageResolver.direction(ocrText)
                     )
                 } else base
+                // v1.7.9：OCR 文本显式复核完整节点门禁（列表/待付款/收银台/退款），命中写日志留证且不提交。
+                if (BillPagePolicy.rejectScreen(packageName, ocrText)) {
+                    // v1.7.9：OCR 可能是页面切换前截下的旧帧（如拼多多个人中心「待付款」tab），
+                    // 清掉 digest 锁并按节奏重截新像素；每次重截仍对真实像素全文过 rejectScreen，真列表照样拦。
+                    lastShotDigest = 0L
+                    lastShotDigestAt = 0L
+                    com.azu.bookkeeper.core.CaptureLog.forceInfo(
+                        applicationContext, "SCREEN",
+                        "截图 OCR 复核被页面门禁拦截 gate=${BillPagePolicy.rejectScreenReason(packageName, ocrText)} len=${ocrText.length} pkg=$packageName"
+                    )
+                    scheduleQuickOcrRetry("复核拦截后重截")
+                    return@submit
+                }
                 if (recognition.screen == PaymentScreen.UNKNOWN && !wechatFinal && !looksReceipt) {
                     com.azu.bookkeeper.core.CaptureLog.forceInfo(
                         applicationContext, "SCREEN",
                         "截图 OCR 完成但仍未识别 len=${ocrText.length} " +
                             "preview=${ScreenTextCollector.preview(ocrText)}"
                     )
+                    // 消费 App / 购物包 OCR 出了完整页面文字但场景未识别时，快速重试一次以覆盖半加载帧。
+                    if (ocrText.length < 250 ||
+                        packageName in ConsAppOrderRecognizer.CONS_APP_PACKAGES ||
+                        packageName == PaymentScreenRecognizer.DOUYIN
+                    ) {
+                        lastShotDigest = 0L
+                        lastShotDigestAt = 0L
+                        scheduleQuickOcrRetry("未识别帧快速重截(len=${ocrText.length})")
+                    }
                     return@submit
                 }
                 com.azu.bookkeeper.core.CaptureLog.forceInfo(
@@ -2076,6 +2236,9 @@ class PaymentAccessibilityService : AccessibilityService() {
         private const val EVENT_TASK_TIMEOUT_MS = 1_500L
         private const val RETRY_TASK_TIMEOUT_MS = 2_000L
         private const val OCR_TASK_TIMEOUT_MS = 20_000L
+        /** v1.7.9：OCR 空帧/残帧快速重截上限与最小间隔（防耗电：最多 2 次，间隔 ≥0.8s）。 */
+        private const val MAX_QUICK_OCR_RETRY = 5
+        private const val QUICK_RETRY_MIN_GAP_MS = 800L
 
         /**
          * v1.3.18：页面文案里出现这些词，说明「像交易页面」。

@@ -49,13 +49,24 @@ object OrderIdLineJoiner {
             if (current.isNotEmpty() && isStandaloneLabel(current)) {
                 var j = i + 1
                 var blank = 0
-                while (j < lines.size && lines[j].trim().isEmpty() && blank < MAX_BLANK_GAP) {
-                    j++
-                    blank++
+                var skippedCopy = 0
+                val interleavedCopy = ArrayList<String>()
+                // v1.7.9：标签与单号之间有时隔着独立的「复制」按钮行（如 1688「订单号\n复制\n2615...」），
+                // 允许跨 1 个纯「复制」行拼接，绝不跨其他业务文字行。
+                while (j < lines.size) {
+                    val t = lines[j].trim()
+                    if (t.isEmpty() && blank < MAX_BLANK_GAP) {
+                        blank++; j++; continue
+                    }
+                    if (t == "复制" && skippedCopy == 0) {
+                        skippedCopy++; interleavedCopy.add(lines[j]); j++; continue
+                    }
+                    break
                 }
                 val next = lines.getOrNull(j)?.trim().orEmpty()
                 if (next.isNotEmpty() && hasLongDigitRun(next)) {
                     out.add("$current $next")
+                    out.addAll(interleavedCopy)
                     i = j + 1
                     changed = true
                     continue

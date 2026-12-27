@@ -85,7 +85,20 @@ class OcrEngine @Inject constructor(
     /** 识别内存中的 Bitmap；失败返回置信度 0 的空结果，由上层触发校对而非崩溃。 */
     suspend fun recognize(bitmap: Bitmap): OcrResult = withContext(ioDispatcher) {
         runCatching {
-            process(InputImage.fromBitmap(bitmap, 0))
+            val mean = runCatching { DarkModeOcr.meanLuminance(bitmap) }.getOrDefault(255)
+            if (DarkModeOcr.shouldInvert(mean)) {
+                // 深色模式截图（白/灰字在黑底上）先反色成黑字白底再喂 ML Kit，大幅提高小字与订单号召回。
+                val inv = DarkModeOcr.invert(bitmap)
+                try {
+                    val res = process(InputImage.fromBitmap(inv, 0))
+                    Timber.d("dark mode inverted ocr mean=%d chars=%d", mean, res.rawText.length)
+                    res
+                } finally {
+                    if (!inv.isRecycled) inv.recycle()
+                }
+            } else {
+                process(InputImage.fromBitmap(bitmap, 0))
+            }
         }.getOrElse { e ->
             // v1.3.16：异常不能再被吞成「0 字」——那和「页面真的没有文字」在日志里长得一模一样，
             // 用户看到的只有「识别到文字但没找到扣款金额」，真正原因（模型/引擎报错）被抹掉。

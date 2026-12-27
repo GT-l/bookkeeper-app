@@ -116,8 +116,8 @@ class AutoRecordUseCase @Inject constructor(
             categoryId = categoryId,
             tagIds = purposeTag?.let { listOf(it.tagId) } ?: emptyList(),
             accountFrom = accountId,
-            billTime = com.azu.bookkeeper.automation.capture.PaymentScreenRecognizer.transactionTimeKey(rawText)
-                .takeIf { it.isNotBlank() }?.let { DateTimeUtils.parseFlexible(it) } ?: DateTimeUtils.nowMillis(),
+            billTime = com.azu.bookkeeper.automation.capture.ReceiptTimeResolver.transactionTimeMillis(rawText)
+                ?: DateTimeUtils.nowMillis(),
             remark = composeRemark(merchant, goods),
             source = BillSource.AUTO_CAPTURE,
             captureType = captureType,

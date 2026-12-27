@@ -58,7 +58,7 @@ object ConsAppOrderRecognizer {
      * **只有消费 App 自己状态词、没有通用成功词**的页面。
      */
     val CONS_APP_STATUS_WORDS = listOf(
-        "已完成", "已服务", "已送达", "待评价",
+        "已完成", "已服务", "已送达", "分钟送达", "准时送达", "待评价",
         "已核销", "已消费", "已出行", "已乘车",
         "已入住", "已退房", "已出票", "已改签", "已完成支付",
         "已取餐", "已制作完成"
@@ -75,9 +75,13 @@ object ConsAppOrderRecognizer {
         "携程", "肯德基"
     )
 
-    /** 订单号 token：标签后 16 字符内必须有数字，与 PaymentEvidence 口径一致。 */
+    /**
+     * 订单号 token：标签后 16 字符内必须有数字。
+     * v1.7.9：允许标签与数字之间跨一个换行（饿了么等 OCR 常输出「订单号\n8041...」），
+     * 但只允许空白/冒号/# 字符，绝不跨其他中文标签，避免错配到下一行字段。
+     */
     private val ORDER_ID_TOKEN = SafeRegex.of(
-        """(?:交易单号|商户单号|订单编号|订单号|交易编号|转账单号|单号)[^\r\n]{0,16}[0-9]"""
+        """(?:交易单号|商户单号|订单编号|订单号|交易编号|转账单号|单号)(?:[ \t\u3000:：#]|\n){0,16}[0-9]"""
     )
 
     /** 标签行：从"订单号: 2026..."这类行里抽出纯数字。 */
@@ -97,14 +101,24 @@ object ConsAppOrderRecognizer {
     fun isConsAppOrder(pkg: String, text: String): Boolean {
         if (pkg !in CONS_APP_PACKAGES) return false
         if (text.isBlank()) return false
+        val text = com.azu.bookkeeper.automation.ocr.OcrTextNormalizer.normalize(text)
         if (pkg in shopping) return BillPagePolicy.shoppingReceipt(text)
-        val hasOrderId = ORDER_ID_TOKEN.containsMatchIn(text)
-        if (!hasOrderId) return false
+        val joined = OrderIdLineJoiner.join(text)
+        val compactText = text.filterNot { it.isWhitespace() }
+        val longSerialToken = com.azu.bookkeeper.core.SafeRegex.of("""(?:^|[^0-9])[0-9]{12,24}(?:[^0-9]|$)""")
+        // 饿了么等 OCR 块排序会把「8041... 复制」排在「订单号」上一行，只要标签存在且有独立长单号即认。
+        val hasOrderId = ORDER_ID_TOKEN.containsMatchIn(joined) ||
+            (longSerialToken.containsMatchIn(text) && ("订单号" in compactText || "订单编号" in compactText))
         val hasAmount = text.contains('¥') || text.contains('￥') ||
             text.contains("实付") || text.contains("实付款") ||
             text.contains("订单金额") || text.contains("支付金额") ||
             text.contains("付款金额")
         if (!hasAmount) return false
+        // v1.7.9：肯德基等自提餐饮详情页用「取餐号」或仅标题「订单详情」而没有纯数字订单号；
+        // 在「可解析实付金额 + 订单详情/取餐号锚点 + 完成态（下方再判）」同时满足时豁免纯数字单号。
+        val nonIdAnchor = ("订单详情" in compactText || "取餐号" in compactText) &&
+            com.azu.bookkeeper.automation.ocr.PaidAmount.resolved(text) != null
+        if (!hasOrderId && !nonIdAnchor) return false
         val compact = text.replace("\n", "").replace(" ", "")
         val hasStatus = CONS_APP_STATUS_WORDS.any { compact.contains(it) }
         val hasBrand = CONS_APP_BRAND_WORDS.any { text.contains(it) }
@@ -116,8 +130,9 @@ object ConsAppOrderRecognizer {
      * 与 classify() / PaymentEvidence 同口径：标签后 10-32 位数字。
      */
     fun extractOrderId(text: String): String = runCatching {
-        val match = ORDER_ID_LABEL_NUMERIC.find(text)
-        match?.groupValues?.getOrNull(1).orEmpty()
+        val joined = OrderIdLineJoiner.join(text)
+        ORDER_ID_LABEL_NUMERIC.find(joined)?.groupValues?.getOrNull(1).orEmpty()
+            .ifBlank { ORDER_ID_LABEL_NUMERIC.find(text)?.groupValues?.getOrNull(1).orEmpty() }
     }.getOrDefault("")
 
     /**

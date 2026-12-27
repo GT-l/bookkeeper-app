@@ -77,10 +77,15 @@ class PaymentTextAnalyzer @Inject constructor() {
         if (layout.isEmpty() || merchant.isBlank()) merchant = ReceiptDetails.merchant(lines).ifBlank { merchant }
         val walletTitle = ReceiptDetails.walletTitle(lines)
         if (walletTitle.isNotBlank()) merchant = walletTitle
-        val goods = normalizeGoods(ReceiptDetails.goods(lines, merchant), merchant).ifBlank {
+        val rawGoods = normalizeGoods(ReceiptDetails.goods(lines, merchant), merchant).ifBlank {
             if (walletTitle.isNotBlank() && lines.none { it == "商品" || it.startsWith("商品说明") }) ""
             else extractBestGoods(lines, merchant)
         }
+        // v1.7.9：清洗 WebView 类名 / 订单号+复制 等假商户，并在缺失时按店铺/商品标题行补齐备注。
+        // 放在置信度计算之前：干净商户/商品到位后，商户因子才能真实反映页面信息完整度。
+        val enriched = OrderRemarkResolver.enrich(lines, merchant, rawGoods)
+        merchant = enriched.first
+        val goods = enriched.second
 
         var confidence = 0f
         if (amountFen != null) confidence += 0.5f

@@ -1,8 +1,19 @@
-# 少花点儿 · 版本变更记录 — v1.7.8
+# 少花点儿 · 版本变更记录 — v1.7.9
 
 一款**完全本地离线**的 Android 原生记账应用。支持手动记账与多路自动捕获，数据经 SQLCipher 加密存储在本地，不联网、不上传、不收集任何个人信息。
 
-> 当前 tag `v1.7.8`，versionCode 78，数据库版本 10。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+> 当前 tag `v1.7.9`，versionCode 79，数据库版本 10。功能全景、安装方式、技术栈与隐私说明见 [项目主页 README](../README.md)；App 内以「关于」页为准。
+
+## v1.7.9
+
+修复真机实测中拼多多 / 京东 / 唯品会 / 闲鱼 / 饿了么 / 小红书 / 淘宝 / 1688 / 携程 / 肯德基 / 抖音订单详情页的漏识、金额误抽与备注噪声，**数据库版本仍为 10**，不改表结构。
+
+- **退款与购买按钮门禁**（`RefundPageGuard` / `BillPagePolicy`）：「申请退款」从强退款词拆出，仅在同时命中退款金额 / 退款原因 / 退款进度等表单上下文时判退款页，真实退款页含「退款申请已提交」「退款金额」照拦；「立即购买」在有完成态 + 订单/实付凭据时不按购买页拒绝；`blockBeforeScreenshot` 区分「节点疑似列表残留」与「密码/聊天/首页硬禁区」，前者放行截图 OCR 复核并记录原因，最终仍对 OCR 全文跑 `rejectScreen`。
+- **实付金额口径**（`PaidAmount`）：新增优惠排除词「最高减 / 共减 / 共減 / 已减」，`netFlexValues` 跨纯优惠行向下最多看 3 行（先跳优惠行再解析金额，避免把 `共減¥45.4` 当实付），剥除优惠括号段与标签括号说明支持「成交价（已到达卖家账户）」「（共减…） ¥538.42」；新增 `totalNet`（总实付优先于商品行实付）与受控 `合计 ¥` 兜底。
+- **单号与详情锚点**（`OrderIdLineJoiner` / `ConsAppOrderRecognizer` / `BillPagePolicy` / `WechatReceipt`）：单号拼接允许跨空行与独立「复制」行；`ORDER_ID_TOKEN` 允许标签与数字间跨换行；购物页 `hasOrderAnchor` 兼容「订单编号 全部信息」后 12~24 位单号与「订单信息 + 15~24 位长单号」；`WechatReceipt.classify` 购物 `shoppingReceipt` 分支移到 `NEUTRAL` 早退之前；`canSubmit` 放行非购物 `CONS_APP_PACKAGES` 中 `isConsAppOrder` 为 true 的详情页（含肯德基 `keyword:订单详情` 抢先分支）。
+- **备注、时间、重截与防并发**（新 `OrderRemarkResolver` / `ReceiptTimeResolver`）：备注清洗 WebView 类名、复制单号、状态栏网速时钟并补店铺与商品（商户干净且商品空时保持空）；交易时间只取交易类时间标签、跳过有效期 / 星期；OCR 空文本或少于 20 字无金额时延迟 1s~1.7s 重截最多 2 次，并移除 OCR 分支 `afterText != before` 微变误丢弃；主凭据页优先主链，`CaptureCoordinator` 以 `recentAutoBillKeys` 对近 3 分钟已自动入账订单抑制重复确认卡。
+- **真机 ML Kit 兼容与随附修复**（`OcrTextNormalizer` / `PaidAmount` / `OrderRemarkResolver` / `Money` / `BillList`）：统一归一 `y`→`¥`（含 `y38 v` 无小数整数）、`共滅→共减`、`送迭达→送达`、`編→编`、`分钟送达/准时送达` 状态与乱序单号兼容，无符号「合计」先剥优惠再取值；备注拦截按钮词（`加入购物车` 等）、状态词（`已完成`）与短角标噪声；`Money.parse` 兼容全角句号 `。`；首页滑删背景不再透出粉色「删除」。随本版一并发布微信识屏链路恢复修复（`ForegroundTarget.select` 优先普通应用 activeRoot、面板不误信残留 `isActive`、`NodeBudget` 1600/2.5s、自绘空壳保留节点识别）。
+- **验证**：Debug / Release 各 978 项 JVM 单测 0 失败 0 跳过（114 个测试类，含真机 OCR 原文回归 `RealReceiptRegressionTest`）；静态门禁 289/289。详见 `docs/review/RECEIPT_FIX_V179.md`。
 
 ## v1.7.8
 

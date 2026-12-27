@@ -25,6 +25,8 @@ object Money {
             .replace("￥", "")
             .replace(",", "")
             .replace("，", "")
+            .replace("。", ".")
+            .replace("．", ".")
             .replace("元", "")
             .replace(" ", "")
         if (cleaned.isEmpty()) return null

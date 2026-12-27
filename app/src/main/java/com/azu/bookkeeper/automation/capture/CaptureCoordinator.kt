@@ -192,7 +192,7 @@ class CaptureCoordinator @Inject constructor(
         // 去重键（时间 + 金额 + 备注）每次都不同 → 去重完全失效，同一订单记好几笔。
         // 页面时间固定，同一笔反复识别会落到同一个去重键上。
         val screenTime = runCatching {
-            PaymentScreenRecognizer.transactionTimeKey(event.rawText)
+            ReceiptTimeResolver.transactionTimeKey(event.rawText)
         }.getOrNull().orEmpty()
         val screenTimeMillis = if (screenTime.isNotBlank()) {
             runCatching { DateTimeUtils.parseFlexible(screenTime) }.getOrNull()
@@ -405,8 +405,18 @@ class CaptureCoordinator @Inject constructor(
             finalScore = score
         )
 
-        // 需要校对的候选先排查已记账的同一笔，避免重复弹窗。
+        // v1.7.9：同一订单 OCR 帧文本微变会绕过服务层文本 hash 指纹并发提交——
+        // 一帧自动落库成功、另一帧被 DB 判疑似重复又弹「要记下这一笔吗」确认卡（抖音实测复现）。
+        // 这里维护进程内「刚自动落库的订单键」：近 3 分钟刚落库过的订单不再弹重复确认卡。
+        val autoKey = orderLedgerKey(event.packageName, event.rawText, candidate.amountFen, candidate.billTime)
         suspend fun prompt(duplicate: Boolean = false) {
+            val lastAutoAt = recentAutoBillKeys[autoKey] ?: 0L
+            if (System.currentTimeMillis() - lastAutoAt < AUTO_PROMPT_SUPPRESS_MS) {
+                captureDao.markStatus(event.eventId, CaptureEventStatus.DISCARDED.code)
+                deleteCaptureFile(event.imagePath, "already_auto_recorded")
+                Timber.d("suppress prompt: same order just auto recorded key=%s", autoKey)
+                return
+            }
             if (screen && !repeats.claimPrompt(bookId, event.packageName, event.rawText, System.currentTimeMillis())) {
                 captureDao.markStatus(event.eventId, CaptureEventStatus.DISCARDED.code)
                 deleteCaptureFile(event.imagePath, "repeated_prompt")
@@ -450,6 +460,11 @@ class CaptureCoordinator @Inject constructor(
             terminalStatus = CaptureEventStatus.CONSUMED_AUTO
         )) {
             is Result.Success -> {
+                val nowMs = System.currentTimeMillis()
+                recentAutoBillKeys[autoKey] = nowMs
+                if (recentAutoBillKeys.size > 128) {
+                    recentAutoBillKeys.entries.removeIf { nowMs - it.value > AUTO_PROMPT_SUPPRESS_MS }
+                }
                 // 终态清理：自动入账成功后截图缓存不再需要，删除加密文件并丢弃内存候选中的路径
                 deleteCaptureFile(candidate.imagePath, "auto_bill_created")
                 // v1.3.1：高分自动入账后给一次轻打扰成功反馈（3 秒自消），不再「什么都不说」
@@ -613,7 +628,16 @@ class CaptureCoordinator @Inject constructor(
         )
     }
 
+    private fun orderLedgerKey(pkg: String, rawText: String, amountFen: Long?, billTime: Long?): String {
+        val oid = com.azu.bookkeeper.automation.dedup.ReceiptMatch.ids(rawText).firstOrNull()
+        return if (!oid.isNullOrBlank()) "$pkg|oid:$oid"
+        else "$pkg|amt:${amountFen ?: 0L}|min:${(billTime ?: 0L) / 60_000L}"
+    }
+
     private companion object {
         const val MAX_RAW_TEXT_LENGTH = 2000
+        /** 同一订单刚自动落库后，抑制重复确认卡的时间窗（防并发微变帧一帧落库一帧弹卡）。 */
+        const val AUTO_PROMPT_SUPPRESS_MS = 180_000L
+        val recentAutoBillKeys = java.util.concurrent.ConcurrentHashMap<String, Long>()
     }
 }

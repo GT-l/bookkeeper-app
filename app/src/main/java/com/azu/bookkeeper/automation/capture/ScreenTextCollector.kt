@@ -46,10 +46,12 @@ object ScreenTextCollector {
     }.getOrDefault("")
 
     // 不可见容器也可能有可见子节点，用节点数和时间双限额约束 Binder 遍历。
+    // 微信重型页面常见 600~1200 节点，且每次 getChild/text/bounds 都是一次 Binder IPC；
+    // 600 节点 / 1.2s 会在读到金额、单号前就把树截断，只剩导航与字段名。
     private class NodeBudget {
         private val start = System.nanoTime()
-        private var remaining = 600
-        fun exhausted() = remaining <= 0 || System.nanoTime() - start >= 1_200_000_000L
+        private var remaining = 1600
+        fun exhausted() = remaining <= 0 || System.nanoTime() - start >= 2_500_000_000L
         fun visit() { remaining-- }
     }
 

@@ -81,4 +81,11 @@ class MoneyTest {
     fun `normalizeRemark 折叠连续空白`() {
         assertEquals("超市 购物", "  超市   购物 \n".normalizeRemark())
     }
+
+    @Test
+    fun `中文输入法全角句号金额也可正常解析`() {
+        assertEquals(3870L, Money.parse("38。70"))
+        assertEquals(3870L, Money.parse("38．70"))
+        assertEquals(3870L, Money.parse("38.70"))
+    }
 }

@@ -60,6 +60,8 @@ object WechatReceipt {
     /** 自绘页可能只暴露导航和字段名。这种空壳只能再取一帧，不能直接入账。 */
     fun needsVisualDetail(pkg: String, text: String): Boolean {
         if (PaymentScreenRecognizer.normalizePackage(pkg) != PaymentScreenRecognizer.WECHAT) return false
+        // 已经读到可用金额时一律先走正常节点识别，不能当空壳丢弃文本、强行只走截图 OCR。
+        if (com.azu.bookkeeper.automation.dedup.MoneyKey.fenOf(text) != null) return false
         val tokens = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
         if (tokens.size !in 1..14) return false
         if ("全部账单" in tokens) return tokens.all { it in shellLinks || it in receiptLabels }
@@ -92,8 +94,10 @@ object WechatReceipt {
         if (isPaidFee(compact)) return BillDirection.EXPENSE
         if (outgoing.any { it in compact }) return BillDirection.EXPENSE
         if (incoming.any { it in compact }) return BillDirection.INCOME
-        if (listOf("账单详情", "零钱明细", "交易详情", "转账详情").none { it in compact }) return null
-        val amount = signed.findAll(normalized).singleOrNull() ?: return null
+        if (listOf("账单详情", "零钱明细", "交易详情", "转账详情", "当前状态").none { it in compact }) return null
+        // 详情页出现「优惠 -2.00」等第二条负号金额时不能用 singleOrNull 放弃方向；
+        // 页首第一条带符号金额就是主交易金额。
+        val amount = signed.findAll(normalized).firstOrNull() ?: return null
         return if (amount.groupValues[1] == "+") BillDirection.INCOME else BillDirection.EXPENSE
     }
 
@@ -103,15 +107,27 @@ object WechatReceipt {
         val raw = PaymentScreenRecognizer.classify(pkg, cls, text)
         val normalized = PaymentScreenRecognizer.normalizePackage(pkg)
         if (normalized == PaymentScreenRecognizer.WECHAT && cls.endsWith("LauncherUI") &&
-            !WechatNonPaymentPageGuard.shouldSkip(pkg, text) && (isDetail(text) || isPaidFee(text) ||
+            !WechatNonPaymentPageGuard.shouldSkip(pkg, text)) {
+            // 微信小程序 / 部分服务页宿主类名仍是 LauncherUI，不能因类名判成 chatPage 整轮丢弃。
+            // 安全边界交给结构性门禁：非主 tab / 会话列表 / 资料页、无「按住说话/发消息」输入结构，
+            // 且去掉类名后本身能识别出带完成态/详情凭据的非 ENTRY 页面。
+            val standalone = isDetail(text) || isPaidFee(text) ||
                 ("转账时间" in text && "收款时间" in text && "已收款" in text) ||
-                ("账单详情" in text && ("交易单号" in text || "支付时间" in text)))) {
-            // 微信小程序返回的宿主类名仍可能是 LauncherUI，只有明确的独立凭据才重判。
-            return classify(normalized, "", text)
+                ("账单详情" in text && ("交易单号" in text || "支付时间" in text)) ||
+                run {
+                    val bare = PaymentScreenRecognizer.classify(normalized, "", text)
+                    bare.screen != PaymentScreen.ENTRY && bare.direction != BillDirection.NEUTRAL &&
+                        !bare.reason.startsWith("chat") && BillPagePolicy.hasEvidence(text) &&
+                        com.azu.bookkeeper.automation.dedup.MoneyKey.fenOf(text) != null
+                }
+            if (standalone) return classify(normalized, "", text)
         }
-        if (raw.reason.startsWith("chat") || raw.direction == BillDirection.NEUTRAL) return raw
+        if (raw.reason.startsWith("chat")) return raw
+        // v1.7.9：购物详情页锚点+实付+完成态已自证支出方向，放在 NEUTRAL 早退之前，
+        // 防止冻结词表 directionOf 未识别方向把闲鱼/小红书等详情页提前按 NEUTRAL 丢弃。
         if (pkg in ConsAppOrderRecognizer.shopping && BillPagePolicy.shoppingReceipt(text))
             return raw.copy(screen = PaymentScreen.DETAIL, reason = "shoppingReceipt", direction = BillDirection.EXPENSE)
+        if (raw.direction == BillDirection.NEUTRAL) return raw
         if (normalized != PaymentScreenRecognizer.WECHAT) return raw
         val direction = direction(text) ?: return raw
         if (raw.screen == PaymentScreen.ENTRY && !matches(text)) return raw

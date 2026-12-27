@@ -67,7 +67,23 @@ class QuickScreenCaptureRunner @Inject constructor(
                 kotlinx.coroutines.withContext(Dispatchers.IO) { awaitTargetPageReady(service) }
             }
             if (ready != true) {
-                toast("未能确认前台窗口，请停留在账单页重试或检查无障碍连接")
+                com.azu.bookkeeper.core.CaptureLog.w(
+                    context, "CAPTURE",
+                    "未能确认前台窗口（12s 超时，未进入读屏/截图兜底），state=${service.foregroundState()}"
+                )
+                com.azu.bookkeeper.core.CaptureDiagnostics.record(
+                    context,
+                    com.azu.bookkeeper.core.CaptureReport(
+                        timeMillis = System.currentTimeMillis(),
+                        reason = com.azu.bookkeeper.core.CaptureFailReason.NO_CHANNEL,
+                        steps = listOf(
+                            com.azu.bookkeeper.core.DiagnosticStep(
+                                "前台窗口确认", false, "系统持续未下发前台应用窗口，可彻底关闭当前 App 重进后重试"
+                            )
+                        )
+                    )
+                )
+                toast("未能读取前台窗口，可彻底关闭当前 App 重进后重试")
                 return@launch
             }
             if (capture.needsAuthorization() && !capture.captureChannelReady()) {
@@ -105,16 +121,20 @@ class QuickScreenCaptureRunner @Inject constructor(
         val deadline = android.os.SystemClock.elapsedRealtime() + SHADE_TIMEOUT_MS
         var collapseAttempts = 0
         var prompted = false
+        var unknownSince = 0L
+        var loggedUnknownFallback = false
         // 先给系统一个「点击动作后自动收起」的机会
         delay(INITIAL_SETTLE_MS)
         while (android.os.SystemClock.elapsedRealtime() < deadline) {
-            when (service.foregroundState()) {
+            val state = service.foregroundState()
+            when (state) {
                 ForegroundTarget.State.APP -> {
                     // 通知栏已收起：再等一小会儿让目标页面完成重绘
                     delay(REDRAW_SETTLE_MS)
                     return true
                 }
                 ForegroundTarget.State.PANEL -> {
+                    unknownSince = 0L
                     if (android.os.Build.VERSION.SDK_INT >= 31 && collapseAttempts < MAX_COLLAPSE_ATTEMPTS) {
                         collapseAttempts++
                         runCatching {
@@ -139,7 +159,25 @@ class QuickScreenCaptureRunner @Inject constructor(
                     delay(POLL_INTERVAL_MS)
                 }
                 else -> {
-                    // 暂时读不到窗口：先等面板动画，不据此放行
+                    // 暂时读不到窗口：先给动画恢复留一段宽限；
+                    // 若系统窗口表持续 UNKNOWN（真机实测 ColorOS 卡丢微信窗口、ActiveWindowId=-1），
+                    // 不死等到 12s 静默退出，放行进入读屏/截图兜底，让 OCR 通道尝试识别。
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (unknownSince == 0L) unknownSince = now
+                    val unknownMs = now - unknownSince
+                    if (ForegroundTarget.shouldFallbackOnUnknown(
+                            state, unknownMs, UNKNOWN_FALLBACK_MS
+                        )) {
+                        if (!loggedUnknownFallback) {
+                            loggedUnknownFallback = true
+                            com.azu.bookkeeper.core.CaptureLog.w(
+                                context, "CAPTURE",
+                                "前台窗口持续 UNKNOWN ${unknownMs}ms，降级放行读屏/截图兜底"
+                            )
+                        }
+                        delay(REDRAW_SETTLE_MS)
+                        return true
+                    }
                     delay(POLL_INTERVAL_MS)
                 }
             }
@@ -292,6 +330,8 @@ class QuickScreenCaptureRunner @Inject constructor(
         const val AUTO_RECORD_CONFIDENCE = 0.8f
         /** 通知栏最长等待时间（v1.4.6：3s → 12s，让用户从容上滑，不用拼手速）。 */
         const val SHADE_TIMEOUT_MS = 12_000L
+        /** UNKNOWN 宽限 3 秒后放行截图兜底；超时后仍失败才走上方失败提示。 */
+        private const val UNKNOWN_FALLBACK_MS = 3_000L
         const val POLL_INTERVAL_MS = 200L
         /** 通知栏收起后给页面重绘的缓冲。 */
         const val REDRAW_SETTLE_MS = 250L

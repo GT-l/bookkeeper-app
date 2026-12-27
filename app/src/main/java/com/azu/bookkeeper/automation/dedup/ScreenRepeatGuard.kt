@@ -11,7 +11,7 @@ class ScreenRepeatGuard {
         val app = PaymentScreenRecognizer.normalizePackage(pkg)
         val reference = ReceiptMatch.ids(text).firstOrNull()
         if (reference != null) return "$app|$reference"
-        val time = PaymentScreenRecognizer.transactionTimeKey(text)
+        val time = com.azu.bookkeeper.automation.capture.ReceiptTimeResolver.transactionTimeKey(text)
         return PageFingerprint.of(app, text) + "|" + MoneyKey.keyOf(text) + "|" + time
     }
 

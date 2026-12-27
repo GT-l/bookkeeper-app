@@ -210,6 +210,15 @@ class CaptureCoordinator @Inject constructor(
             Timber.d("refund page skipped, not a new income eventId=%d", event.eventId)
             return@withContext
         }
+        // v1.7.10：零钱提现 / 零钱充值 / 零钱通·余额宝划转只换账户不改变资产。
+        // 冻结词表只认「零钱提现」这类完整词，真机提现帧常只读到「提现 + 到账银行卡 + 金额」，
+        // 识别器给不出 NEUTRAL，于是从这条链路按支出落库（实测 2722.40 被记成支出）。
+        if (InternalTransferGuard.shouldSkipAutoRecord(event.packageName, event.rawText)) {
+            captureDao.markStatus(event.eventId, CaptureEventStatus.DISCARDED.code)
+            runCatching { verifier.notifyInternalTransfer(event.sceneType) }
+            Timber.d("internal transfer page skipped eventId=%d pkg=%s", event.eventId, event.packageName)
+            return@withContext
+        }
 
         // 方向：收款类转账/红包记收入，其余记支出。
         // v1.4.8（C-05）：冻结文件 directionOf 不检查 NEGATIVE，退款页仍可能给 INCOME；
@@ -453,6 +462,22 @@ class CaptureCoordinator @Inject constructor(
             return@withContext
         }
 
+        // v1.7.10：同页重复入账。红包 / 转账领取页没有交易时间，billTime 落成识屏时刻，
+        // 订单键（含分钟）每次不同、ReceiptMatch 也按时间比对不上，离开页面几分钟再回来
+        // 就再记一笔（实测红包 66.00 在 13:18:35 与 13:22:04 各记一次）。
+        // 对「页面无交易时间」的自动入账加一道与时间无关的冷却键，见 DuplicateAutoRecordGuard。
+        val recordKey = if (screenTimeMillis == null) {
+            DuplicateAutoRecordGuard.key(event.packageName, candidate.amountFen, displayRemark)
+        } else {
+            null
+        }
+        if (DuplicateAutoRecordGuard.shouldSkip(recordKey, System.currentTimeMillis())) {
+            captureDao.markStatus(event.eventId, CaptureEventStatus.DISCARDED.code)
+            deleteCaptureFile(event.imagePath, "duplicate_auto_record")
+            Timber.d("suppress duplicate auto record key=%s", recordKey)
+            return@withContext
+        }
+
         // 高分候选只在入账事务内检查一次。重复时静默丢弃，同额存疑仍交给用户确认。
         when (val result = billRepository.addWithBalanceTx(
             bill = bill,
@@ -465,6 +490,7 @@ class CaptureCoordinator @Inject constructor(
                 if (recentAutoBillKeys.size > 128) {
                     recentAutoBillKeys.entries.removeIf { nowMs - it.value > AUTO_PROMPT_SUPPRESS_MS }
                 }
+                DuplicateAutoRecordGuard.markRecorded(recordKey, nowMs)
                 // 终态清理：自动入账成功后截图缓存不再需要，删除加密文件并丢弃内存候选中的路径
                 deleteCaptureFile(candidate.imagePath, "auto_bill_created")
                 // v1.3.1：高分自动入账后给一次轻打扰成功反馈（3 秒自消），不再「什么都不说」

@@ -27,6 +27,10 @@ object DateTimeUtils {
         "yyyy年M月d日",
         "yyyy年M月d日 HH:mm",
         "yyyy年M月d日 HH:mm:ss",
+        // v1.7.10：识屏 OCR 常把「日」与时刻连写（2026年12月23日20:07:49），
+        // 旧格式表要求中间有空格，整笔账单时间退化成当天 00:00:00。
+        "yyyy年M月d日HH:mm",
+        "yyyy年M月d日HH:mm:ss",
         "yyyyMMdd",
         "M月d日",
         "MM/dd",

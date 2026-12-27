@@ -38,6 +38,17 @@ class DateTimeUtilsTest {
     }
 
     @Test
+    fun `parseFlexible 支持中文日期与时刻连写`() {
+        val parsed = DateTimeUtils.parseFlexible("2026年12月23日20:07:49")
+        assertNotNull(parsed)
+        val time = DateTimeUtils.localDateTime(parsed!!)
+        assertEquals(20, time.hour)
+        assertEquals(7, time.minute)
+        assertEquals(49, time.second)
+        assertNotNull(DateTimeUtils.parseFlexible("2026年12月23日20:07"))
+    }
+
+    @Test
     fun `parseFlexible 无年份时按今年补齐`() {
         val parsed = DateTimeUtils.parseFlexible("11月22日")
         assertNotNull(parsed)

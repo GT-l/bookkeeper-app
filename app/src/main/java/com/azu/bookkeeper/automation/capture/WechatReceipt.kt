@@ -5,7 +5,12 @@ import com.azu.bookkeeper.automation.ocr.OcrTextNormalizer
 /** 微信专用的单笔完成态补充。聊天、列表、余额与自有账户划转不构成新收支。 */
 object WechatReceipt {
     private val incoming = listOf("收款到账", "收款成功", "微信支付收款", "已收钱", "已收款", "收到红包", "已存入零钱", "已领取红包", "群收款已到账")
-    private val outgoing = listOf("已存入对方零钱", "对方已收款", "已转入对方", "红包已发出", "已发出红包", "已支付群收款")
+    // v1.7.10：转出详情页状态行是「对方已收钱」，含收入词「已收钱」；
+    // 旧词表只收「对方已收款」，转出被下方 incoming 命中记成收入。支出词必须整串包含它。
+    private val outgoing = listOf(
+        "已存入对方零钱", "对方已收款", "对方已收钱", "已转入对方",
+        "红包已发出", "已发出红包", "已支付群收款"
+    )
     private val signed = Regex("""(?m)^[ \t]*([+−－-])[ \t]*[¥￥]?[ \t]*[0-9,]+\.[0-9]{2}[ \t]*元?[ \t]*$""")
     private val internal = listOf("零钱提现", "提现成功", "提现到账", "零钱充值", "零钱通转入", "零钱通转出")
     private val feePaid = listOf("扣费成功", "已扣费", "扣款成功", "已扣款", "缴费成功", "已缴费", "支付成功", "已支付", "已付款")
@@ -87,6 +92,13 @@ object WechatReceipt {
         val normalized = OcrTextNormalizer.normalize(text)
         val compact = normalized.filterNot { it.isWhitespace() }
         if (internal.any { it in compact }) return BillDirection.NEUTRAL
+        // v1.7.10：转账详情页（转账时间 + 收款时间）同时出现带符号金额时，金额符号是方向的
+        // 唯一权威——支出页状态行写「对方已收钱」，靠状态词判断会被收入词「已收钱」带偏。
+        if ("转账时间" in compact && "收款时间" in compact) {
+            signed.find(normalized)?.groupValues?.get(1)?.let { sign ->
+                return if (sign == "+") BillDirection.INCOME else BillDirection.EXPENSE
+            }
+        }
         if (peer(normalized) != null) return BillDirection.EXPENSE
         if ("你已收款" in compact || "您已收款" in compact) return BillDirection.INCOME
         if (isDetail(normalized)) return if (signed.find(normalized)?.groupValues?.get(1) == "+")
